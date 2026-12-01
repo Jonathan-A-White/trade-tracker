@@ -1167,6 +1167,34 @@ describe("the account chosen on the sheet is remembered by the card", () => {
     await user.selectOptions(await within(sheet).findByLabelText("YNAB account"), id);
   }
 
+  // mw-6ww.148.85: why the sheet asks for an account
+  const WHY = "First charge on the card ending 8235: choose its YNAB account once; later charges on it fill this in.";
+
+  it("a card with no account says under the picker why it asks, naming the last four", async () => {
+    const alert = backend.receive({ kind: "charge", amount: "131.22", merchant: "JONES FAMILY FARMS", last4: "8235", when: WHEN });
+    renderPhone(`/sort/${alert.id}`);
+    const sheet = await screen.findByRole("dialog", { name: "$131.22 at JONES FAMILY FARMS" });
+    expect(await within(sheet).findByLabelText("YNAB account")).toBeInTheDocument();
+    expect(within(sheet).getByText(WHY)).toBeInTheDocument();
+  });
+
+  it("a charge with no last four asks for the account but gives no card to name", async () => {
+    const alert = backend.receive({ kind: "charge", amount: "131.22", merchant: "JONES FAMILY FARMS", when: WHEN });
+    renderPhone(`/sort/${alert.id}`);
+    const sheet = await screen.findByRole("dialog", { name: "$131.22 at JONES FAMILY FARMS" });
+    expect(await within(sheet).findByLabelText("YNAB account")).toBeInTheDocument();
+    expect(within(sheet).queryByText(/First charge on the card/)).not.toBeInTheDocument();
+  });
+
+  it("a card already mapped to an account shows no picker and no line", async () => {
+    const alert = backend.receive({ kind: "charge", amount: "43.12", merchant: "Trader Joe's", last4: "1234", when: WHEN });
+    renderPhone(`/sort/${alert.id}`);
+    const sheet = await screen.findByRole("dialog", { name: "$43.12 at Trader Joe's" });
+    await within(sheet).findByRole("radio", { name: /Groceries/ });
+    expect(within(sheet).queryByLabelText("YNAB account")).not.toBeInTheDocument();
+    expect(within(sheet).queryByText(/First charge on the card/)).not.toBeInTheDocument();
+  });
+
   it("a card with a row and no account: Done puts the account on the row, and the next charge asks nothing and writes to it", async () => {
     const user = userEvent.setup();
     await new FamilyRepository().addCard({ lastFour: "4321", owner: "Jonathan" });

@@ -625,6 +625,11 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
               </option>
             ))}
           </select>
+          {alert.last4 && (
+            <p className="text-sm text-gray-600 dark:text-gray-400">
+              {`First charge on the card ending ${alert.last4}: choose its YNAB account once; later charges on it fill this in.`}
+            </p>
+          )}
         </div>
       )}
       {ynabOn &&
