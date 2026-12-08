@@ -116,6 +116,20 @@ describe("Home: Waiting and Sorted today", () => {
     expect(hold.closest("a")).toBeNull();
   });
 
+  it("marks the later of two same-card, same-store, same-amount catches 10 minutes apart as a possible duplicate hold, and not a third 11 minutes on", async () => {
+    await setFamilyOn(true);
+    const at = (minutes: number) => new Date(2026, 10, 21, 19, 33 + minutes).toISOString();
+    backend.receive({ kind: "charge", amount: "100.00", merchant: "DANBURY HOSPITAL DANBURY USA", last4: "9876", when: at(0) });
+    const second = backend.receive({ kind: "charge", amount: "100.00", merchant: "DANBURY HOSPITAL DANBURY USA", last4: "9876", when: at(10) });
+    backend.receive({ kind: "charge", amount: "100.00", merchant: "DANBURY HOSPITAL DANBURY USA", last4: "9876", when: at(22) });
+    renderHome({ client: makeAlertsClient(BACKEND, new Uint8Array(32).fill(9), backend.fetch), me: "Sarah" });
+
+    expect(await screen.findByRole("heading", { name: "Waiting · 3" })).toBeInTheDocument();
+    const marks = screen.getAllByText("Possible duplicate hold");
+    expect(marks).toHaveLength(1);
+    expect(marks[0]!.closest("a")).toHaveAttribute("href", `/sort/${second.id}`);
+  });
+
   it("two phones over one backend: his Done claims the shared charge, and her Home drops it on its next poll as sorted by him", async () => {
     await setFamilyOn(true);
     const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "9876" });

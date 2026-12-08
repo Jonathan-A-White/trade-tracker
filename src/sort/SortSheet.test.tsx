@@ -1561,3 +1561,119 @@ describe("a short category: Strict blocks Done and says why, Cleanup mode warns 
     expect(within(footer).getByText("Household will be short by $263.08")).toBeInTheDocument();
   });
 });
+
+describe("a possible duplicate hold: marked on Home, Keep clears the mark, Drop takes it off with no YNAB write (mw-mr4xgrw.67)", () => {
+  const MARK = "Possible duplicate hold";
+  const at = (minutes: number) => new Date(2026, 10, 21, 19, 33 + minutes).toISOString();
+  const danbury = (minutes: number, amount = "100.00", merchant = "DANBURY HOSPITAL DANBURY USA") => backend.receive({ kind: "charge", amount, merchant, last4: "1234", when: at(minutes) });
+  const writes = { create: vi.fn(), approve: vi.fn(), restore: vi.fn(), mergePairs: vi.fn() };
+
+  beforeEach(() => {
+    for (const fn of Object.values(writes)) fn.mockReset();
+  });
+
+  it("marks the later of two catches 3 minutes apart and not the earlier; Keep clears the mark and leaves it to sort", async () => {
+    const user = userEvent.setup();
+    danbury(0);
+    const later = danbury(3);
+    renderPhone();
+    expect(await screen.findByRole("heading", { name: "Waiting · 2" })).toBeInTheDocument();
+    expect(screen.getAllByText(MARK)).toHaveLength(1);
+    expect(screen.getByText(MARK).closest("a")).toHaveAttribute("href", `/sort/${later.id}`);
+
+    await user.click(screen.getByText(MARK));
+    const sheet = await screen.findByRole("dialog", { name: "$100.00 at DANBURY HOSPITAL DANBURY USA" });
+    await user.click(within(sheet).getByRole("button", { name: "Keep" }));
+    expect(within(sheet).queryByRole("button", { name: "Keep" })).not.toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Later" }));
+    await waitFor(() => expect(where()).toBe("/"));
+    expect(await screen.findByRole("heading", { name: "Waiting · 2" })).toBeInTheDocument();
+    expect(screen.queryByText(MARK)).not.toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem("tradetracker-sort-not-duplicate") ?? "[]")).toEqual([later.id]);
+  });
+
+  it("does not mark catches 11 minutes apart", async () => {
+    danbury(0);
+    danbury(11);
+    renderPhone();
+    expect(await screen.findByRole("heading", { name: "Waiting · 2" })).toBeInTheDocument();
+    expect(screen.queryByText(MARK)).not.toBeInTheDocument();
+  });
+
+  it("Drop asks first: cancelling drops nothing; confirming takes it off the list, stays off after a reload, and never touches YNAB or the family's feed", async () => {
+    const user = userEvent.setup();
+    danbury(0);
+    const later = danbury(3);
+    const view = renderPhone("/", { writer: writes });
+    await user.click(await screen.findByText(MARK));
+    let sheet = await screen.findByRole("dialog", { name: "$100.00 at DANBURY HOSPITAL DANBURY USA" });
+
+    await user.click(within(sheet).getByRole("button", { name: "Drop" }));
+    expect(await screen.findByText("Drop this charge?")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText("Drop this charge?")).not.toBeInTheDocument();
+    expect(where()).toBe(`/sort/${later.id}`);
+    expect(localStorage.getItem("tradetracker-sort-dropped")).toBeNull();
+
+    sheet = screen.getByRole("dialog", { name: "$100.00 at DANBURY HOSPITAL DANBURY USA" });
+    await user.click(within(sheet).getByRole("button", { name: "Drop" }));
+    const confirm = (await screen.findByText("Drop this charge?")).closest("div")!;
+    await user.click(within(confirm).getByRole("button", { name: "Drop" }));
+
+    await waitFor(() => expect(where()).toBe("/"));
+    expect(await screen.findByRole("heading", { name: "Waiting · 1" })).toBeInTheDocument();
+    expect(screen.queryByText(MARK)).not.toBeInTheDocument();
+    for (const fn of Object.values(writes)) expect(fn).not.toHaveBeenCalled();
+    expect(backend.requests.filter((r) => r.method === "DELETE")).toEqual([]);
+    expect(backend.feed).toHaveLength(2);
+
+    // a reload: the phone's own record keeps it off
+    view.unmount();
+    renderPhone("/", { writer: writes });
+    expect(await screen.findByRole("heading", { name: "Waiting · 1" })).toBeInTheDocument();
+    expect(screen.queryByText(MARK)).not.toBeInTheDocument();
+    for (const fn of Object.values(writes)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("the Nov 21 Danbury trio: the first is sorted with Done, the other two waiting are marked, the $0.01 at 7:37 is not their duplicate and can be Dropped", async () => {
+    const user = userEvent.setup();
+    const first = danbury(0);
+    const second = danbury(0);
+    const third = danbury(0);
+    const penny = danbury(4, "0.01", "NORWALK HOS DANBURY USA");
+    renderPhone("/", { writer: writes });
+    expect(await screen.findByRole("heading", { name: "Waiting · 4" })).toBeInTheDocument();
+    // nothing is sorted yet; the penny is looked at and left for later
+    await user.click(await screen.findByRole("link", { name: /\$0\.01/ }));
+    let sheet = await screen.findByRole("dialog", { name: "$0.01 at NORWALK HOS DANBURY USA" });
+    await user.click(within(sheet).getByRole("button", { name: "Later" }));
+    await waitFor(() => expect(where()).toBe("/"));
+
+    // the first is sorted into YNAB
+    const rows = screen.getAllByRole("link").filter((l) => l.getAttribute("href") === `/sort/${first.id}`);
+    await user.click(rows[0]!);
+    sheet = await screen.findByRole("dialog", { name: "$100.00 at DANBURY HOSPITAL DANBURY USA" });
+    await user.click(await within(sheet).findByRole("radio", { name: "Groceries · $212 left" }));
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(where()).toBe("/"));
+    expect(writes.create).toHaveBeenCalledTimes(1);
+
+    expect(await screen.findByRole("heading", { name: "Waiting · 3" })).toBeInTheDocument();
+    const marked = screen.getAllByText(MARK).map((m) => m.closest("a")?.getAttribute("href"));
+    expect(marked.sort()).toEqual([`/sort/${second.id}`, `/sort/${third.id}`].sort());
+    const pennyRow = screen.getByRole("link", { name: /\$0\.01/ });
+    expect(pennyRow).not.toHaveTextContent(MARK);
+
+    // the penny can be Dropped, with no write
+    await user.click(pennyRow);
+    sheet = await screen.findByRole("dialog", { name: "$0.01 at NORWALK HOS DANBURY USA" });
+    await user.click(within(sheet).getByRole("button", { name: "Drop" }));
+    const confirm = (await screen.findByText("Drop this charge?")).closest("div")!;
+    await user.click(within(confirm).getByRole("button", { name: "Drop" }));
+    await waitFor(() => expect(where()).toBe("/"));
+    expect(await screen.findByRole("heading", { name: "Waiting · 2" })).toBeInTheDocument();
+    expect(screen.queryByText(/\$0\.01/, { selector: "a *" })).not.toBeInTheDocument();
+    expect(writes.create).toHaveBeenCalledTimes(1);
+    expect(backend.feed.map((a) => a.id)).toContain(penny.id);
+  });
+});

@@ -93,6 +93,11 @@ function ChargeRow({ charge, other, judged }: { charge: WaitingCharge; other: st
             <TransferLine judged={judged} />{" "}
           </>
         )}
+        {charge.duplicate && (
+          <>
+            <span className="text-sm font-medium text-amber-700 dark:text-amber-400">Possible duplicate hold</span>{" "}
+          </>
+        )}
         <span className="text-sm text-gray-600 dark:text-gray-400">{facts.join(" · ")}</span>
         {charge.handed && (
           <>

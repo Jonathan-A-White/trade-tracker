@@ -1,7 +1,19 @@
 import type { FamilyCard } from "@/contracts/types";
 import type { FamilyAlert } from "@/family/alerts-client";
 import { cardBook } from "@/family/cards";
-import { isTemporaryHold, ownLastFours, temporaryHolds, waitingCharges } from "./waiting";
+import {
+  DROPPED_KEY,
+  NOT_DUPLICATE_KEY,
+  dropCharge,
+  isTemporaryHold,
+  keepCharge,
+  ownLastFours,
+  readDropped,
+  readKept,
+  temporaryHolds,
+  waitingCharges,
+  type SortedRecord,
+} from "./waiting";
 
 const card = (lastFour: string, owner: string): FamilyCard => ({ id: lastFour, lastFour, owner, createdAt: 1 });
 
@@ -101,6 +113,104 @@ describe("temporary holds", () => {
       const older = asHold(alert(2, "GOOGLE*GPAY TEMP", "1.00", "2026-11-09T04:33:00Z"));
       const noAmount = { ...asHold(alert(3, "GOOGLE*GPAY TEMP")), amount: undefined };
       expect(temporaryHolds([recent, older, noAmount], now).map((a) => a.id)).toEqual([recent.id]);
+    });
+  });
+});
+
+describe("a possible duplicate hold", () => {
+  const book = cardBook([card("8235", "shared"), card("1234", "Jonathan")]);
+  const at = (minutes: number) => new Date(Date.UTC(2026, 10, 21, 19, 33 + minutes)).toISOString();
+  const charge = (seq: number, minutes: number, extra: Partial<FamilyAlert> = {}): FamilyAlert => ({
+    ...alert(seq, "DANBURY HOSPITAL DANBURY USA", "100.00", at(minutes)),
+    ...extra,
+  });
+  const marked = (alerts: FamilyAlert[], records: SortedRecord[] = [], dropped = new Set<string>(), kept = new Set<string>()) =>
+    waitingCharges(alerts, book, null, new Set(), new Set(records.map((r) => r.id)), { dropped, kept, sortedRecords: records })
+      .filter((c) => c.duplicate)
+      .map((c) => c.alert.seq)
+      .sort();
+  const sortedTwin = (minutes: number, extra: Partial<SortedRecord> = {}): SortedRecord => ({
+    id: "sorted-1",
+    amount: 100,
+    merchant: "DANBURY HOSPITAL DANBURY USA",
+    by: "Jonathan",
+    at: Date.now(),
+    last4: "8235",
+    happened: Date.parse(at(minutes)),
+    ...extra,
+  });
+
+  it("marks the later of two waiting catches on the same card, merchant and amount, 10 minutes apart or less", () => {
+    expect(marked([charge(1, 0), charge(2, 10)])).toEqual([2]);
+    expect(marked([charge(1, 0), charge(2, 0)])).toEqual([2]);
+    expect(marked([charge(1, 0), charge(2, 3)])).toEqual([2]);
+  });
+
+  it("does not mark them 11 minutes apart, or for another amount, merchant or card", () => {
+    expect(marked([charge(1, 0), charge(2, 11)])).toEqual([]);
+    expect(marked([charge(1, 0), charge(2, 3, { amount: "100.01" })])).toEqual([]);
+    expect(marked([charge(1, 0), charge(2, 3, { merchant: "NORWALK HOS DANBURY USA" })])).toEqual([]);
+    expect(marked([charge(1, 0), charge(2, 3, { last4: "1234" })])).toEqual([]);
+  });
+
+  it("goes by the merchant without regard to case and spaces, and never marks a catch with no time or no card", () => {
+    expect(marked([charge(1, 0), charge(2, 3, { merchant: "  danbury hospital danbury usa " })])).toEqual([2]);
+    expect(marked([charge(1, 0), { ...charge(2, 3), when: undefined }])).toEqual([]);
+    expect(marked([charge(1, 0, { last4: undefined }), charge(2, 3, { last4: undefined })])).toEqual([]);
+  });
+
+  it("marks a catch whose twin is already sorted, within 10 minutes", () => {
+    expect(marked([charge(2, 0)], [sortedTwin(0)])).toEqual([2]);
+    expect(marked([charge(2, 10)], [sortedTwin(0)])).toEqual([2]);
+    expect(marked([charge(2, 0)], [sortedTwin(7)])).toEqual([2]);
+  });
+
+  it("does not mark a catch whose sorted twin is further apart or differs in amount, merchant or card", () => {
+    expect(marked([charge(2, 11)], [sortedTwin(0)])).toEqual([]);
+    expect(marked([charge(2, 0)], [sortedTwin(0, { amount: 99 })])).toEqual([]);
+    expect(marked([charge(2, 0)], [sortedTwin(0, { merchant: "NORWALK HOS DANBURY USA" })])).toEqual([]);
+    expect(marked([charge(2, 0)], [sortedTwin(0, { last4: "1234" })])).toEqual([]);
+    expect(marked([charge(2, 0)], [{ ...sortedTwin(0), last4: undefined, happened: undefined }])).toEqual([]);
+  });
+
+  it("the Nov 21 Danbury trio: the one sorted, the two waiting are marked, the $0.01 at 7:37 is not their duplicate", () => {
+    const first = charge(1, 0);
+    const second = charge(2, 0);
+    const third = charge(3, 0);
+    const penny = alert(4, "NORWALK HOS DANBURY USA", "0.01", at(4));
+    const records = [sortedTwin(0, { id: first.id })];
+    const waiting = waitingCharges([first, second, third, penny], book, null, new Set(), new Set([first.id]), { sortedRecords: records });
+    expect(waiting.map((c) => [c.alert.seq, c.duplicate])).toEqual([
+      [4, false],
+      [3, true],
+      [2, true],
+    ]);
+  });
+
+  it("Drop takes a catch off the list, and its twin is no longer a duplicate of it", () => {
+    expect(waitingCharges([charge(1, 0), charge(2, 3)], book, null, new Set(), new Set(), { dropped: new Set([charge(1, 0).id]) }).map((c) => [c.alert.seq, c.duplicate])).toEqual([[2, false]]);
+  });
+
+  it("Keep clears the mark but leaves the catch on the list", () => {
+    const keptId = charge(2, 3).id;
+    const waiting = waitingCharges([charge(1, 0), charge(2, 3)], book, null, new Set(), new Set(), { kept: new Set([keptId]) });
+    expect(waiting.map((c) => [c.alert.seq, c.duplicate])).toEqual([
+      [2, false],
+      [1, false],
+    ]);
+  });
+
+  describe("what this phone keeps", () => {
+    beforeEach(() => localStorage.clear());
+
+    it("keeps a dropped catch and a kept one on the phone, once each", () => {
+      dropCharge("a");
+      dropCharge("a");
+      keepCharge("b");
+      expect([...readDropped()]).toEqual(["a"]);
+      expect([...readKept()]).toEqual(["b"]);
+      expect(JSON.parse(localStorage.getItem(DROPPED_KEY) ?? "[]")).toEqual(["a"]);
+      expect(JSON.parse(localStorage.getItem(NOT_DUPLICATE_KEY) ?? "[]")).toEqual(["b"]);
     });
   });
 });

@@ -1,5 +1,5 @@
 // The Sort sheet: one charge's facts at the top, the YNAB categories with what is left in each (or a split), a memo, and
-// Done, Later and Not mine. Done queues the entered transaction in the YNAB outbox and claims the alert, so it leaves every
+// Done, Later, Not mine and Drop (a catch that never became a charge: off the list, nothing written to YNAB). Done queues the entered transaction in the YNAB outbox and claims the alert, so it leaves every
 // phone. Every load here has a deadline with Try again (rule 32); every control is at least 48 px (rule 42's dialog).
 import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
@@ -12,6 +12,7 @@ import { YnabRepository } from "@/db/repositories/ynab-repository";
 import type { YnabCategory, YnabTransactionInput } from "@/contracts/types";
 import { ANYONE, rememberAccount } from "@/family/cards";
 import { useYnabOn } from "@/settings/connections";
+import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
 import { AvailableLines, CategoryPicker } from "./CategoryPicker";
 import { MEMO_LIMIT, orderMemo } from "./amazon-memo";
 import { SplitEditor } from "./SplitEditor";
@@ -38,7 +39,7 @@ import { readTally, TALLY_FRESH_MS } from "@/ynab/tally";
 import { judgeTransfer, missingPayeeLine, transferPayee, transferTitle } from "./transfer";
 import type { FamilyFeed } from "./sort-context";
 import type { FeedPhase } from "./useAlerts";
-import { chargeDate, handOff, money, readSorted, shortBy, takeBack, whenLine, type WaitingCharge } from "./waiting";
+import { chargeDate, dropCharge, handOff, keepCharge, money, readSorted, shortBy, takeBack, whenLine, type WaitingCharge } from "./waiting";
 
 const ynab = new YnabRepository();
 /** The memo's longest: YNAB keeps 200 characters, and the writer adds its marker to the tail. */
@@ -387,6 +388,7 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
   const [memo, setMemo] = useState(() => orderMemo(family.feed.alerts ?? [], charge.merchant, amount, alert.when));
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [dropping, setDropping] = useState(false);
 
   const navigate = useNavigate();
   // the receipt photographed for this charge, if the camera page has just handed it back
@@ -639,6 +641,11 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
           </p>
         ))}
       {saveError && <p className="text-sm text-red-700 dark:text-red-400">{saveError}</p>}
+      {charge.duplicate && (
+        <p className="text-sm font-medium text-amber-700 dark:text-amber-400">
+          Possible duplicate hold: the same card, store and amount came in within 10 minutes of another. It may drop off the card by itself.
+        </p>
+      )}
       {ynabOn && (
         <button
           type="button"
@@ -676,6 +683,29 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
           </button>
         )}
       </div>
+      <div className={`grid gap-2 ${charge.duplicate ? "grid-cols-2" : "grid-cols-1"}`}>
+        {charge.duplicate && (
+          <button type="button" onClick={guard(() => keepCharge(alert.id))} className={SECONDARY}>
+            Keep
+          </button>
+        )}
+        <button type="button" onClick={guard(() => setDropping(true))} className={SECONDARY}>
+          Drop
+        </button>
+      </div>
+      <ConfirmDialog
+        open={dropping}
+        title="Drop this charge?"
+        message="It comes off the list on this phone and nothing is written to YNAB. Use it for a hold that never became a charge."
+        confirmLabel="Drop"
+        variant="danger"
+        onCancel={() => setDropping(false)}
+        onConfirm={() => {
+          dropCharge(alert.id);
+          setDropping(false);
+          onClose();
+        }}
+      />
     </div>
   );
 
