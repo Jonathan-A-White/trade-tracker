@@ -117,6 +117,38 @@ describe("temporary holds", () => {
   });
 });
 
+describe("a $0.00 card-verification alert", () => {
+  const book = cardBook([card("8235", "shared")]);
+
+  it("shows in Waiting, so it can be seen and Dropped", () => {
+    const zero = alert(1, "DANBURY HOSPITAL DANBURY USA", "0.00");
+    const waiting = waitingCharges([zero], book, "Jonathan", new Set());
+    expect(waiting.map((c) => c.alert.id)).toEqual([zero.id]);
+    expect(waiting[0]?.amount).toBe(0);
+  });
+
+  it("can be dropped like any catch", () => {
+    const zero = alert(1, "DANBURY HOSPITAL DANBURY USA", "$0.00");
+    const dropped = new Set([zero.id]);
+    expect(waitingCharges([zero], book, null, new Set(), new Set(), { dropped })).toEqual([]);
+  });
+
+  it("still leaves out an alert with no amount or a negative one", () => {
+    const none = { ...alert(1, "SHOP"), amount: undefined };
+    const negative = alert(2, "SHOP", "-5.00");
+    const junk = alert(3, "SHOP", "n/a");
+    const empty = alert(4, "SHOP", "");
+    const dollar = alert(5, "SHOP", "$");
+    expect(waitingCharges([none, negative, junk, empty, dollar], book, null, new Set())).toEqual([]);
+  });
+
+  it("a $0.00 temporary hold is drawn as a hold", () => {
+    const hold = alert(1, "CARD VERIFICATION", "0.00");
+    expect(temporaryHolds([hold]).map((a) => a.id)).toEqual([hold.id]);
+    expect(waitingCharges([hold], book, null, new Set())).toEqual([]);
+  });
+});
+
 describe("a possible duplicate hold", () => {
   const book = cardBook([card("8235", "shared"), card("1234", "Jonathan")]);
   const at = (minutes: number) => new Date(Date.UTC(2026, 10, 21, 19, 33 + minutes)).toISOString();

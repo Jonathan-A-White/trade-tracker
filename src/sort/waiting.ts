@@ -67,11 +67,14 @@ export interface WaitingMarks {
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-/** The dollars of an alert's amount ("42.17", "$1,042.17"); null when it is no amount. */
+/**
+ * The dollars of an alert's amount ("42.17", "$1,042.17", "0.00"); null when it is no amount. Zero is an amount: a card
+ * verification comes as $0.00 and must still be seen (and Dropped); an empty string or a negative is not one.
+ */
 export function parseAmount(amount: string | undefined): number | null {
-  if (amount === undefined) return null;
+  if (amount === undefined || amount.replace(/[$,\s]/g, "") === "") return null;
   const value = Number(amount.replace(/[$,\s]/g, ""));
-  return Number.isFinite(value) && value > 0 ? Math.round(value * 100) / 100 : null;
+  return Number.isFinite(value) && value >= 0 ? Math.round(value * 100) / 100 : null;
 }
 
 /**
