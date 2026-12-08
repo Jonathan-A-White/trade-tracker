@@ -46,7 +46,7 @@ export interface YnabDelta<T> {
   serverKnowledge: number;
 }
 
-/** A transaction as YNAB reads and writes it (snake_case; `amount` in milliunits, negative for an outflow). No `import_id`: a transaction the app enters is matched by YNAB's own bank import. */
+/** A transaction as YNAB reads and writes it (snake_case; `amount` in milliunits, negative for an outflow). The app sends no `import_id` (YNAB's own bank import matches what it enters, when it comes after); one it reads has `import_id` when the bank's import put it in. */
 export interface YnabTransactionWire {
   id?: string;
   account_id: string;
@@ -61,7 +61,8 @@ export interface YnabTransactionWire {
   approved?: boolean;
   subtransactions?: { amount: number; category_id?: string | null; memo?: string | null; category_name?: string | null; transfer_account_id?: string | null; deleted?: boolean }[];
   deleted?: boolean;
-  /** what YNAB answers on a read, never sent: the category's name ('Uncategorized'), and the account of a transfer */
+  /** what YNAB answers on a read, never sent: the bank import's id (null or absent on what the app entered), the category's name ('Uncategorized'), and the account of a transfer */
+  import_id?: string | null;
   category_name?: string | null;
   transfer_account_id?: string | null;
   /** the other side of a transfer, the transaction YNAB holds in the other account; null while YNAB has not matched one */
@@ -72,6 +73,8 @@ export interface YnabTransactionWire {
 export interface YnabTransactionPatch {
   id: string;
   category_id?: string | null;
+  /** a transfer is made by naming YNAB's 'Transfer : <account>' payee */
+  payee_id?: string | null;
   memo?: string | null;
   approved?: boolean;
 }

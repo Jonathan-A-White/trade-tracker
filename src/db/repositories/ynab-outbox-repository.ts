@@ -25,6 +25,17 @@ export class YnabOutboxRepository {
     return (await db.ynabLinks.get(localId))?.ynabId;
   }
 
+  /** The YNAB ids that a local transaction is already linked to (a bank's copy one of them took must not be taken twice). */
+  async linkedYnabIds(): Promise<Set<string>> {
+    return new Set((await db.ynabLinks.toArray()).flatMap((l) => (l.ynabId ? [l.ynabId] : [])));
+  }
+
+  /** Points every link to `fromId` at `toId` (the copy it was entered as was merged into another). */
+  async relink(fromId: string, toId: string): Promise<void> {
+    const links = (await db.ynabLinks.toArray()).filter((l) => l.ynabId === fromId);
+    for (const link of links) await db.ynabLinks.put({ ...link, ynabId: toId });
+  }
+
   /** Notes that the create is about to be posted: from here on, a retry looks in YNAB before it posts again. */
   async markStarted(localId: string): Promise<void> {
     const there = await db.ynabLinks.get(localId);

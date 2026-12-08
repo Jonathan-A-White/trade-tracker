@@ -353,6 +353,20 @@ export interface YnabRestore {
   memo?: string;
 }
 
+/**
+ * One doubled charge put right (Clean up's "Merge"): the bank's import (`keepId`) takes what Trade Tracker's own copy (`removeId`) held,
+ * and that copy is deleted. A field left out is not changed on the bank's copy.
+ */
+export interface YnabMerge {
+  keepId: string;
+  removeId: string;
+  categoryId?: string | null;
+  /** the memo to put on the bank's copy (the marker 'TT:<local id>' with it) */
+  memo?: string;
+  /** a transfer's payee (YNAB's 'Transfer : <account>'), when the copy is a transfer */
+  payeeId?: string;
+}
+
 /** A payee rule: unapproved transactions of this payee in the connected budget are approved into `categoryId` as they are read. */
 export interface YnabPayeeRule {
   /** the payee's key (src/ynab/cleanup.ts payeeKey) */

@@ -4,7 +4,7 @@ import { YnabOutboxRepository } from "@/db/repositories/ynab-outbox-repository";
 import type { YnabTransactionInput } from "@/contracts/types";
 import type { OutboxPage, OutboxStatus } from "pwa-kit/outbox";
 import { createYnabClient } from "./api";
-import { accountOf, fakeYnab, groupOf, payeeOf, type FakeYnab } from "./fake-ynab";
+import { accountOf, doubledCharges, fakeYnab, groupOf, payeeOf, type FakeYnab } from "./fake-ynab";
 import { YNAB_BUSY_KEY, busyLine, createYnabWriter, type YnabWriter } from "./writer";
 
 const budget = {
@@ -160,6 +160,206 @@ describe("the YNAB writer: create", () => {
   });
 });
 
+const patchesSent = () => ynab.requests.filter((r) => r.method === "PATCH");
+const cleaners: YnabTransactionInput = { accountId: "a1", date: "2026-12-03", amount: 49.98, payeeName: "TEST CLEANERS ANYTOWN USA", categoryId: "c2" };
+
+describe("the YNAB writer: the bank's copy is already in YNAB (mw-mr4xgrw.69)", () => {
+  it("sorts the bank's copy instead of creating a second one: its category, approved, and the marker in its memo", async () => {
+    await setup();
+    const { bank } = doubledCharges();
+    ynab.transactions.push(...bank);
+    const localId = await writer.create(cleaners);
+    await writer.settled();
+
+    expect(posts()).toHaveLength(0);
+    expect(ynab.transactions).toHaveLength(2);
+    expect(ynab.transactions.find((t) => t.id === "bank-cleaners")).toMatchObject({ category_id: "c2", approved: true, memo: `TT:${localId}`, import_id: expect.any(String) });
+    // the other charge of the bank's is left as it was
+    expect(ynab.transactions.find((t) => t.id === "bank-taqueria")).toMatchObject({ category_id: null, approved: false });
+    expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe("bank-cleaners");
+    expect(lastStatus()?.state).toBe("sent");
+  });
+
+  it("finds it when the bank dated it up to three days from the day he entered", async () => {
+    await setup();
+    ynab.transactions.push({ ...doubledCharges().bank[0]!, date: "2026-12-06" });
+    await writer.create(cleaners);
+    await writer.settled();
+    expect(posts()).toHaveLength(0);
+    expect(patchesSent()).toHaveLength(1);
+
+    ynab.transactions.length = 0;
+    ynab.transactions.push({ ...doubledCharges().bank[0]!, id: "bank-earlier", date: "2026-11-30" });
+    await writer.create({ ...cleaners, date: "2026-12-03" });
+    await writer.settled();
+    expect(posts()).toHaveLength(0);
+    expect(patchesSent()).toHaveLength(2);
+  });
+
+  it("keeps the memo the bank's copy has, and puts his own words before the marker", async () => {
+    await setup();
+    ynab.transactions.push({ ...doubledCharges().bank[0]!, memo: "PAID BY CARD" });
+    const localId = await writer.create(cleaners);
+    await writer.settled();
+    expect(ynab.transactions[0]?.memo).toBe(`PAID BY CARD TT:${localId}`);
+
+    ynab.transactions.length = 0;
+    ynab.transactions.push({ ...doubledCharges().bank[0]!, id: "bank-again" });
+    const second = await writer.create({ ...cleaners, memo: "Dress shirts" });
+    await writer.settled();
+    expect(ynab.transactions[0]?.memo).toBe(`Dress shirts TT:${second}`);
+  });
+
+  it("creates as before when no bank copy is there (other amount, other account, too far in time, already sorted, or one of Trade Tracker's own)", async () => {
+    await setup();
+    const [bank] = doubledCharges().bank;
+    ynab.transactions.push(
+      { ...bank!, id: "other-amount", amount: -49_990 },
+      { ...bank!, id: "other-account", account_id: "a2" },
+      { ...bank!, id: "too-early", date: "2026-11-29" },
+      { ...bank!, id: "too-late", date: "2026-12-07" },
+      { ...bank!, id: "sorted", category_id: "c1", category_name: "Groceries", approved: true },
+      { ...bank!, id: "ours", memo: "TT:alert-00000000000000ff" },
+      { ...bank!, id: "gone", deleted: true },
+      { ...bank!, id: "typed-in", import_id: null },
+    );
+    await writer.create(cleaners);
+    await writer.settled();
+
+    expect(posts()).toHaveLength(1);
+    expect(patchesSent()).toHaveLength(0);
+    expect(ynab.transactions).toHaveLength(9);
+    expect(lastStatus()?.state).toBe("sent");
+  });
+
+  it("takes a bank copy that is approved but still Uncategorized", async () => {
+    await setup();
+    const [bank] = doubledCharges().bank;
+    ynab.transactions.push({ ...bank!, approved: true });
+    await writer.create(cleaners);
+    await writer.settled();
+    expect(posts()).toHaveLength(0);
+    expect(ynab.transactions[0]).toMatchObject({ category_id: "c2", approved: true });
+  });
+
+  it("creates nothing and says 'Which one?' when two bank copies fit", async () => {
+    await setup();
+    const [bank] = doubledCharges().bank;
+    ynab.transactions.push(bank!, { ...bank!, id: "bank-twin", date: "2026-12-02" });
+    const localId = await writer.create(cleaners);
+    await writer.settled();
+
+    expect(posts()).toHaveLength(0);
+    expect(patchesSent()).toHaveLength(0);
+    expect(ynab.transactions).toHaveLength(2);
+    expect(lastStatus()?.state).toBe("failed");
+    expect(lastStatus()?.line).toContain("Which one?");
+    expect(await new YnabOutboxRepository().getLink(localId)).toBeUndefined();
+  });
+
+  it("does not take a bank copy another entry already took: the second of two like charges is created", async () => {
+    await setup();
+    ynab.transactions.push(doubledCharges().bank[0]!);
+    await writer.create(cleaners, { localId: "alert-first" });
+    await writer.settled();
+    await writer.create(cleaners, { localId: "alert-second" });
+    await writer.settled();
+
+    expect(patchesSent()).toHaveLength(1);
+    expect(posts()).toHaveLength(1);
+    expect(ynab.transactions).toHaveLength(2);
+    expect(ynab.transactions.find((t) => t.id === "bank-cleaners")?.memo).toBe("TT:alert-first");
+    expect(lastStatus()?.state).toBe("sent");
+  });
+
+  it("a retry that finds its own copy by its marker does not take a bank copy that arrived since for it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await setup();
+    ynab.loseNextResponse = true;
+    await writer.create({ ...cleaners, categoryId: "c2" });
+    await writer.settled();
+    // the first try posted and landed: its copy carries the marker, and a bank copy arrives after it
+    expect(ynab.transactions).toHaveLength(1);
+    ynab.transactions.push(doubledCharges().bank[0]!);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await writer.settled();
+    // the retry finds its own marker first and does not take the bank's copy for it
+    expect(posts()).toHaveLength(1);
+    expect(ynab.transactions.find((t) => t.id === "bank-cleaners")?.approved).toBe(false);
+    expect(lastStatus()?.state).toBe("sent");
+  });
+
+  it("sends a transfer to a card to the bank's copy as its transfer payee, and a split is refused there, with nothing created", async () => {
+    await setup();
+    const [bank] = doubledCharges().bank;
+    ynab.transactions.push(bank!);
+    await writer.create({ accountId: "a1", date: "2026-12-03", amount: 49.98, transfer: { accountId: "a2", payeeId: "tp2" } });
+    await writer.settled();
+    expect(posts()).toHaveLength(0);
+    expect(ynab.transactions[0]).toMatchObject({ payee_id: "tp2", approved: true });
+
+    ynab.transactions.length = 0;
+    ynab.transactions.push({ ...bank!, id: "bank-split" });
+    await writer.create({ ...cleaners, splits: [{ categoryId: "c1", amount: 20 }, { categoryId: "c2", amount: 29.98 }] });
+    await writer.settled();
+    expect(posts()).toHaveLength(0);
+    expect(lastStatus()?.state).toBe("failed");
+    expect(lastStatus()?.line).toContain("split");
+    expect(ynab.transactions[0]).toMatchObject({ approved: false });
+  });
+});
+
+describe("the YNAB writer: merge a doubled pair (mw-mr4xgrw.69)", () => {
+  const pair = { keepId: "bank-cleaners", removeId: "tt-cleaners", categoryId: "c2", memo: "TT:alert-0000000000000001" };
+
+  it("moves the Trade Tracker copy's category and memo onto the bank's and deletes the Trade Tracker copy", async () => {
+    await setup();
+    const { bank, tracker } = doubledCharges();
+    ynab.transactions.push(...bank, ...tracker);
+    await writer.mergePairs([pair]);
+
+    expect(ynab.transactions.map((t) => t.id)).toEqual(["bank-cleaners", "bank-taqueria", "tt-taqueria"]);
+    expect(ynab.transactions[0]).toMatchObject({ category_id: "c2", memo: "TT:alert-0000000000000001", approved: true });
+    expect(patchesSent()).toHaveLength(1);
+  });
+
+  it("merges several in one patch, and a link to the deleted copy follows to the bank's", async () => {
+    await setup();
+    const { bank, tracker } = doubledCharges();
+    ynab.transactions.push(...bank, ...tracker);
+    await new YnabOutboxRepository().setYnabId("alert-0000000000000001", "tt-cleaners");
+    await writer.mergePairs([pair, { keepId: "bank-taqueria", removeId: "tt-taqueria", categoryId: "c1", memo: "TT:alert-0000000000000002" }]);
+
+    expect(ynab.transactions.map((t) => t.id)).toEqual(["bank-cleaners", "bank-taqueria"]);
+    expect(patchesSent()).toHaveLength(1);
+    expect(await new YnabOutboxRepository().ynabIdOf("alert-0000000000000001")).toBe("bank-cleaners");
+  });
+
+  it("sends nothing for an empty list, treats a copy already gone as done, and rejects with the busy line while YNAB's hour is used up", async () => {
+    await setup();
+    await writer.mergePairs([]);
+    expect(ynab.requests).toHaveLength(0);
+
+    ynab.transactions.push(...doubledCharges().bank);
+    await writer.mergePairs([pair]);
+    expect(ynab.transactions.find((t) => t.id === "bank-cleaners")?.category_id).toBe("c2");
+
+    localStorage.setItem(YNAB_BUSY_KEY, String(Date.now() + 60_000));
+    const before = ynab.requests.length;
+    await expect(writer.mergePairs([pair])).rejects.toThrow(/YNAB is busy/);
+    expect(ynab.requests).toHaveLength(before);
+  });
+
+  it("deletes nothing when the patch is refused", async () => {
+    await setup();
+    const { bank, tracker } = doubledCharges();
+    ynab.transactions.push(...bank, ...tracker);
+    ynab.failNextBulk = 400;
+    await expect(writer.mergePairs([pair])).rejects.toThrow();
+    expect(ynab.transactions).toHaveLength(4);
+  });
+});
+
 describe("the YNAB writer: update and delete", () => {
   it("updates and deletes by the YNAB id the create's answer gave", async () => {
     await setup();
@@ -194,7 +394,8 @@ describe("the YNAB writer: update and delete", () => {
 
     page.set(true);
     await writer.settled();
-    expect(ynab.requests.map((r) => r.method)).toEqual(["POST", "PUT", "DELETE"]);
+    // the first create looks for the bank's copy before it posts
+    expect(ynab.requests.map((r) => r.method)).toEqual(["GET", "POST", "PUT", "DELETE"]);
     expect(ynab.transactions).toEqual([]);
   });
 
@@ -236,7 +437,7 @@ describe("the YNAB writer: a create whose answer is lost", () => {
 
     expect(ynab.transactions).toHaveLength(1);
     expect(posts()).toHaveLength(1);
-    const lookup = ynab.requests.find((r) => r.method === "GET");
+    const lookup = ynab.requests.filter((r) => r.method === "GET")[1];
     expect(lookup?.path).toBe("/v1/budgets/b1/transactions?since_date=2026-10-30");
     expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe(ynab.transactions[0]!.id);
     expect(lastStatus()?.state).toBe("sent");
@@ -327,7 +528,7 @@ describe("the YNAB writer: the rate limit", () => {
     ynab.rateLimited = null;
     await vi.advanceTimersByTimeAsync(5 * 60_000 + 1_000);
     await writer.settled();
-    expect(ynab.requests.map((r) => r.method).slice(callsWhileBusy)).toEqual(["POST", "PUT"]);
+    expect(ynab.requests.map((r) => r.method).slice(callsWhileBusy)).toEqual(["GET", "POST", "PUT"]);
     expect(ynab.transactions).toHaveLength(1);
     expect(ynab.transactions[0]?.amount).toBe(-10000);
     expect(localStorage.getItem(YNAB_BUSY_KEY)).toBeNull();

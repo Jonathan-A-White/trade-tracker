@@ -193,3 +193,43 @@ export function fakeYnab(token: string, budgets: FakeYnabBudget[]): FakeYnab {
   };
   return fake;
 }
+
+/**
+ * Two of the real doubled charges of 2026-12 (mw-mr4xgrw.69), with their amounts and dates as they were and the payees made up: the
+ * bank's own import (an import_id, no memo, Uncategorized, cleared, not approved) and the copy Trade Tracker entered, which carries
+ * its marker in the memo and no import_id. Both sit in `accountId`.
+ */
+export function doubledCharges(accountId = "a1"): { bank: FakeYnabTransaction[]; tracker: FakeYnabTransaction[] } {
+  const bank = (id: string, date: string, amount: number, payee: string): FakeYnabTransaction => ({
+    id,
+    account_id: accountId,
+    date,
+    amount,
+    payee_name: payee,
+    category_id: null,
+    category_name: "Uncategorized",
+    memo: null,
+    cleared: "cleared",
+    approved: false,
+    import_id: `YNAB:${amount}:${date}:1`,
+  });
+  const tracker = (id: string, date: string, amount: number, payee: string, category: string, marker: string): FakeYnabTransaction => ({
+    id,
+    account_id: accountId,
+    date,
+    amount,
+    payee_name: payee,
+    category_id: category,
+    memo: `TT:${marker}`,
+    cleared: "uncleared",
+    approved: true,
+    import_id: null,
+  });
+  return {
+    bank: [bank("bank-cleaners", "2026-12-03", -49_980, "Test Cleaners Bank"), bank("bank-taqueria", "2026-12-03", -25_520, "Test Taqueria Bank")],
+    tracker: [
+      tracker("tt-cleaners", "2026-12-03", -49_980, "TEST CLEANERS ANYTOWN USA", "c2", "alert-0000000000000001"),
+      tracker("tt-taqueria", "2026-12-03", -25_520, "TEST TAQUERIA ANYTOWN USA", "c1", "alert-0000000000000002"),
+    ],
+  };
+}

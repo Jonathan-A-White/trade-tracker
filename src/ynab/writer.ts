@@ -2,8 +2,9 @@ import { createOutbox, PermanentSendError } from "pwa-kit/outbox";
 import type { Outbox, OutboxItem, OutboxPage, OutboxStatus } from "pwa-kit/outbox";
 import { YnabOutboxRepository } from "@/db/repositories/ynab-outbox-repository";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
-import type { YnabApproval, YnabRestore, YnabTransactionInput, YnabWrite } from "@/contracts/types";
+import type { YnabApproval, YnabMerge, YnabRestore, YnabTransactionInput, YnabWrite } from "@/contracts/types";
 import { YnabError, YnabNotFoundError, YnabRateLimitedError, YnabRefusedError, type YnabClient } from "./api";
+import { BANK_COPY_DAYS, isBankImport, isUnsorted, markerOf, sameCharge, shiftDay } from "./bank-copy";
 import type { YnabTransactionPatch, YnabTransactionWire } from "./types";
 
 /** Where the end of YNAB's rate-limit wait is kept (device-only, so a reload still waits). */
@@ -57,6 +58,11 @@ export interface YnabWriter {
   approve(approvals: readonly YnabApproval[]): Promise<void>;
   /** Puts approved transactions back as they were (unapproved, in their old category), in one PATCH; awaited and unqueued like approve. */
   restore(restores: readonly YnabRestore[]): Promise<void>;
+  /**
+   * Puts right charges that stand twice in YNAB (Clean up's Merge): each bank import takes its Trade Tracker copy's category and memo
+   * (one PATCH), then the copy is deleted. Awaited and unqueued like approve; nothing is deleted when the patch fails.
+   */
+  mergePairs(merges: readonly YnabMerge[]): Promise<void>;
   retry(clientId: string): Promise<void>;
   discard(clientId: string): Promise<void>;
   status(): Promise<OutboxStatus>;
@@ -105,7 +111,16 @@ function toWire(input: YnabTransactionInput, localId: string): YnabTransactionWi
   return wire;
 }
 
-/** Every write to YNAB goes through here. Entered transactions (no import_id, so YNAB's own bank import matches them) go through the outbox: created once, updated and deleted by their YNAB id. Approving existing ones (Clean up) is one awaited PATCH. */
+const BANK_COPY_AMBIGUOUS = "Which one? YNAB already holds more than one bank copy of this charge. Sort the right one in YNAB, then discard this.";
+const BANK_COPY_SPLIT = "The bank's copy of this charge is already in YNAB, and a split cannot be made on it from here. Split it in YNAB, then discard this.";
+
+/** The bank's imports of this charge that nobody has sorted or linked: same account and amount, a date within BANK_COPY_DAYS, no TT marker. */
+async function bankCopies(client: YnabClient, budgetId: string, wire: YnabTransactionWire, call: { signal: AbortSignal }, taken: ReadonlySet<string>): Promise<YnabTransactionWire[]> {
+  const rows = await client.transactionsSince(budgetId, shiftDay(wire.date, -BANK_COPY_DAYS), call);
+  return rows.filter((t) => isBankImport(t) && markerOf(t.memo) === null && isUnsorted(t) && sameCharge(t, wire) && !taken.has(t.id!));
+}
+
+/** Every write to YNAB goes through here. Entered transactions (no import_id, so YNAB's own bank import matches them) go through the outbox: created once, updated and deleted by their YNAB id; but when the bank's own import of the charge is already in YNAB, that copy is sorted instead and no second one is made. Approving existing ones (Clean up) is one awaited PATCH. */
 export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
   const repo = options.repo ?? new YnabOutboxRepository();
   const connections = options.connections ?? new YnabRepository();
@@ -160,9 +175,32 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
             await repo.setYnabId(write.localId, found.id);
             return;
           }
-        } else {
+        }
+        // the bank's own import of this charge may be in YNAB already (he sorts days later): sort that one, never make a second copy
+        const copies = await bankCopies(client, budgetId, wire, call, await repo.linkedYnabIds());
+        if (copies.length > 1) throw new PermanentSendError(BANK_COPY_AMBIGUOUS);
+        if (copies.length === 1 && write.transaction.splits && write.transaction.splits.length > 0) throw new PermanentSendError(BANK_COPY_SPLIT);
+        if (!link) {
           await repo.markStarted(write.localId);
           freshlyStarted = true;
+        }
+        if (copies.length === 1) {
+          const copy = copies[0]!;
+          const memo = write.transaction.memo?.trim() || copy.memo?.trim() || undefined;
+          await client.updateTransactions(
+            budgetId,
+            [
+              {
+                id: copy.id!,
+                memo: memoWithMarker(memo, write.localId),
+                approved: true,
+                ...(write.transaction.transfer ? { payee_id: write.transaction.transfer.payeeId } : write.transaction.categoryId ? { category_id: write.transaction.categoryId } : {}),
+              },
+            ],
+            call,
+          );
+          await repo.setYnabId(write.localId, copy.id!);
+          return;
         }
         const created = await client.createTransaction(budgetId, wire, call);
         await repo.setYnabId(write.localId, created.id);
@@ -198,9 +236,8 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
     }
   }
 
-  /** One awaited PATCH of existing transactions (approve, restore): a failure rejects with its plain sentence and nothing is kept to try again. */
-  async function patchBulk(patches: YnabTransactionPatch[]): Promise<void> {
-    if (patches.length === 0) return;
+  /** The client and budget for one awaited call (approve, restore, merge): rejects with a plain sentence while YNAB's hour is used up, or when there is no connection or key. */
+  async function awaited(): Promise<{ client: YnabClient; budgetId: string }> {
     const until = busyUntil();
     if (until > Date.now()) throw new Error(busyLine(until));
     if (until) storage?.removeItem(YNAB_BUSY_KEY);
@@ -208,8 +245,15 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
     if (!connection) throw new Error("YNAB is not connected.");
     const client = await options.getClient();
     if (!client) throw new Error("The key is locked, so the YNAB token cannot be opened.");
+    return { client, budgetId: connection.budgetId };
+  }
+
+  /** One awaited PATCH of existing transactions (approve, restore): a failure rejects with its plain sentence and nothing is kept to try again. */
+  async function patchBulk(patches: YnabTransactionPatch[]): Promise<void> {
+    if (patches.length === 0) return;
+    const { client, budgetId } = await awaited();
     try {
-      await client.updateTransactions(connection.budgetId, patches);
+      await client.updateTransactions(budgetId, patches);
     } catch (err) {
       if (err instanceof YnabRateLimitedError) throw beBusy(err.retryAfterMs);
       if (err instanceof YnabNotFoundError) throw new Error("One of those is no longer in YNAB. Open Clean up again.");
@@ -269,6 +313,31 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
       await patchBulk(
         restores.map((r) => ({ id: r.id, ...(r.categoryId === undefined ? {} : { category_id: r.categoryId }), ...(r.memo === undefined ? {} : { memo: r.memo || null }), approved: false })),
       );
+    },
+    async mergePairs(merges) {
+      if (merges.length === 0) return;
+      await patchBulk(
+        merges.map((m) => ({
+          id: m.keepId,
+          ...(m.categoryId === undefined ? {} : { category_id: m.categoryId }),
+          ...(m.payeeId ? { payee_id: m.payeeId } : {}),
+          ...(m.memo === undefined ? {} : { memo: m.memo.slice(0, MEMO_MAX) }),
+          approved: true,
+        })),
+      );
+      // only now, with the bank's copies holding what the others held, are the others deleted; one already gone is as good as deleted
+      const { client, budgetId } = await awaited();
+      for (const m of merges) {
+        try {
+          await client.deleteTransaction(budgetId, m.removeId);
+        } catch (err) {
+          if (err instanceof YnabRateLimitedError) throw beBusy(err.retryAfterMs);
+          if (!(err instanceof YnabNotFoundError)) {
+            throw new Error(`The bank's copies were sorted, but a copy Trade Tracker entered could not be deleted (${err instanceof Error && err.message ? err.message : "YNAB did not answer"}). Merge again.`);
+          }
+        }
+        await repo.relink(m.removeId, m.keepId);
+      }
     },
     retry: (clientId) => outbox.retry(clientId),
     discard: (clientId) => outbox.discard(clientId),
