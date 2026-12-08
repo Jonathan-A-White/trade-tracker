@@ -10,7 +10,7 @@ import {
 } from "@/services/factory-service";
 import { SETTING_PREFIX } from "@/settings/connections";
 import { HISTORY_KEY, LEARNED_KEY } from "@/sort/suggest";
-import { HANDED_KEY, ME_KEY, SORTED_KEY } from "@/sort/waiting";
+import { DROPPED_KEY, HANDED_KEY, ME_KEY, NOT_DUPLICATE_KEY, SORTED_KEY } from "@/sort/waiting";
 import { KEPT_FEED_KEY, PENDING_CLAIMS_KEY } from "@/sort/useAlerts";
 import { REASONS_KEY, REVISIONS_KEY } from "@/ynab/budget-idea-reply";
 import { CHARGES_KEY, DISMISSED_KEY, IDEA_SETTINGS_KEY, INTRODUCED_KEY, KINDS_KEY } from "@/ynab/budget-ideas";
@@ -64,6 +64,8 @@ export const OWNED_KEYS: readonly OwnedKey[] = [
   { key: IDEA_SETTINGS_KEY, note: "Setting: what a Budget idea must pass (dollars over a year, or charges)." },
   { key: SHORT_RULE_KEY, note: "Setting: whether a payee rule approves a charge its category lacks the money for (and notes it), or leaves it for the Governor." },
   { key: HANDED_KEY, data: true, note: "The alerts this phone handed to the other person." },
+  { key: DROPPED_KEY, data: true, note: "The alerts this phone dropped: not a real charge, nothing was written to YNAB." },
+  { key: NOT_DUPLICATE_KEY, data: true, note: "The alerts marked a possible duplicate hold that this phone kept." },
   { key: SORTED_KEY, data: true, note: "What was sorted lately, by this phone or seen gone from the feed." },
   { key: HISTORY_KEY, data: true, note: "The categories chosen for a sort, newest last." },
   { key: LEARNED_KEY, data: true, note: "The category the Governor taught the suggestion for a merchant." },

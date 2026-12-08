@@ -26,14 +26,18 @@ import { RECEIPT_DEADLINE_MS, type ReceiptReader } from "./receipt-read";
 import { SUGGEST_DEADLINE_MS, makeSortChargeAsk, type SortChargeAsk } from "./suggest";
 import { useAlerts, type AlertsFeed } from "./useAlerts";
 import {
+  DROPPED_KEY,
   HANDED_KEY,
   ME_KEY,
+  NOT_DUPLICATE_KEY,
   SORTED_KEY,
   SORT_CHANGED,
   otherPerson,
   parseAmount,
   people,
+  readDropped,
   readHanded,
+  readKept,
   readMe,
   readSorted,
   recordSorted,
@@ -89,6 +93,12 @@ const SortContext = createContext<SortSeams>({});
 const family = new FamilyRepository();
 /** An alert older than this that leaves the feed was dropped by the backend's 30-day sweep, not sorted. */
 const SWEEP_MS = 25 * 24 * 60 * 60_000;
+
+/** What a sorted record keeps of its alert so a later charge can find it as a twin: the card and when it happened. */
+function twinFacts(alert: FamilyAlert): Pick<SortedRecord, "last4" | "happened"> {
+  const happened = alert.when ? Date.parse(alert.when) : NaN;
+  return { ...(alert.last4 ? { last4: alert.last4 } : {}), ...(Number.isNaN(happened) ? {} : { happened }) };
+}
 
 /** The app's one YNAB writer, started while the app runs, so a queued write is sent whatever screen is open. */
 function useAppWriter(enabled: boolean): SortWriter | null {
@@ -154,9 +164,11 @@ export function SortProvider({ children, ...seams }: SortSeams & { children: Rea
   return <SortContext.Provider value={value}>{children}</SortContext.Provider>;
 }
 
+const SORT_KEYS = [ME_KEY, HANDED_KEY, SORTED_KEY, DROPPED_KEY, NOT_DUPLICATE_KEY];
+
 function subscribe(onChange: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === null || [ME_KEY, HANDED_KEY, SORTED_KEY].includes(event.key)) onChange();
+    if (event.key === null || SORT_KEYS.includes(event.key)) onChange();
   };
   window.addEventListener(SORT_CHANGED, onChange);
   window.addEventListener("storage", onStorage);
@@ -167,7 +179,7 @@ function subscribe(onChange: () => void): () => void {
 }
 
 /** A string that changes whenever what this phone keeps of sorting changes. */
-const snapshot = () => [ME_KEY, HANDED_KEY, SORTED_KEY].map((key) => localStorage.getItem(key) ?? "").join("\u0000");
+const snapshot = () => SORT_KEYS.map((key) => localStorage.getItem(key) ?? "").join("\u0000");
 
 export interface FamilyFeed {
   /** Family is On on this phone */
@@ -345,6 +357,14 @@ export function useFamilyFeed(): FamilyFeed {
     void kept;
     return readHanded();
   }, [kept]);
+  const dropped = useMemo(() => {
+    void kept;
+    return readDropped();
+  }, [kept]);
+  const notDuplicate = useMemo(() => {
+    void kept;
+    return readKept();
+  }, [kept]);
   const records = useMemo(() => {
     void kept;
     return readSorted();
@@ -365,7 +385,7 @@ export function useFamilyFeed(): FamilyFeed {
         const amount = parseAmount(alert.amount);
         const at = alert.when ? Date.parse(alert.when) : now;
         if (alert.kind !== "charge" || isTemporaryHold(alert) || amount === null || mine.has(alert.id) || now - at > SWEEP_MS) return [];
-        return [{ id: alert.id, amount, merchant: alert.merchant ?? "A charge", by, at: now }];
+        return [{ id: alert.id, amount, merchant: alert.merchant ?? "A charge", by, at: now, ...twinFacts(alert) }];
       }),
     );
   }, []);
@@ -373,8 +393,8 @@ export function useFamilyFeed(): FamilyFeed {
   const feed = useAlerts(client, { pollMs: seams.pollMs, timing: seams.feedTiming, onGone });
   const sortedIds = useMemo(() => new Set(records.map((r) => r.id)), [records]);
   const waiting = useMemo(
-    () => (on ? waitingCharges(feed.alerts ?? [], book, me, handed, sortedIds) : []),
-    [on, feed.alerts, book, me, handed, sortedIds],
+    () => (on ? waitingCharges(feed.alerts ?? [], book, me, handed, sortedIds, { dropped, kept: notDuplicate, sortedRecords: records }) : []),
+    [on, feed.alerts, book, me, handed, sortedIds, dropped, notDuplicate, records],
   );
   const holds = useMemo(() => (on ? temporaryHolds(feed.alerts ?? []) : []), [on, feed.alerts]);
   const sorted = useMemo(() => (on ? sortedToday(records) : []), [on, records]);
@@ -386,7 +406,7 @@ export function useFamilyFeed(): FamilyFeed {
   const { claim, forget } = feed;
   const sortedHere = useCallback(
     (charge: WaitingCharge, claimed: boolean) => {
-      recordSorted([{ id: charge.alert.id, amount: charge.amount, merchant: charge.merchant, by: meRef.current.me ?? "This phone", at: Date.now() }]);
+      recordSorted([{ id: charge.alert.id, amount: charge.amount, merchant: charge.merchant, by: meRef.current.me ?? "This phone", at: Date.now(), ...twinFacts(charge.alert) }]);
       if (claimed) forget(charge.alert.id);
       else void claim(charge.alert.id);
     },

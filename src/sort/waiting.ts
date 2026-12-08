@@ -11,7 +11,11 @@ export const ME_KEY = "tradetracker-family-me";
 export const HANDED_KEY = "tradetracker-sort-handed";
 /** What was sorted lately, by this phone or seen gone from the feed. Device-only. */
 export const SORTED_KEY = "tradetracker-sort-sorted";
-/** The window event sent when any of the three changes, so every screen reads them again. */
+/** The alerts this phone dropped (not a real charge: nothing was written to YNAB). Device-only. */
+export const DROPPED_KEY = "tradetracker-sort-dropped";
+/** The alerts this phone kept after they were marked a possible duplicate hold: the mark is cleared. Device-only. */
+export const NOT_DUPLICATE_KEY = "tradetracker-sort-not-duplicate";
+/** The window event sent when any of what this phone keeps of sorting changes, so every screen reads them again. */
 export const SORT_CHANGED = "tradetracker-sort-changed";
 
 /** A card's owner word for a card both people use. */
@@ -31,6 +35,8 @@ export interface WaitingCharge {
   mine: boolean;
   /** this phone handed it to the other person */
   handed: boolean;
+  /** a twin (same card, merchant and amount, within DUPLICATE_WINDOW_MS) is waiting before it or is already sorted: possibly a hold that will drop */
+  duplicate: boolean;
 }
 
 /** A charge sorted: by this phone (`by` is its person) or by another phone (seen gone from the feed). */
@@ -40,6 +46,23 @@ export interface SortedRecord {
   merchant: string;
   by: string;
   at: number;
+  /** the card's last four, when the alert had one (to find a twin of a later charge) */
+  last4?: string;
+  /** when the charge happened as the alert said (epoch ms), when it said */
+  happened?: number;
+}
+
+/** Two catches on the same card with the same merchant and amount this close are taken for one charge shown twice. The window is the Governor's to confirm. */
+export const DUPLICATE_WINDOW_MS = 10 * 60_000;
+
+/** What marks and sweeps waitingCharges is given beyond the ids it hides. */
+export interface WaitingMarks {
+  /** alerts this phone dropped: out of the list, and no twin to another */
+  dropped?: ReadonlySet<string>;
+  /** alerts this phone kept: never marked a possible duplicate */
+  kept?: ReadonlySet<string>;
+  /** the charges sorted lately: a waiting catch with a twin among them is marked */
+  sortedRecords?: readonly SortedRecord[];
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -100,18 +123,57 @@ export function waitingCharges(
   me: string | null,
   handed: ReadonlySet<string>,
   sorted: ReadonlySet<string> = new Set(),
+  marks: WaitingMarks = {},
 ): WaitingCharge[] {
+  const dropped = marks.dropped ?? new Set<string>();
+  const kept = marks.kept ?? new Set<string>();
   const charges: WaitingCharge[] = [];
   for (const alert of alerts) {
-    if (alert.kind !== "charge" || sorted.has(alert.id) || isTemporaryHold(alert)) continue;
+    if (alert.kind !== "charge" || sorted.has(alert.id) || dropped.has(alert.id) || isTemporaryHold(alert)) continue;
     const amount = parseAmount(alert.amount);
     if (amount === null) continue;
     const owner = book.owner(alert.last4);
     const isHanded = handed.has(alert.id);
     const ours = me === null || same(owner, me) || same(owner, SHARED) || owner === ANYONE;
-    charges.push({ alert, amount, merchant: alert.merchant?.trim() || "A charge", owner, mine: ours && !isHanded, handed: isHanded });
+    charges.push({ alert, amount, merchant: alert.merchant?.trim() || "A charge", owner, mine: ours && !isHanded, handed: isHanded, duplicate: false });
+  }
+  for (const charge of charges) {
+    charge.duplicate = !kept.has(charge.alert.id) && hasTwin(charge, charges, marks.sortedRecords ?? []);
   }
   return charges.sort((a, b) => Number(b.mine) - Number(a.mine) || b.alert.seq - a.alert.seq);
+}
+
+/** When an alert happened, in epoch ms; NaN when it does not say. */
+function happenedAt(alert: FamilyAlert): number {
+  return alert.when ? Date.parse(alert.when) : NaN;
+}
+
+/**
+ * Whether a charge has a twin: another waiting catch that came before it (or the same moment, with a lower seq), or a charge already sorted, on
+ * the same card with the same merchant and amount, within DUPLICATE_WINDOW_MS. A catch with no time or no card has none: nothing says it is one.
+ */
+function hasTwin(charge: WaitingCharge, charges: readonly WaitingCharge[], records: readonly SortedRecord[]): boolean {
+  const { alert, amount, merchant } = charge;
+  const last4 = alert.last4?.trim();
+  const at = happenedAt(alert);
+  if (!last4 || Number.isNaN(at)) return false;
+  const near = (other: number) => Math.abs(at - other) <= DUPLICATE_WINDOW_MS;
+  const waitingTwin = charges.some((other) => {
+    if (other === charge || other.alert.last4?.trim() !== last4 || other.amount !== amount || !same(other.merchant, merchant)) return false;
+    const otherAt = happenedAt(other.alert);
+    if (Number.isNaN(otherAt) || !near(otherAt)) return false;
+    return otherAt < at || (otherAt === at && other.alert.seq < alert.seq);
+  });
+  if (waitingTwin) return true;
+  return records.some(
+    (record) =>
+      record.id !== alert.id &&
+      record.last4?.trim() === last4 &&
+      record.amount === amount &&
+      same(record.merchant, merchant) &&
+      record.happened !== undefined &&
+      near(record.happened),
+  );
 }
 
 /** The people the cards name (not 'shared'), in the order first named. */
@@ -238,6 +300,39 @@ export function takeBack(id: string): void {
   if (!ids.delete(id)) return;
   storage()?.setItem(HANDED_KEY, JSON.stringify([...ids]));
   changed();
+}
+
+function readIds(key: string): Set<string> {
+  const ids = readJson<unknown>(key, []);
+  return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []);
+}
+
+function addId(key: string, id: string): void {
+  const ids = readIds(key);
+  if (ids.has(id)) return;
+  ids.add(id);
+  storage()?.setItem(key, JSON.stringify([...ids].slice(-200)));
+  changed();
+}
+
+/** The alerts this phone dropped. */
+export function readDropped(): Set<string> {
+  return readIds(DROPPED_KEY);
+}
+
+/** Drops a catch: it leaves the list on this phone, and nothing is written to YNAB or claimed from the family's feed. */
+export function dropCharge(id: string): void {
+  addId(DROPPED_KEY, id);
+}
+
+/** The alerts this phone kept after they were marked a possible duplicate hold. */
+export function readKept(): Set<string> {
+  return readIds(NOT_DUPLICATE_KEY);
+}
+
+/** Keeps a marked catch: the mark is cleared and the catch stays to sort. */
+export function keepCharge(id: string): void {
+  addId(NOT_DUPLICATE_KEY, id);
 }
 
 export function readSorted(now: number = Date.now()): SortedRecord[] {
