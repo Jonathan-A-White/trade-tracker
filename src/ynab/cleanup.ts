@@ -8,8 +8,8 @@ import { bandOfSize, fallbackCategory, seenCategoryIds, suggestAtOnce } from "@/
 import { judgeTransfer, missingPayeeLine } from "@/sort/transfer";
 import { money } from "@/sort/waiting";
 import type { YnabClient } from "./api";
-import { doubledPairs } from "./bank-copy";
-import { memoFor, resolveCheckRead, type CheckRead } from "./check-read";
+import { doubledPairs, markerOf } from "./bank-copy";
+import { MEMO_MAX, memoFor, resolveCheckRead, type CheckRead } from "./check-read";
 import { INTERNAL_GROUP, TALLY_WINDOW_DAYS, day, readTally, type Tally } from "./tally";
 import type { YnabTransactionWire } from "./types";
 
@@ -440,9 +440,30 @@ export interface CleanupPair {
   why?: string;
 }
 
+/** A memo without its Trade Tracker marker tail: the words alone. */
+const wordsOf = (memo: string | null | undefined): string => {
+  const held = memo?.trim() ?? "";
+  const marker = markerOf(held);
+  return marker === null ? held : held.slice(0, held.length - marker.length).trim();
+};
+
+/**
+ * What a merge writes as the bank's memo: the bank's own words, then the words he gave Trade Tracker's copy (when they are not already
+ * in the bank's), then Trade Tracker's marker as the tail, so a merge cut short is found again. The bank's words are never dropped;
+ * when the memo is too long it is the words that are cut, never the marker.
+ */
+function mergedMemo(bank: YnabTransactionWire, tracker: YnabTransactionWire): string {
+  const bankWords = wordsOf(bank.memo);
+  const hisWords = wordsOf(tracker.memo);
+  const marker = markerOf(tracker.memo);
+  const words = hisWords && !bankWords.includes(hisWords) ? (bankWords ? `${bankWords} ${hisWords}` : hisWords) : bankWords;
+  if (marker === null) return words.slice(0, MEMO_MAX);
+  return words ? `${words.slice(0, MEMO_MAX - marker.length - 1)} ${marker}` : marker;
+}
+
 /**
  * The charges that stand twice (Trade Tracker's copy and the bank's import, src/ynab/bank-copy.ts), each with what one tap on Merge
- * writes: the bank's import takes the copy's category (or transfer payee) and memo, and the copy is deleted. A split's parts cannot be
+ * writes: the bank's import takes the copy's category (or transfer payee) and keeps its own memo words, with the copy's words and marker after them, and the copy is deleted. A split's parts cannot be
  * written onto an existing transaction, so such a pair is listed with a reason and no merge.
  */
 export function pairsFrom(rows: readonly YnabTransactionWire[], categories: readonly YnabCategory[]): CleanupPair[] {
@@ -460,7 +481,7 @@ export function pairsFrom(rows: readonly YnabTransactionWire[], categories: read
     const merge: YnabMerge = {
       keepId: bank.id!,
       removeId: tracker.id!,
-      memo: tracker.memo?.trim() ?? "",
+      memo: mergedMemo(bank, tracker),
       ...(tracker.transfer_account_id ? (tracker.payee_id ? { payeeId: tracker.payee_id } : {}) : tracker.category_id ? { categoryId: tracker.category_id } : {}),
     };
     return { ...base, merge };

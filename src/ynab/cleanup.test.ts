@@ -604,6 +604,19 @@ describe("charges that stand twice in YNAB: the bank's import and Trade Tracker'
     expect(pairs[1]?.merge).toMatchObject({ keepId: "bank-taqueria", removeId: "tt-taqueria", categoryId: "c1" });
   });
 
+  it("keeps the bank's memo words in a merge: the bank's words, then his, then the marker (mw-mr4xgrw.74)", () => {
+    const merged = (bankMemo: string | null, trackerMemo: string) => pairsFrom(wire([{ ...tracker[0]!, memo: trackerMemo }, { ...bank[0]!, memo: bankMemo }]), categories)[0]?.merge?.memo;
+    const marker = "TT:alert-0000000000000001";
+    expect(merged("PAID BY CARD", marker)).toBe(`PAID BY CARD ${marker}`);
+    expect(merged("PAID BY CARD", `dry cleaning ${marker}`)).toBe(`PAID BY CARD dry cleaning ${marker}`);
+    // his words are already the bank's, or the bank's are already his: said once
+    expect(merged("dry cleaning", `dry cleaning ${marker}`)).toBe(`dry cleaning ${marker}`);
+    // a merge cut short left the marker on the bank's copy: it is not doubled
+    expect(merged(`PAID BY CARD ${marker}`, marker)).toBe(`PAID BY CARD ${marker}`);
+    // no bank words: his words and the marker as before
+    expect(merged(null, `dry cleaning ${marker}`)).toBe(`dry cleaning ${marker}`);
+  });
+
   it("pairs a copy with an import up to three days from its date, not four", () => {
     expect(pairsFrom(wire([tracker[0]!, { ...bank[0]!, date: "2026-12-06" }]), categories)).toHaveLength(1);
     expect(pairsFrom(wire([tracker[0]!, { ...bank[0]!, date: "2026-11-30" }]), categories)).toHaveLength(1);

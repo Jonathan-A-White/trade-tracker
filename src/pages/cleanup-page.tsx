@@ -414,7 +414,7 @@ function DoubledCharges({ pairs, merged, busy, canMerge, onMerge }: { pairs: rea
         <>
           <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">In YNAB twice</h2>
           <p className="text-sm text-gray-700 dark:text-gray-300">
-            {pairs.length === 1 ? "1 charge is" : `${pairs.length} charges are`} in YNAB twice: the bank's copy and the one Trade Tracker entered. Merge keeps the bank's copy, gives it the category and memo of the other, and deletes the other. This cannot be undone here.
+            {pairs.length === 1 ? "1 charge is" : `${pairs.length} charges are`} in YNAB twice: the bank's copy and the one Trade Tracker entered. Merge keeps the bank's copy and its memo words, gives it the category and memo words of the other, and deletes the other. This cannot be undone here.
           </p>
           <ul aria-label="Charges in YNAB twice" className="space-y-2">
             {pairs.map((pair) => {
@@ -685,7 +685,7 @@ export default function CleanupPage() {
     }
   }
 
-  // Merge: the bank's copy takes the category and memo of Trade Tracker's, and Trade Tracker's is deleted; only on his tap
+  // Merge: the bank's copy takes the category of Trade Tracker's and keeps its own memo words (Trade Tracker's follow them), and Trade Tracker's is deleted; only on his tap
   async function mergeThese(these: readonly CleanupPair[]) {
     const merges = these.flatMap((p) => (p.merge ? [p.merge] : []));
     if (!merge || saving || merges.length === 0) return;
