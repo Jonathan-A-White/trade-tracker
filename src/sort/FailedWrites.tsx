@@ -20,7 +20,7 @@ function dayLine(date: string): string {
 }
 
 /** What the write was, in a line: 'Cleaners · $43.12 · Dec 1'. */
-export function writeLine(item: YnabOutboxItem): string {
+function writeLine(item: YnabOutboxItem): string {
   const { payload } = item;
   if (payload.kind === "delete") return "Removing an entry from YNAB";
   const t = payload.transaction;
