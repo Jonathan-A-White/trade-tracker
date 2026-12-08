@@ -10,6 +10,7 @@ import { useYnabOn } from "@/settings/connections";
 import { useFamilyFeed } from "@/sort/sort-context";
 import { ApprovedForYou } from "@/sort/ApprovedForYou";
 import { WaitingCard } from "@/sort/WaitingCard";
+import { FailedWrites } from "@/sort/FailedWrites";
 import { BudgetIdeas } from "@/ynab/BudgetIdeas";
 
 export function HomePage() {
@@ -93,6 +94,7 @@ export function HomePage() {
         )}
         <WaitingCard family={family} />
         <ApprovedForYou />
+        <FailedWrites />
         {ynabOn && (
           <Link
             to="/cleanup"

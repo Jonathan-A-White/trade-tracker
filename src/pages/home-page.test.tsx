@@ -4,6 +4,7 @@ import { MemoryRouter, useRoutes } from "react-router";
 import { FactoryProvider } from "@/contexts/factory-context";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { db } from "@/db/database";
+import type { YnabOutboxItem } from "@/contracts/types";
 import { FamilyRepository } from "@/db/repositories/family-repository";
 import { makeAlertsClient, type AlertsClient } from "@/family/alerts-client";
 import { fakeAlerts, type FakeAlerts } from "@/family/fake-alerts";
@@ -591,5 +592,58 @@ describe("Home: Budget ideas", () => {
     expect(await screen.findByText("Start New Trip")).toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(screen.queryByRole("region", { name: "Budget ideas" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Home: writes YNAB refused for good", () => {
+  const WHICH_ONE = "Which one? YNAB already holds more than one bank copy of this charge. Sort the right one in YNAB, then discard this.";
+  const input = { accountId: "a1", date: "2026-12-01", amount: 43.12, payeeName: "Cleaners" };
+
+  async function failedRow(clientId: string, reason: string, over: Partial<YnabOutboxItem> = {}) {
+    await db.ynabOutbox.put({ clientId, payload: { kind: "create", localId: clientId, transaction: input }, stage: "failed", queuedAt: 1, attempts: 1, reason, ...over });
+  }
+
+  beforeEach(async () => {
+    await setYnabOn(true);
+  });
+
+  it("says why a write failed, with the words the writer gave: 'Which one?'", async () => {
+    await failedRow("w1", WHICH_ONE);
+    renderHome({ me: "Jonathan" });
+    const region = await screen.findByRole("region", { name: "Not sent to YNAB" });
+    expect(within(region).getByText(WHICH_ONE)).toBeInTheDocument();
+    expect(within(region).getByText(/Cleaners/)).toBeInTheDocument();
+  });
+
+  it("says the split and 'did not accept' reasons the same way", async () => {
+    await failedRow("w1", "The split does not add up to the total.");
+    await failedRow("w2", "YNAB did not accept this transaction (400).", { queuedAt: 2 });
+    renderHome({ me: "Jonathan" });
+    expect(await screen.findByText("The split does not add up to the total.")).toBeInTheDocument();
+    expect(screen.getByText("YNAB did not accept this transaction (400).")).toBeInTheDocument();
+  });
+
+  it("draws nothing for a write that is waiting or sent, or while YNAB is Off", async () => {
+    await failedRow("w1", "passing trouble", { stage: "waiting" });
+    await failedRow("w2", "", { stage: "sent", reason: undefined, queuedAt: 2 });
+    renderHome({ me: "Jonathan" });
+    expect(await screen.findByText("Start New Trip")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Not sent to YNAB" })).not.toBeInTheDocument();
+    await failedRow("w3", WHICH_ONE, { queuedAt: 3 });
+    expect(await screen.findByRole("region", { name: "Not sent to YNAB" })).toBeInTheDocument();
+    await setYnabOn(false);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Not sent to YNAB" })).not.toBeInTheDocument());
+  });
+
+  it("Discard forgets the failed write through the writer", async () => {
+    await failedRow("w1", WHICH_ONE);
+    const discard = vi.fn(async (clientId: string) => {
+      await db.ynabOutbox.delete(clientId);
+    });
+    const user = userEvent.setup();
+    renderHome({ writer: { create: async () => "x", discard, retry: async () => {} }, me: "Jonathan" });
+    await user.click(await screen.findByRole("button", { name: "Discard" }));
+    expect(discard).toHaveBeenCalledWith("w1");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Not sent to YNAB" })).not.toBeInTheDocument());
   });
 });
