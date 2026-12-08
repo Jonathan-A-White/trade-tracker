@@ -798,3 +798,30 @@ describe("the YNAB writer: restore", () => {
     expect(ynab.transactions[0]?.approved).toBe(true);
   });
 });
+
+describe("the YNAB writer: drop an unapproved transaction (mw-mr4xgrw.68)", () => {
+  const unapproved = { id: "hold-1", account_id: "a1", date: "2026-11-21", amount: -100_000, payee_name: "DANBURY HOSPITAL", approved: false };
+
+  it("deletes the transaction in YNAB by its id, and nothing else", async () => {
+    await setup();
+    ynab.transactions.push(unapproved, { ...unapproved, id: "hold-2" });
+    await writer.drop("hold-1");
+    expect(ynab.transactions.map((t) => t.id)).toEqual(["hold-2"]);
+    expect(ynab.requests.filter((r) => r.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("treats one already gone as dropped", async () => {
+    await setup();
+    await expect(writer.drop("nope")).resolves.toBeUndefined();
+  });
+
+  it("rejects with the busy line while YNAB's hour is used up, sending nothing", async () => {
+    await setup();
+    ynab.transactions.push(unapproved);
+    localStorage.setItem(YNAB_BUSY_KEY, String(Date.now() + 60_000));
+    const before = ynab.requests.length;
+    await expect(writer.drop("hold-1")).rejects.toThrow(/YNAB is busy/);
+    expect(ynab.requests).toHaveLength(before);
+    expect(ynab.transactions).toHaveLength(1);
+  });
+});

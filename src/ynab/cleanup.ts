@@ -6,7 +6,7 @@ import { CheckImageRepository } from "@/db/repositories/check-image-repository";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { bandOfSize, fallbackCategory, seenCategoryIds, suggestAtOnce } from "@/sort/suggest";
 import { judgeTransfer, missingPayeeLine } from "@/sort/transfer";
-import { money } from "@/sort/waiting";
+import { money, readKept } from "@/sort/waiting";
 import type { YnabClient } from "./api";
 import { doubledPairs, markerOf } from "./bank-copy";
 import { MEMO_MAX, memoFor, resolveCheckRead, type CheckRead } from "./check-read";
@@ -185,6 +185,10 @@ export interface CleanupItem {
   writeMemo?: string;
   /** a plain first line, said above the why: what a transfer moved, the parts of a split, or that YNAB already holds the category */
   note?: string;
+  /** the YNAB account it is in */
+  account: string;
+  /** another unapproved transaction has the same account, payee, amount and date: possibly a hold that will drop off by itself, and he has not kept this one */
+  duplicate?: true;
 }
 
 export interface CleanupContext {
@@ -202,6 +206,8 @@ export interface CleanupContext {
   payees?: readonly YnabPayee[];
   /** every transaction read (the unapproved and the recent past): a transfer's other side is looked for among them */
   known?: readonly YnabTransactionWire[];
+  /** the ids of the items he kept after they were marked a possible duplicate hold: never marked again */
+  kept?: ReadonlySet<string>;
 }
 
 const LOAN_TYPES = new Set(["mortgage", "autoLoan", "studentLoan", "personalLoan", "medicalDebt", "otherDebt", "otherLiability", "lineOfCredit"]);
@@ -256,6 +262,21 @@ export function compareItems(a: { check?: boolean | string; date: string; id: st
 }
 
 /**
+ * The ids of the unapproved transactions that have a twin among them: the same account, payee (case and outer spaces aside), amount and date
+ * (YNAB carries a date, not a time). A row with no payee has none: nothing says it is one.
+ */
+export function possibleDuplicates(rows: readonly YnabTransactionWire[]): Set<string> {
+  const groups = new Map<string, string[]>();
+  for (const r of rows) {
+    const payee = r.payee_name?.trim();
+    if (r.deleted || r.approved === true || typeof r.id !== "string" || !payee) continue;
+    const key = [r.account_id, payeeKey(payee), r.amount, r.date].join("\u0000");
+    groups.set(key, [...(groups.get(key) ?? []), r.id]);
+  }
+  return new Set([...groups.values()].filter((ids) => ids.length > 1).flat());
+}
+
+/**
  * The unapproved transactions as items, oldest first, the checks after all the rest; the sure ones are ticked. A categorized one keeps its own category. A payee
  * nothing is known of goes to Stuff I Forgot to Budget For, unticked (the Governor, 2026-11-11), left without a category only when the
  * budget has none such. Money in (a positive amount) never does: it goes to Inflow: Ready to Assign unless the payee's earlier inflows point
@@ -269,6 +290,7 @@ export function buildItems(rows: readonly YnabTransactionWire[], context: Cleanu
   // a charge is judged among the spending categories; Ready to Assign is for money in
   const spending = categories.filter((c) => !isInflowCategory(c));
   const forgotId = fallbackCategory(categories)?.id;
+  const twins = possibleDuplicates(rows);
   const suggested = new Map<string, Suggested | null>();
   // a charge is judged by its size too (a payee's history may split by size), so the answer is kept per payee and amount
   const suggestion = (payee: string, inflow: boolean, dollars: number) => {
@@ -283,9 +305,10 @@ export function buildItems(rows: readonly YnabTransactionWire[], context: Cleanu
     .map((row): CleanupItem => {
       const payee = row.payee_name?.trim() || "No payee";
       const check = checkNumberOf(payee);
+      const duplicate = twins.has(row.id!) && !context.kept?.has(row.id!);
       // each check is its own card: its key is the transaction's, so one check never merges with another
       const key = check === null ? payeeKey(payee) : `check:${row.id}`;
-      const base = { id: row.id!, date: row.date, payee, key, amount: row.amount / 1000, memo: row.memo?.trim() ?? "", ynabCategoryId: row.category_id ?? null, seen: [] as string[], open: false, ...(check === null ? {} : { check }) };
+      const base = { id: row.id!, account: row.account_id, date: row.date, payee, key, amount: row.amount / 1000, memo: row.memo?.trim() ?? "", ynabCategoryId: row.category_id ?? null, seen: [] as string[], open: false, ...(check === null ? {} : { check }), ...(duplicate ? { duplicate: true as const } : {}) };
       if (row.subtransactions && row.subtransactions.length > 0) {
         return { ...base, categoryId: null, fixedLabel: "Split", note: describeSplit(row, categories, accounts), confidence: "unsure", why: "Approving it keeps its parts as they are.", ticked: false };
       }
@@ -507,7 +530,7 @@ export async function loadCleanup(
     client.transactionsSince(budgetId, day(now - TALLY_WINDOW_DAYS * 24 * 60 * 60_000)),
   ]);
   const tally = readTally();
-  const built = buildItems(unapproved, { categories, history: payeeHistory(past, notCounted), tally: tally?.budgetId === budgetId ? tally : null, notCounted, inflow, accounts, payees, known: [...past, ...unapproved] });
+  const built = buildItems(unapproved, { categories, history: payeeHistory(past, notCounted), tally: tally?.budgetId === budgetId ? tally : null, notCounted, inflow, accounts, payees, known: [...past, ...unapproved], kept: readKept() });
   // a check whose image was read on an earlier visit has that read applied again; the mill is not asked twice
   const kept = await new CheckImageRepository().many(built.filter((i) => i.check !== undefined).map((i) => i.id));
   const items = built.map((item) => {

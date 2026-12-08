@@ -1150,3 +1150,104 @@ describe("Clean up: charges in YNAB twice (mw-mr4xgrw.69)", () => {
     expect(screen.queryByRole("list", { name: "Charges in YNAB twice" })).not.toBeInTheDocument();
   });
 });
+
+describe("Clean up: a possible duplicate hold, Drop and Keep (mw-mr4xgrw.68)", () => {
+  const deletes = () => ynab.requests.filter((r) => r.method === "DELETE");
+  // ConfirmDialog has no dialog role: its card is the parent of its heading
+  const dialog = async () => within((await screen.findByRole("heading", { name: "Drop this charge?" })).parentElement!);
+  // the Nov 21 Danbury charges as YNAB's unapproved items: two of $100.00 the same day, and the $0.01 check of the card
+  beforeEach(() => {
+    ynab.transactions.push(
+      unapproved("DANBURY HOSPITAL", null, "2026-11-21", { id: "dh1", amount: -100_000 }),
+      unapproved("DANBURY HOSPITAL", null, "2026-11-21", { id: "dh2", amount: -100_000 }),
+      unapproved("NORWALK HOS DANBURY USA", null, "2026-11-21", { id: "dh3", amount: -10 }),
+    );
+  });
+
+  it("labels each of the pair 'Possible duplicate hold', with Keep, and not the $0.01 charge", async () => {
+    renderPage();
+    const pair = await screen.findByRole("group", { name: "DANBURY HOSPITAL" });
+    expect(within(pair).getAllByText("Possible duplicate hold")).toHaveLength(2);
+    expect(within(pair).getAllByRole("button", { name: /^Keep \$100\.00 on 2026-11-21$/ })).toHaveLength(2);
+    const small = groupOfPayee("NORWALK HOS DANBURY USA");
+    expect(within(small).queryByText("Possible duplicate hold")).not.toBeInTheDocument();
+    expect(within(small).queryByRole("button", { name: /^Keep/ })).not.toBeInTheDocument();
+    // a Drop on every waiting item, marked or not
+    expect(within(small).getByRole("button", { name: "Drop $0.01 on 2026-11-21" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^Drop \$/ })).toHaveLength(screen.getAllByRole("checkbox", { name: /^Approve / }).length);
+    expect(deletes()).toHaveLength(0);
+  });
+
+  it("Drop asks first; cancelling deletes nothing", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const small = await screen.findByRole("group", { name: "NORWALK HOS DANBURY USA" });
+    await user.click(within(small).getByRole("button", { name: "Drop $0.01 on 2026-11-21" }));
+    await user.click((await dialog()).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Drop this charge?" })).not.toBeInTheDocument());
+    expect(deletes()).toHaveLength(0);
+    expect(ynab.transactions.find((t) => t.id === "dh3")).toBeDefined();
+    expect(screen.getByRole("group", { name: "NORWALK HOS DANBURY USA" })).toBeInTheDocument();
+  });
+
+  it("Drop, once confirmed, deletes that one in YNAB and takes it off the list", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const small = await screen.findByRole("group", { name: "NORWALK HOS DANBURY USA" });
+    await user.click(within(small).getByRole("button", { name: "Drop $0.01 on 2026-11-21" }));
+    await user.click((await dialog()).getByRole("button", { name: "Drop" }));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "NORWALK HOS DANBURY USA" })).not.toBeInTheDocument());
+    expect(deletes()).toHaveLength(1);
+    expect(deletes()[0]!.path).toContain("/budgets/b1/transactions/dh3");
+    expect(ynab.transactions.find((t) => t.id === "dh3")).toBeUndefined();
+    expect(ynab.transactions.find((t) => t.id === "dh1")).toBeDefined();
+  });
+
+  it("Drop of one of the pair leaves the other in the list, no longer marked", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const pair = await screen.findByRole("group", { name: "DANBURY HOSPITAL" });
+    await user.click(within(pair).getAllByRole("button", { name: /^Drop \$100\.00/ })[0]!);
+    await user.click((await dialog()).getByRole("button", { name: "Drop" }));
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    await waitFor(() => expect(within(screen.getByRole("group", { name: "DANBURY HOSPITAL" })).getAllByRole("button", { name: /^Drop \$/ })).toHaveLength(1));
+    // its twin is gone: nothing is left for it to be a duplicate of
+    expect(within(screen.getByRole("group", { name: "DANBURY HOSPITAL" })).queryByText("Possible duplicate hold")).not.toBeInTheDocument();
+  });
+
+  it("says so when YNAB refuses the delete, and keeps the item listed", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const small = await screen.findByRole("group", { name: "NORWALK HOS DANBURY USA" });
+    ynab.transactions = ynab.transactions.filter((t) => t.id !== "dh3");
+    ynab.transactions.push(unapproved("NORWALK HOS DANBURY USA", null, "2026-11-21", { id: "dh3", amount: -10 }));
+    localStorage.setItem(YNAB_BUSY_KEY, String(Date.now() + 60_000));
+    await user.click(within(small).getByRole("button", { name: "Drop $0.01 on 2026-11-21" }));
+    await user.click((await dialog()).getByRole("button", { name: "Drop" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Could not drop/);
+    expect(screen.getByRole("group", { name: "NORWALK HOS DANBURY USA" })).toBeInTheDocument();
+  });
+
+  it("Keep clears the label of that one, leaves the item listed, writes nothing, and is kept on the device", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const pair = await screen.findByRole("group", { name: "DANBURY HOSPITAL" });
+    await user.click(within(pair).getAllByRole("button", { name: /^Keep \$100\.00/ })[0]!);
+    const after = screen.getByRole("group", { name: "DANBURY HOSPITAL" });
+    expect(within(after).getAllByText("Possible duplicate hold")).toHaveLength(1);
+    expect(within(after).getAllByRole("checkbox", { name: /^Approve / })).toHaveLength(2);
+    expect(deletes()).toHaveLength(0);
+    expect(patches()).toHaveLength(0);
+  });
+
+  it("a Kept item stays unmarked when Clean up is opened again", async () => {
+    const user = userEvent.setup();
+    const first = renderPage();
+    const pair = await screen.findByRole("group", { name: "DANBURY HOSPITAL" });
+    await user.click(within(pair).getAllByRole("button", { name: /^Keep \$100\.00/ })[0]!);
+    first.unmount();
+    renderPage();
+    const again = await screen.findByRole("group", { name: "DANBURY HOSPITAL" });
+    expect(within(again).getAllByText("Possible duplicate hold")).toHaveLength(1);
+  });
+});

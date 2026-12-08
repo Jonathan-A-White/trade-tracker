@@ -666,3 +666,45 @@ describe("charges that stand twice in YNAB: the bank's import and Trade Tracker'
     expect(ynab.requests.filter((r) => r.method !== "GET")).toHaveLength(0);
   });
 });
+
+describe("two unapproved with the same account, payee, amount and date are a possible duplicate hold (mw-mr4xgrw.68)", () => {
+  const ctx = { categories, history: new Map(), tally: null, notCounted: none };
+  const unapproved = (over: Partial<YnabTransactionWire> = {}) => tx("Danbury Hospital", null, "2026-11-21", { approved: false, amount: -100_000, ...over });
+  const marked = (rows: YnabTransactionWire[], more: Partial<typeof ctx & { kept: ReadonlySet<string> }> = {}) => buildItems(rows, { ...ctx, ...more }).map((i) => !!i.duplicate);
+
+  it("marks both of a pair, and nothing else", () => {
+    expect(marked([unapproved({ id: "d1" }), unapproved({ id: "d2" })])).toEqual([true, true]);
+    expect(marked([unapproved({ id: "d1" })])).toEqual([false]);
+  });
+
+  it("does not mark a pair that differs in date, amount, payee or account", () => {
+    expect(marked([unapproved({ id: "d1" }), unapproved({ id: "d2", date: "2026-11-22" })])).toEqual([false, false]);
+    expect(marked([unapproved({ id: "d1" }), unapproved({ id: "d2", amount: -100_010 })])).toEqual([false, false]);
+    expect(marked([unapproved({ id: "d1" }), unapproved({ id: "d2", payee_name: "Danbury Pharmacy" })])).toEqual([false, false]);
+    expect(marked([unapproved({ id: "d1" }), unapproved({ id: "d2", account_id: "a2" })])).toEqual([false, false]);
+  });
+
+  it("takes the payee's case and outer spaces as one, and ignores an approved or deleted twin", () => {
+    expect(marked([unapproved({ id: "d1" }), unapproved({ id: "d2", payee_name: " DANBURY hospital " })])).toEqual([true, true]);
+    expect(marked([unapproved({ id: "d1" }), unapproved({ id: "d2", deleted: true })])).toEqual([false]);
+    expect(marked([unapproved({ id: "d1" }), unapproved({ id: "d2", approved: true })])).toEqual([false]);
+  });
+
+  it("does not mark rows with no payee", () => {
+    expect(marked([unapproved({ id: "d1", payee_name: null }), unapproved({ id: "d2", payee_name: null })])).toEqual([false, false]);
+  });
+
+  it("clears the mark of one he kept, and leaves its twin's", () => {
+    expect(marked([unapproved({ id: "d1" }), unapproved({ id: "d2" })], { kept: new Set(["d1"]) })).toEqual([false, true]);
+  });
+
+  it("marks the Nov 21 Danbury pair and not the $0.01 NORWALK HOS DANBURY USA", () => {
+    const rows = [
+      unapproved({ id: "dh1", payee_name: "DANBURY HOSPITAL" }),
+      unapproved({ id: "dh2", payee_name: "DANBURY HOSPITAL" }),
+      unapproved({ id: "dh3", payee_name: "NORWALK HOS DANBURY USA", amount: -10 }),
+    ];
+    const items = buildItems(rows, ctx);
+    expect(Object.fromEntries(items.map((i) => [i.id, !!i.duplicate]))).toEqual({ dh1: true, dh2: true, dh3: false });
+  });
+});

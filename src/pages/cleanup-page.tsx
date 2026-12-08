@@ -7,6 +7,8 @@
 // (never sent to YNAB), and the mill reads its payee and memo to suggest the category; Approve writes the payee read into the memo.
 // A charge that stands twice in YNAB (the bank's import and the copy Trade Tracker entered) is listed first, "In YNAB twice", with Merge for each
 // and for all: the bank's copy takes the other's category and memo and the other is deleted, only on his tap (src/ynab/bank-copy.ts).
+// Every card has Drop (deleted in YNAB, after a confirm); one with the same account, payee, amount and date as another waiting is marked
+// "Possible duplicate hold" and has Keep, which clears the mark on this phone (the same Keep as the Sort sheet's).
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { Link } from "react-router";
@@ -22,7 +24,7 @@ import { RECEIPT_STILL, stillFromFile } from "@/scanner/capture-still";
 import { useYnabOn } from "@/settings/connections";
 import { useCleanupDeps } from "@/sort/sort-context";
 import { buildRequest, readHistory, resolveSuggestion, tallyFor } from "@/sort/suggest";
-import { money } from "@/sort/waiting";
+import { keepCharge, money } from "@/sort/waiting";
 import { refreshCache } from "@/ynab/cache";
 import { resolveCheckRead } from "@/ynab/check-read";
 import { applyCheckRead, compareItems, groupPage, isInflowCategory, loadCleanup, pageAfter, withHeldNotes, type CleanupGroup, type CleanupItem, type CleanupPair, type Confidence } from "@/ynab/cleanup";
@@ -101,6 +103,36 @@ function CategorySelect({ label, value, categories, onChange, mixed = false }: {
   );
 }
 
+/** What marks an item that may be a hold that drops off by itself: the same words as the Sort sheet and Home's Waiting. */
+const DUPLICATE_HOLD = "Possible duplicate hold";
+
+/** Keep (only on one marked a possible duplicate hold) and Drop, for one item: Drop deletes it in YNAB, after its confirm. */
+function ItemActions({ item, what, busy, onKeep, onDrop, className = "" }: { item: CleanupItem; what: string; busy: boolean; onKeep: (id: string) => void; onDrop: ((item: CleanupItem) => void) | null; className?: string }) {
+  return (
+    <>
+      {item.duplicate && (
+        <p className={`text-sm text-gray-700 dark:text-gray-300 ${className}`}>
+          <span className="font-medium text-amber-700 dark:text-amber-400">{DUPLICATE_HOLD}</span> · the same account, payee, amount and date as another waiting here. It may drop off the card by itself.
+        </p>
+      )}
+      {(item.duplicate || onDrop) && (
+        <div className={`flex gap-2 ${className}`}>
+          {item.duplicate && (
+            <button type="button" aria-label={`Keep ${what}`} disabled={busy} className={`${SECONDARY} flex-1`} onClick={() => onKeep(item.id)}>
+              Keep
+            </button>
+          )}
+          {onDrop && (
+            <button type="button" aria-label={`Drop ${what}`} disabled={busy} className={`${SECONDARY} flex-1`} onClick={() => onDrop(item)}>
+              Drop
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 function GroupCard({
   group,
   categories,
@@ -109,6 +141,8 @@ function GroupCard({
   onTick,
   onTickAll,
   onAlways,
+  onKeep,
+  onDrop,
   busy,
 }: {
   group: CleanupGroup;
@@ -119,6 +153,9 @@ function GroupCard({
   onTickAll: (key: string, on: boolean) => void;
   /** taps "Always <category>"; null while that cannot be done (no writer) */
   onAlways: ((group: CleanupGroup, categoryId: string) => void) | null;
+  onKeep: (id: string) => void;
+  /** taps Drop on an item; null while that cannot be done (no writer) */
+  onDrop: ((item: CleanupItem) => void) | null;
   busy: boolean;
 }) {
   const best = bestOf(group.items);
@@ -180,6 +217,7 @@ function GroupCard({
                   </div>
                 )
               )}
+              <ItemActions item={item} what={what} busy={busy} onKeep={onKeep} onDrop={onDrop} className="pl-8" />
             </li>
           );
         })}
@@ -241,6 +279,9 @@ function CheckCard({
   onImage,
   canUndo,
   onUndo,
+  onKeep,
+  onDrop,
+  busy,
 }: {
   group: CleanupGroup;
   categories: readonly YnabCategory[];
@@ -253,6 +294,9 @@ function CheckCard({
   /** an image he replaced is still kept, until he leaves the card */
   canUndo: boolean;
   onUndo: (item: CleanupItem) => void;
+  onKeep: (id: string) => void;
+  onDrop: ((item: CleanupItem) => void) | null;
+  busy: boolean;
 }) {
   const item = group.items[0]!;
   const number = item.check ?? "";
@@ -292,6 +336,7 @@ function CheckCard({
       ) : (
         <CategorySelect label={`Category for ${group.payee}`} value={item.categoryId ?? ""} categories={choicesFor(categories, item.amount > 0)} onChange={(id) => onItemCategory(item.id, id)} />
       )}
+      <ItemActions item={item} what={what} busy={busy} onKeep={onKeep} onDrop={onDrop} />
       {image && <CheckThumb image={image} check={number} />}
       <button type="button" className={`${SECONDARY} w-full`} onClick={() => file.current?.click()}>
         {image ? "Replace check image" : "Add check image"}
@@ -451,7 +496,7 @@ function DoubledCharges({ pairs, merged, busy, canMerge, onMerge }: { pairs: rea
 export default function CleanupPage() {
   const on = useYnabOn();
   const deps = useCleanupDeps();
-  const { getClient, approve, restore, merge, suggest, suggestTimeoutMs, readCheck, checkTimeoutMs } = deps;
+  const { getClient, approve, restore, merge, drop, suggest, suggestTimeoutMs, readCheck, checkTimeoutMs } = deps;
   const [phase, setPhase] = useState<Phase>({ state: "loading" });
   const [items, setItems] = useState<CleanupItem[]>([]);
   const [categories, setCategories] = useState<YnabCategory[]>([]);
@@ -468,6 +513,8 @@ export default function CleanupPage() {
   const [checkNotes, setCheckNotes] = useState<Record<string, string>>({});
   // a second image waiting for his answer to "Replace the check image?"
   const [pendingImage, setPendingImage] = useState<{ item: CleanupItem; file: Blob } | null>(null);
+  // the item he tapped Drop on, waiting for his answer to "Drop this charge?"
+  const [dropping, setDropping] = useState<CleanupItem | null>(null);
   const asked = useRef(new Set<string>());
 
   // read YNAB afresh on opening and when he goes through them again
@@ -708,6 +755,35 @@ export default function CleanupPage() {
     }
   }
 
+  // Keep: the mark is cleared on this phone and nothing is written; the item stays to approve
+  const onKeep = (id: string) => {
+    keepCharge(id);
+    change((i) => i.id === id, { duplicate: undefined });
+  };
+
+  // Drop: deleted in YNAB after his confirm; it leaves the list, its last twin loses the mark, and the page keeps its place
+  async function dropItem(item: CleanupItem) {
+    if (!drop || saving) return;
+    setSaving(true);
+    setWriteError(null);
+    try {
+      await drop(item.id);
+      const before = items.slice(0, start).some((i) => i.id === item.id) ? 1 : 0;
+      const sameCharge = (i: CleanupItem) => i.account === item.account && i.key === item.key && i.amount === item.amount && i.date === item.date;
+      // a charge left with no twin is no longer a possible duplicate
+      setItems((all) => {
+        const rest = all.filter((i) => i.id !== item.id);
+        const twins = rest.filter(sameCharge);
+        return twins.length === 1 ? rest.map((i) => (i.id === twins[0]!.id ? { ...i, duplicate: undefined } : i)) : rest;
+      });
+      setStart((s) => Math.max(0, s - before));
+    } catch (err) {
+      setWriteError(`Could not drop this: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const picked = page.filter((i) => i.ticked && (i.categoryId !== null || !!i.fixedLabel));
 
   async function approvePage() {
@@ -772,6 +848,19 @@ export default function CleanupPage() {
           onConfirm={() => void replaceImage()}
           onCancel={() => setPendingImage(null)}
         />
+        <ConfirmDialog
+          open={dropping !== null}
+          title="Drop this charge?"
+          message={`${dropping ? `${said(dropping.amount)} at ${dropping.payee} on ${dropping.date}` : "This charge"} is deleted in YNAB and comes off this list. Use it for a hold that never became a charge. This cannot be undone here.`}
+          confirmLabel="Drop"
+          variant="danger"
+          onConfirm={() => {
+            const item = dropping;
+            setDropping(null);
+            if (item) void dropItem(item);
+          }}
+          onCancel={() => setDropping(null)}
+        />
         {phase.state === "ready" && (pairs.length > 0 || merged !== null) && (
           <DoubledCharges pairs={pairs} merged={merged} busy={saving} canMerge={!!merge} onMerge={(these) => void mergeThese(these)} />
         )}
@@ -819,10 +908,13 @@ export default function CleanupPage() {
                     onImage={(item, file) => void offerImage(item, file)}
                     canUndo={replaced[group.items[0].id] !== undefined}
                     onUndo={(item) => void undoImage(item)}
+                    onKeep={onKeep}
+                    onDrop={drop ? setDropping : null}
+                    busy={saving}
                   />
                 </div>
               ) : (
-                <GroupCard key={group.key} group={group} categories={categories} onGroupCategory={onGroupCategory} onItemCategory={onItemCategory} onTick={onTick} onTickAll={onTickAll} onAlways={approve ? (g, id) => void always(g, id) : null} busy={saving} />
+                <GroupCard key={group.key} group={group} categories={categories} onGroupCategory={onGroupCategory} onItemCategory={onItemCategory} onTick={onTick} onTickAll={onTickAll} onAlways={approve ? (g, id) => void always(g, id) : null} onKeep={onKeep} onDrop={drop ? setDropping : null} busy={saving} />
               ),
             )}
             <div className="sticky bottom-(--tt-nav-h) flex flex-wrap gap-2 bg-gray-50 dark:bg-gray-900 py-2">

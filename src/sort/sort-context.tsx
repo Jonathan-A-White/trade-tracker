@@ -50,7 +50,7 @@ import {
 } from "./waiting";
 
 /** What the sheet needs of the YNAB writer (and Clean up, `approve`, when the writer has it). */
-export type SortWriter = Pick<YnabWriter, "create"> & Partial<Pick<YnabWriter, "approve" | "restore" | "mergePairs" | "retry" | "discard">>;
+export type SortWriter = Pick<YnabWriter, "create"> & Partial<Pick<YnabWriter, "approve" | "restore" | "mergePairs" | "drop" | "retry" | "discard">>;
 
 /** The parts a test replaces: each left out is the app's own. */
 export interface SortSeams {
@@ -293,6 +293,8 @@ export interface CleanupDeps {
   restore: YnabWriter["restore"] | null;
   /** merges the charges that stand twice in YNAB; null when the writer is not there */
   merge: YnabWriter["mergePairs"] | null;
+  /** deletes an unapproved transaction in YNAB (Drop); null when the writer is not there */
+  drop: YnabWriter["drop"] | null;
   /** puts a write YNAB refused for good back in the queue; null when the writer is not there */
   retryWrite: YnabWriter["retry"] | null;
   /** forgets a write YNAB refused for good; null when the writer is not there */
@@ -314,7 +316,7 @@ export function useCleanupDeps(): CleanupDeps {
   const appSuggest = useAppSuggest();
   const appReadCheck = useAppReadCheck();
   const appReplyIdea = useAppReplyIdea();
-  const { approve, restore, mergePairs, retry, discard } = seams.writer ?? {};
+  const { approve, restore, mergePairs, drop, retry, discard } = seams.writer ?? {};
   const seamClient = seams.ynabClient;
   const getClient = useCallback(() => (seamClient ? seamClient() : clientFor("the transactions")), [seamClient, clientFor]);
   return {
@@ -322,6 +324,7 @@ export function useCleanupDeps(): CleanupDeps {
     approve: approve ?? null,
     restore: restore ?? null,
     merge: mergePairs ?? null,
+    drop: drop ?? null,
     retryWrite: retry ?? null,
     discardWrite: discard ?? null,
     suggest: seams.suggest !== undefined ? seams.suggest : appSuggest,

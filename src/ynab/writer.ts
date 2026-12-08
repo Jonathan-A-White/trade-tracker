@@ -63,6 +63,11 @@ export interface YnabWriter {
    * (one PATCH), then the copy is deleted. Awaited and unqueued like approve; nothing is deleted when the patch fails.
    */
   mergePairs(merges: readonly YnabMerge[]): Promise<void>;
+  /**
+   * Deletes an unapproved transaction in YNAB (Clean up's Drop: a hold that never became a charge). Awaited and unqueued like approve: a
+   * failure rejects with its plain sentence; one already gone is as good as dropped.
+   */
+  drop(id: string): Promise<void>;
   retry(clientId: string): Promise<void>;
   discard(clientId: string): Promise<void>;
   status(): Promise<OutboxStatus>;
@@ -358,6 +363,16 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
           }
         }
         await repo.relink(m.removeId, m.keepId);
+      }
+    },
+    async drop(id) {
+      const { client, budgetId } = await awaited();
+      try {
+        await client.deleteTransaction(budgetId, id);
+      } catch (err) {
+        if (err instanceof YnabRateLimitedError) throw beBusy(err.retryAfterMs);
+        if (err instanceof YnabNotFoundError) return;
+        throw new Error(`YNAB did not delete it (${err instanceof Error && err.message ? err.message : "no answer"}).`);
       }
     },
     retry: (clientId) => outbox.retry(clientId),
