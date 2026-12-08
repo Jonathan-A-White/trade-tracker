@@ -172,7 +172,7 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
               ((t.memo ?? "").endsWith(marker) || t.memo === `TT:${write.localId}`),
           );
           if (found?.id) {
-            await repo.setYnabId(write.localId, found.id);
+            await repo.setYnabId(write.localId, found.id, { bank: !!found.import_id });
             return;
           }
         }
@@ -199,14 +199,26 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
             ],
             call,
           );
-          await repo.setYnabId(write.localId, copy.id!);
+          await repo.setYnabId(write.localId, copy.id!, { bank: true });
           return;
         }
         const created = await client.createTransaction(budgetId, wire, call);
         await repo.setYnabId(write.localId, created.id);
       } else if (write.kind === "update") {
-        const ynabId = await repo.ynabIdOf(write.localId);
+        const link = await repo.getLink(write.localId);
+        const ynabId = link?.ynabId;
         if (!ynabId) throw new PermanentSendError("The transaction never reached YNAB, so there is nothing to change there.");
+        if (link.bank) {
+          // the bank's own import took this entry: change what he sorts (category, memo) and leave what the bank owns (cleared, payee, amount, date)
+          const t = write.transaction;
+          if (t.splits && t.splits.length > 0) throw new PermanentSendError(BANK_COPY_SPLIT);
+          await client.updateTransactions(
+            budgetId,
+            [{ id: ynabId, memo: memoWithMarker(t.memo, write.localId), approved: true, ...(t.transfer ? { payee_id: t.transfer.payeeId } : t.categoryId ? { category_id: t.categoryId } : {}) }],
+            call,
+          );
+          return;
+        }
         await client.updateTransaction(budgetId, ynabId, toWire(write.transaction, write.localId), call);
       } else {
         const ynabId = await repo.ynabIdOf(write.localId);

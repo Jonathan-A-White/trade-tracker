@@ -429,6 +429,8 @@ export interface YnabLink {
   localId: string;
   ynabId?: string;
   startedAt: number;
+  /** set when the YNAB transaction is the bank's own import (the entry took it, or a merge moved the link to it): an update then leaves its cleared state and payee alone */
+  bank?: true;
 }
 
 /** A card the family spends with, by its last four digits: whose it is and the YNAB account it maps to. */

@@ -30,10 +30,10 @@ export class YnabOutboxRepository {
     return new Set((await db.ynabLinks.toArray()).flatMap((l) => (l.ynabId ? [l.ynabId] : [])));
   }
 
-  /** Points every link to `fromId` at `toId` (the copy it was entered as was merged into another). */
+  /** Points every link to `fromId` at `toId` (the copy it was entered as was merged into the bank's import: the link is then the bank's). */
   async relink(fromId: string, toId: string): Promise<void> {
     const links = (await db.ynabLinks.toArray()).filter((l) => l.ynabId === fromId);
-    for (const link of links) await db.ynabLinks.put({ ...link, ynabId: toId });
+    for (const link of links) await db.ynabLinks.put({ ...link, ynabId: toId, bank: true });
   }
 
   /** Notes that the create is about to be posted: from here on, a retry looks in YNAB before it posts again. */
@@ -42,9 +42,9 @@ export class YnabOutboxRepository {
     if (!there) await db.ynabLinks.put({ localId, startedAt: Date.now() });
   }
 
-  async setYnabId(localId: string, ynabId: string): Promise<void> {
+  async setYnabId(localId: string, ynabId: string, options: { bank?: boolean } = {}): Promise<void> {
     const there = await db.ynabLinks.get(localId);
-    await db.ynabLinks.put({ localId, startedAt: there?.startedAt ?? Date.now(), ynabId });
+    await db.ynabLinks.put({ localId, startedAt: there?.startedAt ?? Date.now(), ynabId, ...(options.bank ? { bank: true as const } : {}) });
   }
 
   async removeLink(localId: string): Promise<void> {

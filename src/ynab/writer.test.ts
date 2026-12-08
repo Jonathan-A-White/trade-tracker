@@ -410,6 +410,48 @@ describe("the YNAB writer: update and delete", () => {
     expect(await new YnabOutboxRepository().pendingCount()).toBe(0);
   });
 
+  it("an update of an entry that took the bank's copy keeps the copy cleared and keeps the bank's payee (mw-mr4xgrw.71)", async () => {
+    await setup();
+    ynab.transactions.push(...doubledCharges().bank);
+    const localId = await writer.create(cleaners);
+    await writer.settled();
+    expect(ynab.transactions.find((t) => t.id === "bank-cleaners")?.cleared).toBe("cleared");
+
+    await writer.update(localId, { ...cleaners, categoryId: "c1", memo: "Dress shirts" });
+    await writer.settled();
+
+    expect(ynab.requests.filter((r) => r.method === "PUT")).toHaveLength(0);
+    expect(ynab.transactions.find((t) => t.id === "bank-cleaners")).toMatchObject({
+      cleared: "cleared",
+      payee_name: "Test Cleaners Bank",
+      category_id: "c1",
+      approved: true,
+      memo: `Dress shirts TT:${localId}`,
+      amount: -49_980,
+      import_id: expect.any(String),
+    });
+    expect(lastStatus()?.state).toBe("sent");
+
+    // and removing it deletes the bank's copy, which is what remove means
+    await writer.remove(localId);
+    await writer.settled();
+    expect(ynab.transactions.find((t) => t.id === "bank-cleaners")).toBeUndefined();
+  });
+
+  it("a merged entry's link follows to the bank's copy, so its update leaves that copy cleared too", async () => {
+    await setup();
+    const { bank, tracker } = doubledCharges();
+    ynab.transactions.push(...bank, ...tracker);
+    const localId = "alert-0000000000000001";
+    await new YnabOutboxRepository().setYnabId(localId, "tt-cleaners");
+    await writer.mergePairs([{ keepId: "bank-cleaners", removeId: "tt-cleaners", categoryId: "c2", memo: `TT:${localId}` }]);
+
+    await writer.update(localId, { ...cleaners, memo: "Changed" });
+    await writer.settled();
+    expect(ynab.requests.filter((r) => r.method === "PUT")).toHaveLength(0);
+    expect(ynab.transactions.find((t) => t.id === "bank-cleaners")).toMatchObject({ cleared: "cleared", payee_name: "Test Cleaners Bank", memo: `Changed TT:${localId}` });
+  });
+
   it("refuses for good an update of a transaction that was never created", async () => {
     await setup();
     await writer.update("never-made", entry);
