@@ -199,7 +199,7 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
             ],
             call,
           );
-          await repo.setYnabId(write.localId, copy.id!, { bank: true });
+          await repo.setYnabId(write.localId, copy.id!, { bank: true, bankMemo: copy.memo?.trim() ?? "" });
           return;
         }
         const created = await client.createTransaction(budgetId, wire, call);
@@ -212,9 +212,18 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
           // the bank's own import took this entry: change what he sorts (category, memo) and leave what the bank owns (cleared, payee, amount, date)
           const t = write.transaction;
           if (t.splits && t.splits.length > 0) throw new PermanentSendError(BANK_COPY_SPLIT);
+          // no words of his own: the bank's own words stay (kept on the link when the entry took the copy); when they are not known, the memo is left as it is
+          const words = t.memo?.trim() || link.bankMemo;
           await client.updateTransactions(
             budgetId,
-            [{ id: ynabId, memo: memoWithMarker(t.memo, write.localId), approved: true, ...(t.transfer ? { payee_id: t.transfer.payeeId } : t.categoryId ? { category_id: t.categoryId } : {}) }],
+            [
+              {
+                id: ynabId,
+                ...(words === undefined ? {} : { memo: memoWithMarker(words, write.localId) }),
+                approved: true,
+                ...(t.transfer ? { payee_id: t.transfer.payeeId } : t.categoryId ? { category_id: t.categoryId } : {}),
+              },
+            ],
             call,
           );
           return;

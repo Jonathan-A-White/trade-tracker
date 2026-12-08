@@ -42,9 +42,9 @@ export class YnabOutboxRepository {
     if (!there) await db.ynabLinks.put({ localId, startedAt: Date.now() });
   }
 
-  async setYnabId(localId: string, ynabId: string, options: { bank?: boolean } = {}): Promise<void> {
+  async setYnabId(localId: string, ynabId: string, options: { bank?: boolean; bankMemo?: string } = {}): Promise<void> {
     const there = await db.ynabLinks.get(localId);
-    await db.ynabLinks.put({ localId, startedAt: there?.startedAt ?? Date.now(), ynabId, ...(options.bank ? { bank: true as const } : {}) });
+    await db.ynabLinks.put({ localId, startedAt: there?.startedAt ?? Date.now(), ynabId, ...(options.bank ? { bank: true as const, ...(options.bankMemo === undefined ? {} : { bankMemo: options.bankMemo }) } : {}) });
   }
 
   async removeLink(localId: string): Promise<void> {

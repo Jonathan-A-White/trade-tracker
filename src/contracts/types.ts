@@ -431,6 +431,8 @@ export interface YnabLink {
   startedAt: number;
   /** set when the YNAB transaction is the bank's own import (the entry took it, or a merge moved the link to it): an update then leaves its cleared state and payee alone */
   bank?: true;
+  /** the memo words the bank's import held when the entry took it ('' when it held none); an update with no memo of his own puts these back before the marker. Unknown after a merge or a retry that found the copy. */
+  bankMemo?: string;
 }
 
 /** A card the family spends with, by its last four digits: whose it is and the YNAB account it maps to. */

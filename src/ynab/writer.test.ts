@@ -438,6 +438,39 @@ describe("the YNAB writer: update and delete", () => {
     expect(ynab.transactions.find((t) => t.id === "bank-cleaners")).toBeUndefined();
   });
 
+  it("an update with no memo of his own keeps the bank's memo words before the marker (mw-mr4xgrw.73)", async () => {
+    await setup();
+    ynab.transactions.push({ ...doubledCharges().bank[0]!, memo: "PAID BY CARD" });
+    const localId = await writer.create(cleaners);
+    await writer.settled();
+    expect(ynab.transactions[0]?.memo).toBe(`PAID BY CARD TT:${localId}`);
+
+    await writer.update(localId, { ...cleaners, categoryId: "c1" });
+    await writer.settled();
+    expect(ynab.transactions[0]?.memo).toBe(`PAID BY CARD TT:${localId}`);
+
+    // his own words replace them, and taking them away again brings the bank's back
+    await writer.update(localId, { ...cleaners, memo: "Dress shirts" });
+    await writer.settled();
+    expect(ynab.transactions[0]?.memo).toBe(`Dress shirts TT:${localId}`);
+    await writer.update(localId, { ...cleaners, memo: "  " });
+    await writer.settled();
+    expect(ynab.transactions[0]?.memo).toBe(`PAID BY CARD TT:${localId}`);
+  });
+
+  it("an update of a merged entry with no memo leaves the memo as YNAB holds it", async () => {
+    await setup();
+    const { bank, tracker } = doubledCharges();
+    ynab.transactions.push(...bank, ...tracker);
+    const localId = "alert-0000000000000001";
+    await new YnabOutboxRepository().setYnabId(localId, "tt-cleaners");
+    await writer.mergePairs([{ keepId: "bank-cleaners", removeId: "tt-cleaners", categoryId: "c2", memo: `Kept words TT:${localId}` }]);
+
+    await writer.update(localId, { ...cleaners, categoryId: "c1" });
+    await writer.settled();
+    expect(ynab.transactions.find((t) => t.id === "bank-cleaners")).toMatchObject({ category_id: "c1", memo: `Kept words TT:${localId}` });
+  });
+
   it("a merged entry's link follows to the bank's copy, so its update leaves that copy cleared too", async () => {
     await setup();
     const { bank, tracker } = doubledCharges();
