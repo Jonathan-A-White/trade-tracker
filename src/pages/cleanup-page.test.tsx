@@ -12,7 +12,7 @@ import { setYnabOn } from "@/settings/connections";
 import { SortProvider, type SortSeams } from "@/sort/sort-context";
 import type { SortChargeAsk } from "@/sort/suggest";
 import { createYnabClient } from "@/ynab/api";
-import { accountOf, fakeYnab, groupOf, type FakeYnab, type FakeYnabTransaction } from "@/ynab/fake-ynab";
+import { accountOf, doubledCharges, fakeYnab, groupOf, type FakeYnab, type FakeYnabTransaction } from "@/ynab/fake-ynab";
 import type { CheckReader } from "@/ynab/check-read";
 import { YNAB_BUSY_KEY, createYnabWriter } from "@/ynab/writer";
 
@@ -1083,5 +1083,70 @@ describe("Clean up: a payee whose history splits by size (his words, 2026-11-21:
     const card = await screen.findByRole("group", { name: "Mint Mobile" });
     expect(within(card).getByText("Charges this size went to Utilities.")).toBeInTheDocument();
     expect(within(card).getByText("Charges this size went to Stuff I Forgot to Budget For.")).toBeInTheDocument();
+  });
+});
+
+describe("Clean up: charges in YNAB twice (mw-mr4xgrw.69)", () => {
+  const deletes = () => ynab.requests.filter((r) => r.method === "DELETE");
+  beforeEach(() => {
+    const { bank, tracker } = doubledCharges("a1");
+    ynab.transactions.push(...bank, ...tracker);
+  });
+
+  it("lists each pair with the category Trade Tracker's copy holds, and writes nothing until he taps", async () => {
+    renderPage();
+    const list = await screen.findByRole("list", { name: "Charges in YNAB twice" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]!).getByText(/Test Cleaners Bank · \$49\.98/)).toBeInTheDocument();
+    expect(within(rows[0]!).getByText(/Trade Tracker's copy: Eating Out/)).toBeInTheDocument();
+    expect(within(rows[1]!).getByText(/Trade Tracker's copy: Groceries/)).toBeInTheDocument();
+    expect(patches()).toHaveLength(0);
+    expect(deletes()).toHaveLength(0);
+  });
+
+  it("merges one pair on one tap: the bank's copy takes the category and memo, Trade Tracker's is deleted, and the card leaves", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("list", { name: "Charges in YNAB twice" });
+    expect(screen.getByRole("group", { name: "Test Cleaners Bank" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Merge $49.98 on 2026-12-03" }));
+
+    expect(await screen.findByText("Merged 1 charge.")).toBeInTheDocument();
+    expect(deletes()).toHaveLength(1);
+    expect(ynab.transactions.find((t) => t.id === "tt-cleaners")).toBeUndefined();
+    expect(ynab.transactions.find((t) => t.id === "tt-taqueria")).toBeDefined();
+    expect(ynab.transactions.find((t) => t.id === "bank-cleaners")).toMatchObject({ category_id: "c2", memo: "TT:alert-0000000000000001", approved: true });
+    expect(screen.queryByRole("group", { name: "Test Cleaners Bank" })).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Test Taqueria Bank" })).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "Charges in YNAB twice" })).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("merges all of them on one tap", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Merge all 2" }));
+    expect(await screen.findByText("Merged 2 charges.")).toBeInTheDocument();
+    expect(ynab.transactions.filter((t) => t.id.startsWith("tt-"))).toHaveLength(0);
+    expect(ynab.transactions.filter((t) => t.id.startsWith("bank-")).every((t) => t.approved)).toBe(true);
+    expect(screen.queryByRole("list", { name: "Charges in YNAB twice" })).not.toBeInTheDocument();
+  });
+
+  it("says so when YNAB refuses, deletes nothing, and keeps the pairs listed", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("list", { name: "Charges in YNAB twice" });
+    ynab.failNextBulk = 400;
+    await user.click(screen.getByRole("button", { name: "Merge all 2" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Could not merge these/);
+    expect(deletes()).toHaveLength(0);
+    expect(within(screen.getByRole("list", { name: "Charges in YNAB twice" })).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("lists nothing when no charge stands twice", async () => {
+    ynab.transactions = ynab.transactions.filter((t) => !t.id.startsWith("tt-"));
+    renderPage();
+    await screen.findByRole("group", { name: "Trader Joe's" });
+    expect(screen.queryByRole("list", { name: "Charges in YNAB twice" })).not.toBeInTheDocument();
   });
 });

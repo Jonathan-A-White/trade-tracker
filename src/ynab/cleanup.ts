@@ -1,13 +1,14 @@
 // The Clean up screen's rules: YNAB's unapproved transactions, each given the category its payee usually goes to and how sure that is.
 // Sure is the only word that pre-ticks: the payee's last SURE_FROM categorized, approved transactions in YNAB all used one category.
 // Nothing here writes; the writer's approve() does, on his tap (or, for a payee with a rule, src/ynab/payee-rules.ts before this lists it).
-import type { YnabAccount, YnabCategory, YnabPayee } from "@/contracts/types";
+import type { YnabAccount, YnabCategory, YnabMerge, YnabPayee } from "@/contracts/types";
 import { CheckImageRepository } from "@/db/repositories/check-image-repository";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { bandOfSize, fallbackCategory, seenCategoryIds, suggestAtOnce } from "@/sort/suggest";
 import { judgeTransfer, missingPayeeLine } from "@/sort/transfer";
 import { money } from "@/sort/waiting";
 import type { YnabClient } from "./api";
+import { doubledPairs } from "./bank-copy";
 import { memoFor, resolveCheckRead, type CheckRead } from "./check-read";
 import { INTERNAL_GROUP, TALLY_WINDOW_DAYS, day, readTally, type Tally } from "./tally";
 import type { YnabTransactionWire } from "./types";
@@ -419,6 +420,53 @@ export function offeredCategories(all: readonly YnabCategory[]): { categories: Y
   };
 }
 
+/** One charge that stands twice in YNAB, as the screen lists it: the bank's import, and what Merge moves onto it from Trade Tracker's copy. */
+export interface CleanupPair {
+  /** the bank's import's id */
+  id: string;
+  /** YYYY-MM-DD, the bank's date */
+  date: string;
+  /** the payee as the bank's import names it */
+  payee: string;
+  /** dollars, negative for money out */
+  amount: number;
+  /** the category Trade Tracker's copy holds, in words; empty for a transfer */
+  categoryName: string;
+  /** the date Trade Tracker's copy was entered for */
+  copyDate: string;
+  /** what Merge writes; null when it cannot be done here (a split) */
+  merge: YnabMerge | null;
+  /** why it cannot be merged here, when it cannot */
+  why?: string;
+}
+
+/**
+ * The charges that stand twice (Trade Tracker's copy and the bank's import, src/ynab/bank-copy.ts), each with what one tap on Merge
+ * writes: the bank's import takes the copy's category (or transfer payee) and memo, and the copy is deleted. A split's parts cannot be
+ * written onto an existing transaction, so such a pair is listed with a reason and no merge.
+ */
+export function pairsFrom(rows: readonly YnabTransactionWire[], categories: readonly YnabCategory[]): CleanupPair[] {
+  return doubledPairs(rows).map(({ tracker, bank }) => {
+    const isSplit = !!tracker.subtransactions && tracker.subtransactions.length > 0;
+    const base = {
+      id: bank.id!,
+      date: bank.date,
+      payee: bank.payee_name?.trim() || tracker.payee_name?.trim() || "No payee",
+      amount: bank.amount / 1000,
+      categoryName: tracker.transfer_account_id || isSplit ? "" : (categories.find((c) => c.id === tracker.category_id)?.name ?? tracker.category_name?.trim() ?? ""),
+      copyDate: tracker.date,
+    };
+    if (isSplit) return { ...base, merge: null, why: "Trade Tracker's copy is a split, and a split cannot be moved onto the bank's copy from here. Split the bank's copy in YNAB and delete the other." };
+    const merge: YnabMerge = {
+      keepId: bank.id!,
+      removeId: tracker.id!,
+      memo: tracker.memo?.trim() ?? "",
+      ...(tracker.transfer_account_id ? (tracker.payee_id ? { payeeId: tracker.payee_id } : {}) : tracker.category_id ? { categoryId: tracker.category_id } : {}),
+    };
+    return { ...base, merge };
+  });
+}
+
 /**
  * What the screen is built from: the categories on offer and every unapproved transaction as an item, oldest first. The unapproved
  * ones are read here unless the caller has them (src/ynab/payee-rules.ts reads them and approves the payee rules' first).
@@ -428,7 +476,7 @@ export async function loadCleanup(
   budgetId: string,
   now: number = Date.now(),
   read?: readonly YnabTransactionWire[],
-): Promise<{ items: CleanupItem[]; categories: YnabCategory[] }> {
+): Promise<{ items: CleanupItem[]; categories: YnabCategory[]; pairs: CleanupPair[] }> {
   const repo = new YnabRepository();
   const { categories, notCounted, inflow } = offeredCategories(await repo.listCategories());
   const accounts = await repo.listAccounts();
@@ -446,5 +494,5 @@ export async function loadCleanup(
     const read = answer && resolveCheckRead(answer, categories);
     return read ? applyCheckRead(item, read) : item;
   });
-  return { items, categories };
+  return { items, categories, pairs: pairsFrom(past, categories) };
 }

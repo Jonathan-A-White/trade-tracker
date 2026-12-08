@@ -2,8 +2,8 @@ import type { YnabAccount, YnabCategory } from "@/contracts/types";
 import { db } from "@/db/database";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { createYnabClient } from "./api";
-import { CLEANUP_PAGE, SURE_FROM, buildItems, checkNumberOf, groupPage, loadCleanup, offeredCategories, pageAfter, payeeHistory, suggestForPayee, withHeldNotes } from "./cleanup";
-import { accountOf, fakeYnab, groupOf, type FakeYnabTransaction } from "./fake-ynab";
+import { CLEANUP_PAGE, SURE_FROM, buildItems, checkNumberOf, groupPage, loadCleanup, offeredCategories, pageAfter, pairsFrom, payeeHistory, suggestForPayee, withHeldNotes } from "./cleanup";
+import { accountOf, doubledCharges, fakeYnab, groupOf, type FakeYnabTransaction } from "./fake-ynab";
 import type { YnabTransactionWire } from "./types";
 
 const cat = (id: string, name: string, groupName = "Food"): YnabCategory => ({ id, groupId: groupName, groupName, name, hidden: false });
@@ -584,5 +584,72 @@ describe("a card payment the bank imported that YNAB has not matched as a transf
     const hist = ["2026-01-01", "2026-01-02", "2026-01-03"].map((d) => tx("Shop", "c1", d));
     const [item] = buildItems([row], ctx(hist));
     expect(item).toMatchObject({ categoryId: "c1", confidence: "sure", ticked: true });
+  });
+});
+
+describe("charges that stand twice in YNAB: the bank's import and Trade Tracker's copy (mw-mr4xgrw.69)", () => {
+  const { bank, tracker } = doubledCharges();
+  const wire = (rows: FakeYnabTransaction[]) => rows as YnabTransactionWire[];
+
+  it("pairs each Trade Tracker copy with the bank's import of the same account and amount, oldest first, with what a merge moves", () => {
+    const pairs = pairsFrom(wire([...tracker, ...bank]), categories);
+    expect(pairs.map((p) => p.id)).toEqual(["bank-cleaners", "bank-taqueria"]);
+    expect(pairs[0]).toMatchObject({
+      date: "2026-12-03",
+      amount: -49.98,
+      payee: "Test Cleaners Bank",
+      categoryName: "Eating Out",
+      merge: { keepId: "bank-cleaners", removeId: "tt-cleaners", categoryId: "c2", memo: "TT:alert-0000000000000001" },
+    });
+    expect(pairs[1]?.merge).toMatchObject({ keepId: "bank-taqueria", removeId: "tt-taqueria", categoryId: "c1" });
+  });
+
+  it("pairs a copy with an import up to three days from its date, not four", () => {
+    expect(pairsFrom(wire([tracker[0]!, { ...bank[0]!, date: "2026-12-06" }]), categories)).toHaveLength(1);
+    expect(pairsFrom(wire([tracker[0]!, { ...bank[0]!, date: "2026-11-30" }]), categories)).toHaveLength(1);
+    expect(pairsFrom(wire([tracker[0]!, { ...bank[0]!, date: "2026-12-07" }]), categories)).toHaveLength(0);
+  });
+
+  it("does not pair other amounts or accounts, deleted rows, a copy YNAB already matched (it has an import_id) or an import that carries another marker", () => {
+    const other = [
+      { ...bank[0]!, id: "x1", amount: -49_990 },
+      { ...bank[0]!, id: "x2", account_id: "a9" },
+      { ...bank[0]!, id: "x3", deleted: true },
+      { ...bank[0]!, id: "x4", memo: "TT:alert-00000000000000ee" },
+    ];
+    expect(pairsFrom(wire([tracker[0]!, ...other]), categories)).toHaveLength(0);
+    expect(pairsFrom(wire([{ ...tracker[0]!, import_id: "YNAB:-49980:2026-12-03:1" }, bank[0]!]), categories)).toHaveLength(0);
+  });
+
+  it("leaves out what it cannot tell apart: two imports that fit one copy, or two copies that fit one import", () => {
+    expect(pairsFrom(wire([tracker[0]!, bank[0]!, { ...bank[0]!, id: "twin" }]), categories)).toHaveLength(0);
+    expect(pairsFrom(wire([tracker[0]!, { ...tracker[0]!, id: "tt-twin", memo: "TT:alert-0000000000000009" }, bank[0]!]), categories)).toHaveLength(0);
+  });
+
+  it("finds again a pair a merge cut short: the import already carries the copy's marker", () => {
+    const half = { ...bank[0]!, category_id: "c2", memo: "TT:alert-0000000000000001", approved: true };
+    expect(pairsFrom(wire([tracker[0]!, half]), categories)).toHaveLength(1);
+  });
+
+  it("moves a transfer's payee, and cannot move a split's parts, so it says so and offers no merge", () => {
+    const transfer = { ...tracker[0]!, category_id: null, payee_id: "tp2", transfer_account_id: "a2" };
+    expect(pairsFrom(wire([transfer, bank[0]!]), categories)[0]?.merge).toMatchObject({ payeeId: "tp2" });
+    expect(pairsFrom(wire([transfer, bank[0]!]), categories)[0]?.merge).not.toHaveProperty("categoryId");
+    const split = { ...tracker[0]!, category_id: null, subtransactions: [{ amount: -20_000 }, { amount: -29_980 }] };
+    expect(pairsFrom(wire([split, bank[0]!]), categories)[0]).toMatchObject({ merge: null, why: expect.stringContaining("split") });
+  });
+
+  it("is listed by loadCleanup, and the bank's import is still a card to approve until it is merged", async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
+    const repo = new YnabRepository();
+    await repo.saveConnection({ budgetId: "b1", budgetName: "Our Budget" });
+    const groups = [groupOf("gi", "Internal Master Category", [["unc", "Uncategorized"]]), groupOf("g1", "Food", [["c1", "Groceries"], ["c2", "Eating Out"]])];
+    await repo.applyCategories(groups, 1);
+    const ynab = fakeYnab("good", [{ id: "b1", name: "Our Budget", categoryGroups: groups, accounts: [accountOf("a1", "Double Cash", "creditCard")], payees: [] }]);
+    ynab.transactions.push(...bank, ...tracker);
+    const loaded = await loadCleanup(createYnabClient("good", ynab.fetch), "b1", Date.parse("2026-12-05"));
+    expect(loaded.pairs.map((p) => p.merge?.removeId)).toEqual(["tt-cleaners", "tt-taqueria"]);
+    expect(loaded.items.map((i) => i.id)).toEqual(["bank-cleaners", "bank-taqueria"]);
+    expect(ynab.requests.filter((r) => r.method !== "GET")).toHaveLength(0);
   });
 });

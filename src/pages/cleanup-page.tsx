@@ -5,6 +5,8 @@
 // they are read, before this lists them; Undo takes the last "Always" back for 10 seconds, and Payee rules lists the rules to remove (asking whether to put back what the rule approved), with an Undo for the last one removed.
 // A check (payee text 'CHECK <number>') is its own card in a Checks pile at the end: "Add check image" keeps an image on the device
 // (never sent to YNAB), and the mill reads its payee and memo to suggest the category; Approve writes the payee read into the memo.
+// A charge that stands twice in YNAB (the bank's import and the copy Trade Tracker entered) is listed first, "In YNAB twice", with Merge for each
+// and for all: the bank's copy takes the other's category and memo and the other is deleted, only on his tap (src/ynab/bank-copy.ts).
 import { useLiveQuery } from "dexie-react-hooks";
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { Link } from "react-router";
@@ -23,7 +25,7 @@ import { buildRequest, readHistory, resolveSuggestion, tallyFor } from "@/sort/s
 import { money } from "@/sort/waiting";
 import { refreshCache } from "@/ynab/cache";
 import { resolveCheckRead } from "@/ynab/check-read";
-import { applyCheckRead, compareItems, groupPage, isInflowCategory, loadCleanup, pageAfter, withHeldNotes, type CleanupGroup, type CleanupItem, type Confidence } from "@/ynab/cleanup";
+import { applyCheckRead, compareItems, groupPage, isInflowCategory, loadCleanup, pageAfter, withHeldNotes, type CleanupGroup, type CleanupItem, type CleanupPair, type Confidence } from "@/ynab/cleanup";
 import { PayeeRuleRepository, putBackOf, removeRule, setAlways, undoAlways, unapprovedWithRules, type AlwaysDone } from "@/ynab/payee-rules";
 import { readTally } from "@/ynab/tally";
 
@@ -398,13 +400,64 @@ function PayeeRules({ restore }: { restore: ((restores: readonly YnabRestore[]) 
   );
 }
 
+/** Charges that stand twice in YNAB: each with one Merge, and one for all; nothing is deleted until he taps. */
+function DoubledCharges({ pairs, merged, busy, canMerge, onMerge }: { pairs: readonly CleanupPair[]; merged: number | null; busy: boolean; canMerge: boolean; onMerge: (pairs: readonly CleanupPair[]) => void }) {
+  const mergeable = pairs.filter((p) => p.merge);
+  return (
+    <section aria-label="Charges in YNAB twice" className="space-y-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-800 p-3">
+      {merged !== null && (
+        <p role="status" className="text-base text-gray-900 dark:text-gray-100">
+          {merged === 1 ? "Merged 1 charge." : `Merged ${merged} charges.`}
+        </p>
+      )}
+      {pairs.length > 0 && (
+        <>
+          <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">In YNAB twice</h2>
+          <p className="text-sm text-gray-700 dark:text-gray-300">
+            {pairs.length === 1 ? "1 charge is" : `${pairs.length} charges are`} in YNAB twice: the bank's copy and the one Trade Tracker entered. Merge keeps the bank's copy, gives it the category and memo of the other, and deletes the other. This cannot be undone here.
+          </p>
+          <ul aria-label="Charges in YNAB twice" className="space-y-2">
+            {pairs.map((pair) => {
+              const what = `${said(pair.amount)} on ${pair.date}`;
+              return (
+                <li key={pair.id} className="space-y-1 border-t border-gray-100 dark:border-gray-700 pt-2">
+                  <p className="break-words text-base text-gray-900 dark:text-gray-100">
+                    {pair.payee} · {said(pair.amount)} <span className="text-sm text-gray-600 dark:text-gray-400">· {pair.date}</span>
+                  </p>
+                  <p className="break-words text-sm text-gray-700 dark:text-gray-300">
+                    Trade Tracker's copy{pair.copyDate === pair.date ? "" : ` (dated ${pair.copyDate})`}: {pair.categoryName || "no category"}
+                  </p>
+                  {pair.why && <p className="text-xs text-gray-600 dark:text-gray-400">{pair.why}</p>}
+                  {pair.merge && (
+                    <button type="button" aria-label={`Merge ${what}`} disabled={busy || !canMerge} className={`${SECONDARY} w-full`} onClick={() => onMerge([pair])}>
+                      Merge
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {mergeable.length > 1 && (
+            <button type="button" disabled={busy || !canMerge} className={`${BUTTON} w-full bg-blue-600 text-white disabled:opacity-50`} onClick={() => onMerge(mergeable)}>
+              Merge all {mergeable.length}
+            </button>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function CleanupPage() {
   const on = useYnabOn();
   const deps = useCleanupDeps();
-  const { getClient, approve, restore, suggest, suggestTimeoutMs, readCheck, checkTimeoutMs } = deps;
+  const { getClient, approve, restore, merge, suggest, suggestTimeoutMs, readCheck, checkTimeoutMs } = deps;
   const [phase, setPhase] = useState<Phase>({ state: "loading" });
   const [items, setItems] = useState<CleanupItem[]>([]);
   const [categories, setCategories] = useState<YnabCategory[]>([]);
+  // charges that stand twice in YNAB, and what the last Merge did
+  const [pairs, setPairs] = useState<CleanupPair[]>([]);
+  const [merged, setMerged] = useState<number | null>(null);
   const [start, setStart] = useState(0);
   const [saving, setSaving] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
@@ -436,6 +489,8 @@ export default function CleanupPage() {
         setRuleError(read.error);
         asked.current = new Set();
         setCategories(loaded.categories);
+        setPairs(loaded.pairs);
+        setMerged(null);
         setItems(withHeldNotes(loaded.items, read.held, loaded.categories));
         setStart(0);
         setWriteError(null);
@@ -630,6 +685,29 @@ export default function CleanupPage() {
     }
   }
 
+  // Merge: the bank's copy takes the category and memo of Trade Tracker's, and Trade Tracker's is deleted; only on his tap
+  async function mergeThese(these: readonly CleanupPair[]) {
+    const merges = these.flatMap((p) => (p.merge ? [p.merge] : []));
+    if (!merge || saving || merges.length === 0) return;
+    setSaving(true);
+    setWriteError(null);
+    setMerged(null);
+    try {
+      await merge(merges);
+      const done = new Set(these.filter((p) => p.merge).map((p) => p.id));
+      // the bank's copy is approved now, so it leaves the cards; the page keeps its place
+      const before = items.slice(0, start).filter((i) => done.has(i.id)).length;
+      setItems((all) => all.filter((i) => !done.has(i.id)));
+      setStart((s) => Math.max(0, s - before));
+      setPairs((all) => all.filter((p) => !done.has(p.id)));
+      setMerged(merges.length);
+    } catch (err) {
+      setWriteError(`Could not merge these: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const picked = page.filter((i) => i.ticked && (i.categoryId !== null || !!i.fixedLabel));
 
   async function approvePage() {
@@ -694,6 +772,9 @@ export default function CleanupPage() {
           onConfirm={() => void replaceImage()}
           onCancel={() => setPendingImage(null)}
         />
+        {phase.state === "ready" && (pairs.length > 0 || merged !== null) && (
+          <DoubledCharges pairs={pairs} merged={merged} busy={saving} canMerge={!!merge} onMerge={(these) => void mergeThese(these)} />
+        )}
         {phase.state === "ready" && writeError && (
           <p role="alert" className="text-base text-red-700 dark:text-red-400">
             {writeError}

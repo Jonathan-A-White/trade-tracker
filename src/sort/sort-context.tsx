@@ -46,7 +46,7 @@ import {
 } from "./waiting";
 
 /** What the sheet needs of the YNAB writer (and Clean up, `approve`, when the writer has it). */
-export type SortWriter = Pick<YnabWriter, "create"> & Partial<Pick<YnabWriter, "approve" | "restore">>;
+export type SortWriter = Pick<YnabWriter, "create"> & Partial<Pick<YnabWriter, "approve" | "restore" | "mergePairs">>;
 
 /** The parts a test replaces: each left out is the app's own. */
 export interface SortSeams {
@@ -279,6 +279,8 @@ export interface CleanupDeps {
   approve: YnabWriter["approve"] | null;
   /** puts approved transactions back as they were (Undo); null when the writer is not there */
   restore: YnabWriter["restore"] | null;
+  /** merges the charges that stand twice in YNAB; null when the writer is not there */
+  merge: YnabWriter["mergePairs"] | null;
   /** asks the mill where a payee's charge goes; null when the AI is not allowed */
   suggest: SortChargeAsk | null;
   suggestTimeoutMs: number;
@@ -296,13 +298,14 @@ export function useCleanupDeps(): CleanupDeps {
   const appSuggest = useAppSuggest();
   const appReadCheck = useAppReadCheck();
   const appReplyIdea = useAppReplyIdea();
-  const { approve, restore } = seams.writer ?? {};
+  const { approve, restore, mergePairs } = seams.writer ?? {};
   const seamClient = seams.ynabClient;
   const getClient = useCallback(() => (seamClient ? seamClient() : clientFor("the transactions")), [seamClient, clientFor]);
   return {
     getClient,
     approve: approve ?? null,
     restore: restore ?? null,
+    merge: mergePairs ?? null,
     suggest: seams.suggest !== undefined ? seams.suggest : appSuggest,
     suggestTimeoutMs: seams.suggestTimeoutMs ?? SUGGEST_DEADLINE_MS,
     readCheck: seams.readCheck !== undefined ? seams.readCheck : appReadCheck,
