@@ -92,6 +92,7 @@ export function ItemForm({
           Barcode or PLU Code
         </label>
         <BarcodeInput
+          id="item-barcode"
           value={barcode}
           onChange={setBarcode}
           onScanPress={() => setScannerOpen(true)}

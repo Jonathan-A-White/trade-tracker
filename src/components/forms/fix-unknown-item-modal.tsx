@@ -197,6 +197,7 @@ export function FixUnknownItemModal({
               Barcode or PLU (optional)
             </label>
             <BarcodeInput
+              id="fix-item-barcode"
               value={barcode}
               onChange={setBarcode}
               onScanPress={() => setScannerOpen(true)}

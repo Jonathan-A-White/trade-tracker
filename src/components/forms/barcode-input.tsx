@@ -4,6 +4,8 @@ interface BarcodeInputProps {
   onScanPress: () => void;
   placeholder?: string;
   autoFocus?: boolean;
+  /** The box's id, for the caller's label. */
+  id?: string;
 }
 
 export function BarcodeInput({
@@ -12,10 +14,12 @@ export function BarcodeInput({
   onScanPress,
   placeholder = "Enter barcode...",
   autoFocus = false,
+  id,
 }: BarcodeInputProps) {
   return (
     <div className="relative">
       <input
+        id={id}
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}

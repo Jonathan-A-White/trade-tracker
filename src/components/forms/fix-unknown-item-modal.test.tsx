@@ -137,4 +137,33 @@ describe("FixUnknownItemModal", () => {
 
     expect(screen.getByLabelText("Category (optional)")).toHaveAttribute("role", "combobox");
   });
+
+  it("names the barcode box from its label in Identify Item", async () => {
+    render(
+      <FixUnknownItemModal
+        itemId="target-item"
+        currentPrice={2.49}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const user = userEvent.setup();
+    const barcodeInput = screen.getByLabelText("Barcode or PLU (optional)");
+    expect(barcodeInput).toHaveAttribute("placeholder", "Scan or enter barcode");
+
+    await user.click(screen.getByText("Barcode or PLU (optional)"));
+    expect(barcodeInput).toHaveFocus();
+  });
+
+  it("names the barcode box from its label in the item form", async () => {
+    render(<ItemForm onSubmit={vi.fn()} onCancel={vi.fn()} />);
+
+    const user = userEvent.setup();
+    const barcodeInput = screen.getByLabelText("Barcode or PLU Code");
+    expect(barcodeInput).toHaveAttribute("placeholder", "e.g. 94011 for organic bananas");
+
+    await user.click(screen.getByText("Barcode or PLU Code"));
+    expect(barcodeInput).toHaveFocus();
+  });
 });
