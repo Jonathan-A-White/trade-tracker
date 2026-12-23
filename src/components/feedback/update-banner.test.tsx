@@ -26,10 +26,11 @@ function contrast(a: string, b: string): number {
 }
 
 let stop: (() => void) | undefined;
+// Unmounted before the updates are stopped, so the state going back to 'none' renders nothing outside act.
 afterEach(() => {
+  cleanup();
   stop?.();
   stop = undefined;
-  cleanup();
 });
 
 function bannerClasses(): string[] {
@@ -62,5 +63,47 @@ describe('the update banner colour', () => {
   it('keeps reading as a button that can be tapped', () => {
     bannerClasses();
     expect(screen.getByRole('button', { name: 'Update ready, tap to reload' })).toBeEnabled();
+  });
+});
+
+// His report (mw-mr4xgrw.101): "I keep tapping update ready tap to reload on it does it but then the banner keeps staying up top".
+// The old worker would not let go, so the tap's reload opened the old build with the new one still waiting. pwa-kit remembers
+// the tap in the session storage (its README: key 'pwa-kit:app-update:tapped', value the running version).
+describe('the banner on a page opened after a tap the old version did not let go', () => {
+  const STUCK_WORDS = 'Close the app and open it again to finish the update.';
+
+  function openAfterTap() {
+    sessionStorage.setItem('pwa-kit:app-update:tapped', '0.1.116');
+    const waiting = fakeWorker();
+    const setup = fakeSetup({ waiting });
+    stop = startAppUpdates(
+      { container: setup.container, registration: setup.registration, reload: setup.reload },
+      { version: '0.1.116' },
+    ).stop;
+    render(<UpdateBanner />);
+    return { setup, waiting };
+  }
+
+  afterEach(() => sessionStorage.clear());
+
+  it('says to close the app and open it again, and offers no tap to reload', () => {
+    openAfterTap();
+    expect(screen.getByRole('status')).toHaveTextContent(STUCK_WORDS);
+    expect(screen.queryByText(/tap to reload/i)).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('asks the held worker again by itself', () => {
+    const { waiting, setup } = openAfterTap();
+    expect(waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+    expect(setup.reload).not.toHaveBeenCalled();
+  });
+
+  it('keeps the amber look, with no dark: override', () => {
+    openAfterTap();
+    const classes = screen.getByRole('status').className.split(/\s+/);
+    expect(classes).toContain('bg-amber-400');
+    expect(classes).toContain('text-gray-900');
+    expect(classes.filter((c) => c.startsWith('dark:'))).toEqual([]);
   });
 });
