@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/db/database";
+import { useAskInTurn, type AskOne } from "@/hooks/use-ask-in-turn";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { NotAllowed } from "@/factory/mill";
 import { useYnabOn } from "@/settings/connections";
@@ -101,35 +102,22 @@ export function BudgetIdeas() {
     }
     return [...spend].filter(([key]) => !kinds.has(key)).sort((a, b) => b[1].dollars - a[1].dollars).map(([, v]) => v.name);
   }, [charges, kinds]);
-  const askKey = payeesToAsk.join("\u0000");
-  useEffect(() => {
-    if (!on || !hasForgot || !suggest || askKey === "") return;
-    let cancelled = false;
-    const run = new AbortController();
-    void (async () => {
-      for (const payee of askKey.split("\u0000")) {
-        // the answer to one changes askKey and restarts this loop, so the limit is on all that were asked since Home opened
-        if (cancelled || asked.current.size >= KINDS_ASKED_AT_A_TIME) return;
-        if (asked.current.has(payee)) continue;
-        asked.current.add(payee);
-        const deadline = setTimeout(() => run.abort(), suggestTimeoutMs);
-        try {
-          const kind = await askKind(payee, suggest, run.signal);
-          writeKind(payee, kind ?? OTHER_KIND);
-          if (!cancelled) setKinds(readKinds());
-        } catch (err) {
-          // the licence is not held: nothing more is asked; any other failure leaves this payee to the next visit
-          if (err instanceof NotAllowed) return;
-        } finally {
-          clearTimeout(deadline);
+  const askWhatFor: AskOne | null =
+    on && hasForgot && suggest
+      ? async (payee, signal) => {
+          try {
+            const kind = await askKind(payee, suggest, signal);
+            writeKind(payee, kind ?? OTHER_KIND);
+            return () => setKinds(readKinds());
+          } catch (err) {
+            // the licence is not held: nothing more is asked; any other failure leaves this payee to the next visit
+            if (err instanceof NotAllowed) return "stop";
+            throw err;
+          }
         }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      run.abort();
-    };
-  }, [on, hasForgot, suggest, suggestTimeoutMs, askKey]);
+      : null;
+  // an answer shortens the list, so the limit is on all that were asked since Home opened
+  useAskInTurn(payeesToAsk, askWhatFor, { asked, timeoutMs: suggestTimeoutMs, limit: KINDS_ASKED_AT_A_TIME });
 
   const today = day(Date.now());
   const settings = readIdeaSettings();

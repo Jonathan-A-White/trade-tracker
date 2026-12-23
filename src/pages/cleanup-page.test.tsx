@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useRoutes } from "react-router";
 import { tapSettings } from "pwa-kit/tap";
@@ -423,6 +423,59 @@ describe("Clean up", () => {
     await waitFor(() => expect(within(hank).getByLabelText("Category for Hardware Hank")).toHaveValue("c3"));
     expect(within(hank).getByRole("checkbox", { name: /^Approve / })).not.toBeChecked();
     expect(within(hank).getByText("Unsure")).toBeInTheDocument();
+  });
+
+  /** Three payees nothing knows (Mystery Shop and two more), and a guesser that answers each after a moment. */
+  function threeUnknown(answer: (merchant: string, signal?: AbortSignal) => Promise<{ category: string; why: string }>) {
+    ynab.transactions.push(unapproved("Odd Store", null, "2026-10-06"), unapproved("Strange Place", null, "2026-10-07"));
+    return vi.fn<SortChargeAsk>((request, signal) => answer(request.merchant, signal));
+  }
+  /** An answer after a moment, cut when the signal aborts, as the mill's wait is. */
+  const later = <T,>(value: T, signal?: AbortSignal, ms = 20) =>
+    new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => resolve(value), ms);
+      signal?.addEventListener("abort", () => {
+        clearTimeout(timer);
+        reject(new DOMException("aborted", "AbortError"));
+      });
+    });
+  const UNKNOWN = ["Mystery Shop", "Odd Store", "Strange Place"];
+  const cafe = { category: "Eating Out", why: "It sounds like a cafe." };
+
+  it("gives all of three unknown payees their suggestion, asked one at a time (mw-mr4xgrw.84)", async () => {
+    let waiting = 0;
+    let most = 0;
+    const suggest = threeUnknown(async (_merchant, signal) => {
+      most = Math.max(most, ++waiting);
+      try {
+        return await later(cafe, signal);
+      } finally {
+        waiting--;
+      }
+    });
+    renderPage({ suggest });
+    await screen.findByRole("group", { name: "Mystery Shop" });
+    for (const payee of UNKNOWN) await waitFor(() => expect(within(groupOfPayee(payee)).getByLabelText(`Category for ${payee}`)).toHaveValue("c2"));
+    // each was sent once: an answer cuts no request, so none goes to the mill twice
+    expect(suggest.mock.calls.map((c) => c[0].merchant).sort()).toEqual(UNKNOWN);
+    expect(most).toBe(1);
+  });
+
+  it("does not ask again, in the same visit, for a payee whose request failed or timed out (mw-mr4xgrw.84)", async () => {
+    const asked: string[] = [];
+    const suggest = threeUnknown(async (merchant, signal) => {
+      asked.push(merchant);
+      // the first fails, the second never answers in time, the third answers
+      if (asked.length === 1) throw new Error("The factory could not answer this one.");
+      return later(cafe, signal, asked.length === 2 ? 10_000 : 20);
+    });
+    renderPage({ suggest, suggestTimeoutMs: 100 });
+    await screen.findByRole("group", { name: "Mystery Shop" });
+    await waitFor(() => expect(asked).toHaveLength(3));
+    await waitFor(() => expect(within(groupOfPayee(asked[2]!)).getByLabelText(`Category for ${asked[2]}`)).toHaveValue("c2"));
+    await new Promise((r) => setTimeout(r, 100));
+    expect([...asked].sort()).toEqual(UNKNOWN);
+    for (const payee of asked.slice(0, 2)) expect(within(groupOfPayee(payee)).getByLabelText(`Category for ${payee}`)).toHaveValue("c4");
   });
 
   it("says there is nothing to clean when nothing is unapproved", async () => {
@@ -903,6 +956,55 @@ describe("Clean up: the Checks pile (his words, 2026-11-12)", () => {
     await user.upload(within(card).getByTestId("check-file-input"), jpeg());
     await within(card).findByRole("img", { name: "Image of check 1089" });
     expect(screen.queryByText("Replace the check image?")).not.toBeInTheDocument();
+  });
+
+  describe("a second image while the first is still being read (mw-mr4xgrw.84)", () => {
+    type Read = Awaited<ReturnType<CheckReader>>;
+    /** A reader whose two answers the test gives when and as it likes. */
+    async function twoReads() {
+      checks();
+      const reads: { resolve: (answer: Read) => void; reject: (err: Error) => void }[] = [];
+      const user = userEvent.setup();
+      renderPage({ readCheck: () => new Promise<Read>((resolve, reject) => reads.push({ resolve, reject })) });
+      const card = await screen.findByRole("group", { name: "CHECK 1089 *8368" });
+      await user.upload(within(card).getByTestId("check-file-input"), jpeg());
+      await waitFor(() => expect(reads).toHaveLength(1));
+      await new Promise((r) => setTimeout(r, 5));
+      await user.upload(within(card).getByTestId("check-file-input"), jpeg());
+      await user.click(await screen.findByRole("button", { name: "Replace" }));
+      await waitFor(() => expect(reads).toHaveLength(2));
+      return { card, older: reads[0]!, newer: reads[1]! };
+    }
+    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
+    const newerAnswer: Read = { payTo: "Joe's Diner", memo: "lunch", category: "Eating Out", confidence: "high", why: "A diner." };
+    const olderAnswer: Read = { payTo: "Farmer Joe", memo: "eggs", category: "Household", confidence: "high", why: "Eggs." };
+
+    it("keeps the newer read's 'Reading the image…' when the older one ends", async () => {
+      const { card, older } = await twoReads();
+      older.resolve(olderAnswer);
+      await settle();
+      expect(within(card).getByText("Reading the image…")).toBeInTheDocument();
+      expect(card).not.toHaveTextContent("Farmer Joe");
+    });
+
+    it("keeps the newer read's 'Reading the image…' when the older one fails", async () => {
+      const { card, older } = await twoReads();
+      older.reject(new Error("The factory could not answer this one."));
+      await settle();
+      expect(within(card).getByText("Reading the image…")).toBeInTheDocument();
+      expect(within(card).queryByText(/could not be read/i)).not.toBeInTheDocument();
+    });
+
+    it("keeps the newer read's answer when the older one fails after it", async () => {
+      const { card, older, newer } = await twoReads();
+      newer.resolve(newerAnswer);
+      await waitFor(() => expect(within(card).getByLabelText("Category for CHECK 1089 *8368")).toHaveValue("c2"));
+      older.reject(new Error("The factory could not answer this one."));
+      await settle();
+      expect(within(card).queryByText(/could not be read/i)).not.toBeInTheDocument();
+      expect(card).toHaveTextContent("Joe's Diner");
+      expect(within(card).getByLabelText("Category for CHECK 1089 *8368")).toHaveValue("c2");
+    });
   });
 
   it("will not name Groceries for a payee read, which falls to Stuff I Forgot to Budget For", async () => {
