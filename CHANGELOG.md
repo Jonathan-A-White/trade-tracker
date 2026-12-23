@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.168
+_2026-12-23_
+- Fixed: Clean up no longer changes a category you have picked or ticked when a check picture or a suggestion answers late.
+
 ## 0.1.167
 _2026-12-23_
 - Fixed: If a charge could not be saved after you tapped Done, Home now says so and lets you try again.
