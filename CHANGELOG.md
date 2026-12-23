@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.167
+_2026-12-23_
+- Fixed: If a charge could not be saved after you tapped Done, Home now says so and lets you try again.
+
 ## 0.1.166
 _2026-12-23_
 - Fixed: Clean up and Budget ideas now ask about every new shop instead of skipping about every second one, and a replaced check photo's late answer no longer covers the new one's.
