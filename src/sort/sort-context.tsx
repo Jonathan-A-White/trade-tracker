@@ -25,6 +25,7 @@ import { reconcileReceipt } from "@/services/receipt-reconcile";
 import { RECEIPT_DEADLINE_MS, type ReceiptReader } from "./receipt-read";
 import { SUGGEST_DEADLINE_MS, makeSortChargeAsk, type SortChargeAsk } from "./suggest";
 import { useAlerts, type AlertsFeed } from "./useAlerts";
+import { UNSAVED_KEY, forgetUnsaved, parseUnsaved, readUnsaved, unsavedSnapshot, type UnsavedCharge } from "./unsaved";
 import {
   DROPPED_KEY,
   HANDED_KEY,
@@ -164,7 +165,7 @@ export function SortProvider({ children, ...seams }: SortSeams & { children: Rea
   return <SortContext.Provider value={value}>{children}</SortContext.Provider>;
 }
 
-const SORT_KEYS = [ME_KEY, HANDED_KEY, SORTED_KEY, DROPPED_KEY, NOT_DUPLICATE_KEY];
+const SORT_KEYS = [ME_KEY, HANDED_KEY, SORTED_KEY, DROPPED_KEY, NOT_DUPLICATE_KEY, UNSAVED_KEY];
 
 function subscribe(onChange: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
@@ -193,6 +194,8 @@ export interface FamilyFeed {
   holds: FamilyAlert[];
   /** today's sorted charges, newest first */
   sorted: SortedRecord[];
+  /** the charges Done took whose write failed (src/sort/unsaved.ts), oldest first */
+  unsaved: UnsavedCharge[];
   me: string | null;
   /** the other person of a family of two; null when the cards do not say */
   other: string | null;
@@ -379,6 +382,8 @@ export function useFamilyFeed(): FamilyFeed {
     return readSorted();
   }, [kept]);
   const other = otherPerson(owners, me);
+  const unsavedRaw = useSyncExternalStore(subscribe, unsavedSnapshot, () => "");
+  const unsaved = useMemo(() => parseUnsaved(unsavedRaw), [unsavedRaw]);
 
   const meRef = useRef({ book, me, other });
   useEffect(() => {
@@ -388,6 +393,12 @@ export function useFamilyFeed(): FamilyFeed {
   const onGone = useCallback((gone: FamilyAlert[]) => {
     const now = Date.now();
     const mine = new Set(readSorted().map((r) => r.id));
+    // a charge this phone took and could not write was sorted by nobody; one it never took, now gone, another phone sorted
+    for (const { charge, claimed } of readUnsaved()) {
+      if (!gone.some((alert) => alert.id === charge.alert.id)) continue;
+      if (claimed) mine.add(charge.alert.id);
+      else forgetUnsaved(charge.alert.id);
+    }
     const by = meRef.current.other ?? "Another phone";
     recordSorted(
       gone.flatMap((alert) => {
@@ -448,6 +459,7 @@ export function useFamilyFeed(): FamilyFeed {
     waiting,
     holds,
     sorted,
+    unsaved,
     me,
     other,
     people: people(owners),
