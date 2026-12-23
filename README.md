@@ -36,6 +36,7 @@ No form without a tutor. Each of the app's three forms has a **Let the tutor do 
 | Identify Item (`src/components/forms/fix-unknown-item-modal.tsx`) | Name, Barcode or PLU, Unit Type, Category | the trip pages that fix an unknown item | `identify-item` |
 
 - The door is `src/tutor/form-door.tsx` (`FormDoor`); the forms and commands live in `src/tutor/form-commands.ts`, the request and the factory client in `src/tutor/form-talk.ts`. The forms come from `@voice-kit/forms` (the `voice-kit` package, pinned by commit).
+- Every free-text box has `@voice-kit/composer`'s `MicField` beside it, placed by `src/components/forms/mic-row.tsx` (`MicRow`): a new free-text box wraps itself in one. Numbers, barcodes, searches and secrets get none.
 - Each command is a `confirm` command: its `send` is the page's own `onSubmit` (the modal's own save), so the form's Save and the door's Send run the same handler with the same values.
 - The tutor is the grind `grinds/form-talk.json` (instructions `grinds/form-talk.md`, schemas `schemas/form-talk-input-1.0.schema.json` and `schemas/form-talk-answer-1.0.schema.json`, examples under `grinds/examples/form-talk/`). It is reached through the factory (`FactoryProvider` gives the forms their way to ask only while the door is licensed); with no factory the button says so and the form works as it always did.
 
@@ -173,7 +174,7 @@ A source added or removed changes its credit in the same commit, and the test (`
 - [ZXing-C++](https://github.com/zxing-cpp/zxing-cpp): The barcode decoder that zxing-wasm is built from. Licence: [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0). Changes: None.
 - [qrcode](https://github.com/soldair/node-qrcode): Drawing this phone's key as a QR code in Settings, so Postern can scan it. Licence: [MIT](https://opensource.org/license/mit). Changes: None.
 - [bsv-kit](https://github.com/Jonathan-A-White/bsv-kit): The factory key, the licence check and the signed requests to the factory door. Licence: [MIT](https://opensource.org/license/mit). Changes: Our own library, pinned to a commit.
-- [voice-kit](https://github.com/Jonathan-A-White/voice-kit): Lets the tutor ask for a form's fields one at a time and fill them in. Licence: [MIT](https://opensource.org/license/mit). Changes: Our own library, pinned to a commit.
+- [voice-kit](https://github.com/Jonathan-A-White/voice-kit): Lets the tutor ask for a form's fields one at a time and fill them in, and puts a hold-to-talk microphone beside each free-text box. Licence: [MIT](https://opensource.org/license/mit). Changes: Our own library, pinned to a commit.
 - [pwa-kit](https://github.com/Jonathan-A-White/pwa-kit): Finds a new build and offers the Update ready bar, and shows What's new from the change list. Licence: [MIT](https://opensource.org/license/mit). Changes: Our own library, pinned to a commit.
 
 ### Tools that build and test the app

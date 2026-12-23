@@ -2,8 +2,10 @@
 // buttons that opens a text box; Send hands his words to the card's own `onSend`, shows 'Thinking…' while it waits, and on no answer
 // leaves the card as it was with 'No answer yet; try again' and his words in the box. What an answer does is the card's business.
 import { useId, useState } from "react";
+import { MicRow } from "./mic-row";
 
 export const NO_ANSWER = "No answer yet; try again";
+const MAX_WORDS = 1000;
 const BUTTON = "min-h-12 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-4 text-sm font-medium text-gray-800 dark:text-gray-100 disabled:opacity-50";
 
 export interface ReplyBoxProps {
@@ -53,15 +55,17 @@ export function ReplyBox({ subject, onSend, disabled }: ReplyBoxProps) {
           <label htmlFor={id} className="text-sm text-gray-700 dark:text-gray-300">
             {`Your reply to ${subject}`}
           </label>
-          <textarea
-            id={id}
-            rows={3}
-            value={words}
-            maxLength={1000}
-            disabled={thinking}
-            onChange={(e) => setWords(e.target.value)}
-            className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-base text-gray-900 dark:text-gray-100"
-          />
+          <MicRow name="Your reply" value={words} onChange={setWords} maxLength={MAX_WORDS} disabled={thinking}>
+            <textarea
+              id={id}
+              rows={3}
+              value={words}
+              maxLength={MAX_WORDS}
+              disabled={thinking}
+              onChange={(e) => setWords(e.target.value)}
+              className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-base text-gray-900 dark:text-gray-100"
+            />
+          </MicRow>
           {thinking && (
             <p role="status" className="text-sm text-gray-600 dark:text-gray-400">
               Thinking…

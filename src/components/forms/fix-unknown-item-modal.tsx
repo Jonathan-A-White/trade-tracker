@@ -1,6 +1,7 @@
 import { useState, useCallback } from "react";
 import type { FormEvent } from "react";
 import { BarcodeInput } from "./barcode-input";
+import { MicRow } from "./mic-row";
 import { CategoryAutocomplete } from "./category-autocomplete";
 import { ScannerViewfinder } from "../scanner/scanner-viewfinder";
 import { isManualBarcode } from "@/services/trip-exchange-service";
@@ -174,16 +175,18 @@ export function FixUnknownItemModal({
             >
               Name
             </label>
-            <input
-              id="fix-item-name"
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className={inputClass}
-              placeholder="e.g. Organic Bananas"
-              autoFocus
-              required
-            />
+            <MicRow name="Name" value={name} onChange={setName}>
+              <input
+                id="fix-item-name"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className={inputClass}
+                placeholder="e.g. Organic Bananas"
+                autoFocus
+                required
+              />
+            </MicRow>
           </div>
 
           <div>

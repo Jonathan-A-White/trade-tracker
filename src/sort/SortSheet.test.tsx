@@ -1,9 +1,10 @@
 import { Blob } from "node:buffer";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useRoutes } from "react-router";
 import { tapSettings } from "pwa-kit/tap";
 import { ASYNC_WAIT_MS } from "pwa-kit/test-preset";
+import { installMic } from "voice-kit/testing/mic";
 import { FactoryProvider } from "@/contexts/factory-context";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { db } from "@/db/database";
@@ -1298,6 +1299,37 @@ describe("the Sort sheet's Memo for an Amazon charge", () => {
     expect(within(sheet).getByText("28 of 150")).toBeInTheDocument();
     await user.clear(memo);
     expect(within(sheet).getByText("0 of 150")).toBeInTheDocument();
+  });
+
+  it("has a mic for the Memo only: the words are added after what it holds and written only on Done (mw-mr4xgrw.76)", async () => {
+    const mic = installMic(window, { openMs: 10 });
+    try {
+      const user = userEvent.setup();
+      backend.receive({ kind: "amazon", merchant: "Amazon", amount: "92.05", when: ORDERED, items: "2 Widgets" });
+      const charge = backend.receive({ kind: "charge", amount: "92.05", merchant: "AMAZON MKTPLACE PMTS", last4: "1234", when: WHEN });
+      renderPhone(`/sort/${charge.id}`);
+
+      const sheet = await screen.findByRole("dialog", { name: "$92.05 at AMAZON MKTPLACE PMTS" });
+      const memo = (await within(sheet).findByLabelText("Memo")) as HTMLInputElement;
+      // the category search and every other control have none
+      const mics = within(sheet).getAllByRole("button", { name: /^Hold to talk/ });
+      expect(mics.map((b) => b.getAttribute("aria-label"))).toEqual(["Hold to talk: Memo"]);
+
+      fireEvent.pointerDown(mics[0]!);
+      await waitFor(() => expect(memo.value).toContain("2 Widgets Please"), { timeout: ASYNC_WAIT_MS });
+      fireEvent.pointerUp(mics[0]!);
+      await waitFor(() => expect(mics[0]).toHaveAttribute("data-state", "idle"), { timeout: ASYNC_WAIT_MS });
+      expect(create).not.toHaveBeenCalled();
+      expect(within(sheet).getByText(`${memo.value.length} of 150`)).toBeInTheDocument();
+
+      const said = memo.value;
+      await user.click(within(sheet).getByRole("radio", { name: /^Groceries/ }));
+      await user.click(within(sheet).getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(create).toHaveBeenCalled());
+      expect(create.mock.calls[0]![0]).toMatchObject({ memo: said.trim() });
+    } finally {
+      mic.uninstall();
+    }
   });
 
   it("leaves the memo empty when no order matches", async () => {

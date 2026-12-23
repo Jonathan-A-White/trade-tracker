@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 import { link } from "pwa-kit/settings";
 import { useAlive } from "pwa-kit/alive";
 import { useLiveQuery } from "dexie-react-hooks";
+import { MicRow } from "@/components/forms/mic-row";
 import { useFactory } from "@/factory";
 import { FamilyRepository } from "@/db/repositories/family-repository";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
@@ -136,6 +137,7 @@ function Cards() {
   const [owner, setOwner] = useState("");
   const [accountId, setAccountId] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const ownerId = useId();
 
   const offered = ynabOn && accounts && accounts.length > 0 ? accounts : null;
   const accountName = new Map((accounts ?? []).map((a) => [a.id, a.name]));
@@ -188,10 +190,14 @@ function Cards() {
             className={INPUT_CLASS}
           />
         </label>
-        <label className="block space-y-1">
-          <span className="text-xs text-gray-600 dark:text-gray-400">Whose card</span>
-          <input autoComplete="off" placeholder="A name, or shared" value={owner} onChange={(e) => setOwner(e.target.value)} className={INPUT_CLASS} />
-        </label>
+        <div className="space-y-1">
+          <label htmlFor={ownerId} className="block">
+            <span className="text-xs text-gray-600 dark:text-gray-400">Whose card</span>
+          </label>
+          <MicRow name="Whose card" value={owner} onChange={setOwner}>
+            <input id={ownerId} autoComplete="off" placeholder="A name, or shared" value={owner} onChange={(e) => setOwner(e.target.value)} className={INPUT_CLASS} />
+          </MicRow>
+        </div>
       </div>
       {offered && (
         <label className="block space-y-1">

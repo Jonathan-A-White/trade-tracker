@@ -1,8 +1,10 @@
 import { endTheDay } from "@/test/end-the-day";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import type { licence } from "bsv-kit/bsv";
+import { ASYNC_WAIT_MS } from "pwa-kit/test-preset";
+import { installMic } from "voice-kit/testing/mic";
 import { FactoryProvider } from "@/contexts/factory-context";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { db } from "@/db/database";
@@ -377,6 +379,29 @@ describe("Settings > Family", () => {
       await user.click(within(list).getByRole("button", { name: "Remove card 1234" }));
       await waitFor(() => expect(within(row).queryByRole("list", { name: "Cards" })).not.toBeInTheDocument());
       expect(await db.familyCards.count()).toBe(0);
+    });
+
+    it("has a mic for Whose card and none anywhere else on Settings, and adds the dictated name only on Add card (mw-mr4xgrw.76)", async () => {
+      const mic = installMic(window, { openMs: 10 });
+      try {
+        const { user, row } = await openCards();
+        const mics = screen.getAllByRole("button", { name: /^Hold to talk/ });
+        expect(mics.map((b) => b.getAttribute("aria-label"))).toEqual(["Hold to talk: Whose card"]);
+
+        const owner = within(row).getByLabelText("Whose card") as HTMLInputElement;
+        await user.type(within(row).getByLabelText("Last four"), "1234");
+        fireEvent.pointerDown(mics[0]!);
+        await waitFor(() => expect(owner.value).toContain("Please"), { timeout: ASYNC_WAIT_MS });
+        fireEvent.pointerUp(mics[0]!);
+        await waitFor(() => expect(mics[0]).toHaveAttribute("data-state", "idle"), { timeout: ASYNC_WAIT_MS });
+        expect(await db.familyCards.count()).toBe(0);
+
+        const said = owner.value.trim();
+        await user.click(within(row).getByRole("button", { name: "Add card" }));
+        await waitFor(async () => expect((await new FamilyRepository().listCards()).map((c) => c.owner)).toEqual([said]));
+      } finally {
+        mic.uninstall();
+      }
     });
 
     it("says what is wrong with a last four that is not four digits", async () => {

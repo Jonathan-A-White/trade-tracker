@@ -151,7 +151,7 @@ export const CREDIT_GROUPS: CreditGroup[] = [
         name: "voice-kit",
         kind: "package",
         url: "https://github.com/Jonathan-A-White/voice-kit",
-        use: "Lets the tutor ask for a form's fields one at a time and fill them in.",
+        use: "Lets the tutor ask for a form's fields one at a time and fill them in, and puts a hold-to-talk microphone beside each free-text box.",
         licence: "MIT",
         licenceUrl: MIT,
         changes: "Our own library, pinned to a commit.",

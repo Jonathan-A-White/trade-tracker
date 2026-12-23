@@ -2,6 +2,7 @@ import { useState, useCallback } from "react";
 import type { FormEvent } from "react";
 import { isPLUCode } from "../../scanner/manual-entry";
 import { BarcodeInput } from "./barcode-input";
+import { MicRow } from "./mic-row";
 import { CategoryAutocomplete } from "./category-autocomplete";
 import { ScannerViewfinder } from "../scanner/scanner-viewfinder";
 import { FormDoor } from "@/tutor/form-door";
@@ -117,14 +118,16 @@ export function ItemForm({
         <label htmlFor="item-name" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
           Name
         </label>
-        <input
-          id="item-name"
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className={inputClass}
-          required
-        />
+        <MicRow name="Name" value={name} onChange={setName}>
+          <input
+            id="item-name"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className={inputClass}
+            required
+          />
+        </MicRow>
       </div>
 
       <div>

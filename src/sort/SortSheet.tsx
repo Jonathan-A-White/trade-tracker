@@ -13,6 +13,7 @@ import type { YnabCategory, YnabTransactionInput } from "@/contracts/types";
 import { ANYONE, rememberAccount } from "@/family/cards";
 import { useYnabOn } from "@/settings/connections";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
+import { MicRow } from "@/components/forms/mic-row";
 import { AvailableLines, CategoryPicker } from "./CategoryPicker";
 import { MEMO_LIMIT, orderMemo } from "./amazon-memo";
 import { SplitEditor } from "./SplitEditor";
@@ -931,14 +932,16 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
                 {memo.length} of {MEMO_MAX}
               </span>
             </div>
-            <input
-              id={memoId}
-              autoComplete="off"
-              maxLength={MEMO_MAX}
-              value={memo}
-              onChange={(e) => setMemo(e.target.value)}
-              className="min-h-12 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 text-base text-gray-900 dark:text-gray-100"
-            />
+            <MicRow name="Memo" value={memo} onChange={setMemo} maxLength={MEMO_MAX}>
+              <input
+                id={memoId}
+                autoComplete="off"
+                maxLength={MEMO_MAX}
+                value={memo}
+                onChange={(e) => setMemo(e.target.value)}
+                className="min-h-12 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 text-base text-gray-900 dark:text-gray-100"
+              />
+            </MicRow>
           </div>
         </div>
       )}

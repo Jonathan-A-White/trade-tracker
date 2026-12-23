@@ -4,6 +4,7 @@ import { FORM_START, applyValues, argsOf, oneQuestion, requiredFilled } from "vo
 import type { FormSpec } from "voice-kit/forms";
 import { defineRegistry } from "voice-kit/talks";
 import type { Command } from "voice-kit/talks";
+import { MicRow } from "@/components/forms/mic-row";
 import { MAX_HISTORY_TURNS, buildFormTalkRequest } from "./form-talk";
 import type { TalkTurn } from "./form-talk";
 import { useFormTutor } from "./tutor-context";
@@ -196,14 +197,16 @@ export function FormDoor({ form, command, values, onFill }: FormDoorProps) {
           <label htmlFor={answerId} className="block text-sm font-medium text-gray-700 dark:text-gray-300">
             Your answer
           </label>
-          <textarea
-            id={answerId}
-            rows={2}
-            value={typed}
-            disabled={sending}
-            onChange={(e) => setTyped(e.target.value)}
-            className="w-full resize-none rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-60"
-          />
+          <MicRow name="Your answer" value={typed} onChange={setTyped} disabled={sending}>
+            <textarea
+              id={answerId}
+              rows={2}
+              value={typed}
+              disabled={sending}
+              onChange={(e) => setTyped(e.target.value)}
+              className="w-full resize-none rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-60"
+            />
+          </MicRow>
           <button
             type="button"
             disabled={sending || typed.trim() === ""}

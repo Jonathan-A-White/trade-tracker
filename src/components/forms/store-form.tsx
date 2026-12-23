@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { US_STATES } from "@/core/tax/us-states";
+import { MicRow } from "./mic-row";
 import { FormDoor } from "@/tutor/form-door";
 import { STORE_FORM, storeSaveCommand, storeStrings } from "@/tutor/form-commands";
 import type { StoreFormValues } from "@/tutor/form-commands";
@@ -59,14 +60,16 @@ export function StoreForm({ initialValues, onSubmit, onCancel }: StoreFormProps)
         <label htmlFor="store-name" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
           Store Name
         </label>
-        <input
-          id="store-name"
-          type="text"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className={inputClass}
-          required
-        />
+        <MicRow name="Store Name" value={name} onChange={setName}>
+          <input
+            id="store-name"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className={inputClass}
+            required
+          />
+        </MicRow>
       </div>
 
       <div className="grid grid-cols-2 gap-3">
@@ -74,14 +77,16 @@ export function StoreForm({ initialValues, onSubmit, onCancel }: StoreFormProps)
           <label htmlFor="store-city" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
             City
           </label>
-          <input
-            id="store-city"
-            type="text"
-            value={city}
-            onChange={(e) => setCity(e.target.value)}
-            placeholder="e.g. Danbury"
-            className={inputClass}
-          />
+          <MicRow name="City" value={city} onChange={setCity}>
+            <input
+              id="store-city"
+              type="text"
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              placeholder="e.g. Danbury"
+              className={inputClass}
+            />
+          </MicRow>
         </div>
         <div>
           <label htmlFor="store-state" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -107,13 +112,15 @@ export function StoreForm({ initialValues, onSubmit, onCancel }: StoreFormProps)
         <label htmlFor="store-notes" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
           Notes (optional)
         </label>
-        <textarea
-          id="store-notes"
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          rows={3}
-          className={`${inputClass} resize-none`}
-        />
+        <MicRow name="Notes" value={notes} onChange={setNotes}>
+          <textarea
+            id="store-notes"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            rows={3}
+            className={`${inputClass} resize-none`}
+          />
+        </MicRow>
       </div>
 
       <div className="flex gap-3 pt-2">

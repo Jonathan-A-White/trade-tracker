@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* The mic beside each free-text box (voice-kit/composer's MicField, placed by components/forms/mic-row). */
+@import "voice-kit/composer/styles.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -21,6 +23,8 @@
   --tt-bar-floor: 0px;
   --tt-bar-inset: max(env(safe-area-inset-bottom), var(--tt-bar-floor));
   --tt-nav-h: calc(3.5rem + var(--tt-bar-inset));
+  /* 48 px, as every other target on the Sort sheet (the kit's own is 44) */
+  --bk-composer-micfield-size: 3rem;
 }
 
 :root[data-bar-overlap] {
