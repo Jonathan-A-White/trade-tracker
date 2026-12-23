@@ -32,7 +32,8 @@ export function ItemForm({
 }: ItemFormProps) {
   const [barcode, setBarcode] = useState(initialValues?.barcode ?? "");
   const [name, setName] = useState(initialValues?.name ?? "");
-  const [currentPrice, setCurrentPrice] = useState(
+  // "" while the box holds no number: the box is required, so no 0 is saved for him.
+  const [currentPrice, setCurrentPrice] = useState<number | "">(
     initialValues?.currentPrice ?? 0
   );
   const [unitType, setUnitType] = useState(initialValues?.unitType ?? "each");
@@ -48,6 +49,7 @@ export function ItemForm({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (currentPrice === "") return;
     void save(() => onSubmit({ barcode, name, currentPrice, unitType, category }));
   }
 
@@ -92,7 +94,8 @@ export function ItemForm({
       <FormDoor
         form={ITEM_FORM}
         command={itemSaveCommand(sendForTutor)}
-        values={itemStrings({ barcode, name, currentPrice, unitType, category })}
+        // 0 is the tutor's empty price
+        values={itemStrings({ barcode, name, currentPrice: currentPrice || 0, unitType, category })}
         onFill={fill}
       />
 
@@ -150,7 +153,10 @@ export function ItemForm({
           step="0.01"
           min="0"
           value={currentPrice}
-          onChange={(e) => setCurrentPrice(parseFloat(e.target.value) || 0)}
+          onChange={(e) => {
+            const price = parseFloat(e.target.value);
+            setCurrentPrice(Number.isNaN(price) ? "" : price);
+          }}
           className={inputClass}
           required
         />

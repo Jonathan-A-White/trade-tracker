@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { SaveError } from "@/components/feedback/save-error";
 import { useSave } from "@/hooks/use-save";
@@ -11,6 +11,13 @@ interface InlineEditorProps {
   inputType?: "currency" | "decimal" | "integer";
 }
 
+/** What is wanted of a box that holds no number. */
+const WANTED = {
+  currency: "Type a price",
+  decimal: "Type a weight",
+  integer: "Type a quantity",
+};
+
 export function InlineEditor({
   label,
   value,
@@ -19,7 +26,10 @@ export function InlineEditor({
   inputType = "currency",
 }: InlineEditorProps) {
   const inputId = useId();
+  const wantedId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const [localValue, setLocalValue] = useState(String(value));
+  const [refused, setRefused] = useState(false);
   const { save, error } = useSave();
 
   function getStep() {
@@ -33,16 +43,24 @@ export function InlineEditor({
     }
   }
 
+  /** NaN when the box holds no number. */
   function parseValue(raw: string): number {
-    if (inputType === "integer") {
-      return parseInt(raw, 10) || 0;
-    }
-    return parseFloat(raw) || 0;
+    return inputType === "integer" ? parseInt(raw, 10) : parseFloat(raw);
+  }
+
+  function refuse() {
+    setRefused(true);
+    inputRef.current?.focus();
   }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    void save(() => onSave(parseValue(localValue)));
+    const parsed = parseValue(localValue);
+    if (Number.isNaN(parsed)) {
+      refuse();
+      return;
+    }
+    void save(() => onSave(parsed));
   }
 
   return (
@@ -52,11 +70,24 @@ export function InlineEditor({
           {label}
         </label>
         <input
+          ref={inputRef}
           id={inputId}
           type="number"
           step={getStep()}
           value={localValue}
-          onChange={(e) => setLocalValue(e.target.value)}
+          onChange={(e) => {
+            setLocalValue(e.target.value);
+            setRefused(false);
+          }}
+          // Text the browser cannot read stops the submit before handleSubmit: say our line, not its bubble.
+          // Its other complaints (a part of a quantity) stay its own.
+          onInvalid={(e) => {
+            if (!e.currentTarget.validity.badInput) return;
+            e.preventDefault();
+            refuse();
+          }}
+          aria-invalid={refused || undefined}
+          aria-describedby={refused ? wantedId : undefined}
           autoFocus
           className="w-24 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-2 py-1 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
         />
@@ -74,6 +105,11 @@ export function InlineEditor({
           Cancel
         </button>
       </form>
+      {refused && (
+        <p id={wantedId} role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
+          {WANTED[inputType]}
+        </p>
+      )}
       <SaveError error={error} className="mt-2" />
     </div>
   );
