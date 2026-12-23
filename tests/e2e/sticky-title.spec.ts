@@ -12,8 +12,12 @@ async function setSafeAreaTop(page: Page, top: number): Promise<void> {
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { top, left: 0, bottom: 0, right: 0 } });
 }
 
-// A service worker waiting behind the one in control: what a new deploy looks like to the page, so the real banner shows.
+// A service worker waiting behind the one in control, and a served changelog with a line after the running version: what a new
+// deploy with news looks like to the page, so the real banner shows (a build with no news is taken quietly, with none).
 async function fakeWaitingWorker(page: Page): Promise<void> {
+  await page.route("**/changelog.md", (route) =>
+    route.fulfill({ contentType: "text/markdown", body: "# What's new\n\n## 999999.0.0\n- New: Something to reload for.\n" }),
+  );
   await page.addInitScript(() => {
     const waiting = {
       state: "installed",
