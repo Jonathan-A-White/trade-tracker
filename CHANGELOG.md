@@ -1,9 +1,12 @@
 # What's new
 
+## 0.1.170
+_2026-12-23_
+- Fixed: The 'Update ready, tap to reload' banner no longer keeps staying up top after you tap it; if the old version will not let go, it says to close the app and open it again.
+
 ## 0.1.169
 _2026-12-23_
 - Fixed: A charge you are saving is no longer listed under Sorted today with the other person's name.
-- Fixed: The 'Update ready, tap to reload' banner no longer keeps staying up top after you tap it; if the old version will not let go, it says to close the app and open it again.
 
 ## 0.1.168
 _2026-12-23_
