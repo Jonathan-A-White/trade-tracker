@@ -143,7 +143,7 @@ async function openDunkinSheet(page: Page, created: unknown[]) {
   await family.getByRole("switch", { name: "Family alerts" }).click();
   await expect(family.getByText("abcdefg234567@alerts.example.test")).toBeVisible();
   await family.getByLabel("Last four").fill("1234");
-  await family.getByLabel("Whose card").fill("Jonathan");
+  await family.getByLabel("Whose card", { exact: true }).fill("Jonathan");
   await family.getByLabel("YNAB account").selectOption({ label: "Chase Freedom" });
   await family.getByRole("button", { name: "Add card" }).click();
   await expect(family.getByRole("list", { name: "Cards" }).getByRole("listitem")).toHaveCount(1);
@@ -167,7 +167,7 @@ test("the suggested category is already chosen and says how much is available in
   // narrowed to that one category (mw-mr4xgrw.62): no other row, its why still said, and the memo is right there, editable
   await expect(sheet.getByRole("radio")).toHaveCount(1);
   await expect(banner).toContainText("18 of 18 here went to Eating Out");
-  await sheet.getByLabel("Memo").fill("coffee run");
+  await sheet.getByLabel("Memo", { exact: true }).fill("coffee run");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await banner.scrollIntoViewIfNeeded();
   await shot(page, "sort-suggestion-available");

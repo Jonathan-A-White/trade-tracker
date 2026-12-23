@@ -163,7 +163,7 @@ test("Home's Waiting, the Sort sheet and a split at 390x844 and 360x740", async 
   let added = 0;
   for (const [lastFour, owner, account] of [["1234", "Jonathan", "Chase Freedom"], ["5678", "Sarah", "Citi Double Cash"]] as const) {
     await family.getByLabel("Last four").fill(lastFour);
-    await family.getByLabel("Whose card").fill(owner);
+    await family.getByLabel("Whose card", { exact: true }).fill(owner);
     await family.getByLabel("YNAB account").selectOption({ label: account });
     await family.getByRole("button", { name: "Add card" }).click();
     await expect(cards).toHaveCount(++added);

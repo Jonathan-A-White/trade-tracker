@@ -189,7 +189,7 @@ test("a photographed receipt becomes a split with the tax spread, and Done write
   await family.getByRole("switch", { name: "Family alerts" }).click();
   await expect(family.getByText("abcdefg234567@alerts.example.test")).toBeVisible();
   await family.getByLabel("Last four").fill("1234");
-  await family.getByLabel("Whose card").fill("Jonathan");
+  await family.getByLabel("Whose card", { exact: true }).fill("Jonathan");
   await family.getByLabel("YNAB account").selectOption({ label: "Chase Freedom" });
   await family.getByRole("button", { name: "Add card" }).click();
   await expect(family.getByRole("list", { name: "Cards" }).getByRole("listitem")).toHaveCount(1);

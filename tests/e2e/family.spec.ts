@@ -98,7 +98,7 @@ test("Settings > Family: the address, the recipe, Gmail's code and two cards", a
   let added = 0;
   for (const [lastFour, owner] of [["1234", "Jonathan"], ["9876", "shared"]] as const) {
     await row.getByLabel("Last four").fill(lastFour);
-    await row.getByLabel("Whose card").fill(owner);
+    await row.getByLabel("Whose card", { exact: true }).fill(owner);
     await row.getByRole("button", { name: "Add card" }).click();
     // the form empties once the card is kept
     await expect(cards).toHaveCount(++added);
