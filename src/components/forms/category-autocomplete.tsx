@@ -6,12 +6,15 @@ interface CategoryAutocompleteProps {
   value: string;
   onChange: (value: string) => void;
   className?: string;
+  /** The box's id, for the caller's label. */
+  id?: string;
 }
 
 export function CategoryAutocomplete({
   value,
   onChange,
   className,
+  id = "item-category",
 }: CategoryAutocompleteProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
@@ -99,7 +102,7 @@ export function CategoryAutocomplete({
       <MicRow name="Category" value={value} onChange={onChange}>
         <div className="relative">
           <input
-            id="item-category"
+            id={id}
             type="text"
             value={value}
             onChange={(e) => {

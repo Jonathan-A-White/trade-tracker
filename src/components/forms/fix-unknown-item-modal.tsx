@@ -239,6 +239,7 @@ export function FixUnknownItemModal({
               Category (optional)
             </label>
             <CategoryAutocomplete
+              id="fix-item-category"
               value={category}
               onChange={setCategory}
               className={inputClass}

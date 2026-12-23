@@ -131,7 +131,7 @@ export function useLookupRunning(opts: {
 export { FactoryProvider, useFactory } from "./factory-context";
 ```
 
-Files it touches: `src/contexts/factory-context.tsx`, `src/services/factory-service.ts`, `src/services/passkey.ts`, `src/services/door-licence.ts`, `src/services/lookup-client.ts`, `src/services/lookup-runner.ts`, `src/components/factory/factory-settings.tsx` (moves under the new folder; its tests `src/contexts/factory-context.test.tsx` and `src/contexts/factory-fingerprint.test.tsx` follow). `src/App.tsx`, `src/pages/photo-capture-page.tsx` and `src/pages/settings-page.tsx` change one import line each.
+R1 is done (9780cfc): the three hooks and the facade are in `src/factory/`. Files it named: `src/contexts/factory-context.tsx`, `src/services/factory-service.ts`, `src/services/passkey.ts`, services/door-licence.ts (deleted since, in 7b86005: bsv-kit's licence hooks took over), `src/services/lookup-client.ts`, `src/services/lookup-runner.ts`, `src/components/factory/factory-settings.tsx` (moves under the new folder; its tests `src/contexts/factory-context.test.tsx` and `src/contexts/factory-fingerprint.test.tsx` follow). `src/App.tsx`, `src/pages/photo-capture-page.tsx` and `src/pages/settings-page.tsx` were to change one import line each.
 
 **Risk:** medium. The provider's effects depend on one another (the door is asked at unlock and when the backend URL changes; the runner starts only when licensed). Splitting hooks changes effect order if done carelessly. The two existing context tests pin that behaviour; run them after every move.
 
@@ -350,8 +350,8 @@ Where the code departs from 27-modular-boundaries. Each is a fact in the repo to
 3. **A screen calls a vendor directly.** `src/pages/photo-capture-page.tsx` and `src/components/scanner/scanner-viewfinder.tsx` call `navigator.mediaDevices.getUserMedia`; `src/pages/spending-report-page.tsx` and `src/pages/trip-comparison-page.tsx` import recharts; `src/pages/settings-page.tsx` calls `navigator.storage.estimate`; `src/components/factory/factory-settings.tsx` calls `navigator.clipboard`. R6 and R8 address the first two.
 4. **A constant language and currency.** `src/core/pricing/index.ts` fixes "en-US" and "USD", and eight date formats in pages and components fix "en-US". R7.
 5. **App name baked into storage keys.** `src/services/factory-service.ts` holds `FACTORY_COLLECTION`, the `tradetracker-factory-*` localStorage keys and the default backend URL as constants, and `src/services/passkey.ts` a PRF salt that names the app. These are public defaults, not his data, so they do not break the "keep the owner's data out" rule; but they must become arguments before the code can leave the app (section 5).
-6. **A duplicate of bsv-kit code.** `src/services/door-licence.ts` re-parses the door's signed me reply because bsv-kit's `Me` type drops the `apps` field (the file's own comment says so). The fix belongs in bsv-kit (L3 below), then this file is deleted.
-7. **Copies of code that other apps also carry** (not bsv-kit, but the same "second copy" rule): `src/services/app-update.ts` is the same logic as the appUpdate files of Lampas (services folder), Postern (services folder) and Cairn (app folder) (146, 146 and 151 lines; they differ in quote style and the app's name in comments); `src/services/passkey.ts` is adapted from Postern's webauthnPrf service; `src/content/credits-check.ts` has near twins in Cairn (its creditsCheck file) and in SpellForge's test fixtures; `src/scanner/capture-still.ts` does a job Lampas (its images/shrink file) and SpellForge (its grist/shrink-photo file) also do, each with its own limits. Section 5.
+6. **A duplicate of bsv-kit code** (gone since 7b86005). services/door-licence.ts re-parsed the door's signed me reply because bsv-kit's `Me` type dropped the `apps` field (the file's own comment said so). The app deleted it when bsv-kit's licence hooks (`useLicence`, `useAiAllowed`) took over the licence question, so L3 below is no longer needed for it.
+7. **Copies of code that other apps also carry** (not bsv-kit, but the same "second copy" rule): services/app-update.ts was the same logic as the appUpdate files of Lampas (services folder), Postern (services folder) and Cairn (app folder) (146, 146 and 151 lines; they differed in quote style and the app's name in comments) until this app moved onto pwa-kit/app-update and deleted its copy (58ac83f); `src/services/passkey.ts` is adapted from Postern's webauthnPrf service; `src/content/credits-check.ts` has near twins in Cairn (its creditsCheck file) and in SpellForge's test fixtures; `src/scanner/capture-still.ts` does a job Lampas (its images/shrink file) and SpellForge (its grist/shrink-photo file) also do, each with its own limits. Section 5.
 8. **A pure helper in the wrong place, and a duplicated loader.** `src/core/photo-price.ts` builds a route path and display text (a UI concern) under the core folder; the lookups-by-item map was written in a hook file and again inline in `src/pages/active-trip-page.tsx`. R3 (done) replaced both with `useTripLines`.
 9. **No bus, no settings store.** The rule's seam list names an in-app event bus and one settings store. TradeTracker has neither: modules talk through Dexie live queries, which works for a single-screen app but means a lookup finishing is seen only by whoever queries for it. A settings store arrives with R2 and R7; a bus is not worth adding until a second module needs to hear about an event.
 
@@ -361,9 +361,9 @@ Code another app could use or already copies. Library rules are in the library-b
 
 | | Code (here) | Copies elsewhere | Belongs in |
 | --- | --- | --- | --- |
-| L1 | `src/services/app-update.ts` and `src/components/feedback/update-banner.tsx` (146 + 18 lines), `src/test/fake-registration.ts` | Lampas, Postern and Cairn each carry the same logic (146, 146 and 151 lines) | NEW public library **pwa-kit**, package `update` |
+| L1 | Done here (58ac83f): services/app-update.ts (deleted) is now pwa-kit/app-update; `src/components/feedback/update-banner.tsx` and `src/test/fake-registration.ts` stay in the app (146 + 18 lines when proposed) | Lampas, Postern and Cairn each carried the same logic when proposed (146, 146 and 151 lines) | public library **pwa-kit**, `app-update` |
 | L2 | `src/content/credits-check.ts` and the `Credit` type in `src/content/credits.ts` | Cairn (67 lines), SpellForge test fixture (66), Postern has its own credits file | pwa-kit, package `credits` |
-| L3 | `src/services/door-licence.ts` (36 lines) | none, but it exists only because bsv-kit drops a field | bsv-kit `bsv` package (door `Me`) |
+| L3 | Closed: services/door-licence.ts (36 lines, deleted in 7b86005) | none; it existed only because bsv-kit dropped a field | nothing to move (bsv-kit `bsv` package, door `Me`, was proposed) |
 | L4 | `src/services/passkey.ts` (123 lines) | adapted from Postern's webauthnPrf service | the port in bsv-kit `bsv`; the browser implementation in pwa-kit, package `passkey` |
 | L5 | The factory, after R1: `src/contexts/factory-context.tsx`, `src/services/factory-service.ts`, `src/components/factory/factory-settings.tsx` | Lampas has its own gate folder (a Gate and an Unlock screen) | NEW public library **factory-gate** (React), or a `gate` package in pwa-kit |
 | L6 | `src/scanner/capture-still.ts` (58 lines) | Lampas images/shrink file, SpellForge grist/shrink-photo file | pwa-kit, package `photo` |
@@ -406,14 +406,14 @@ export const FONT_EXTENSIONS: readonly string[];
 
 Versioning: 0.1.0. The `Credit` shape is a wire format between the app's list and the checks, so adding a `kind` was already a breaking change once; from the first release a new `kind` is a minor bump and a removed or renamed field is a major (0.x: minor) bump with the migration written in the CHANGELOG.
 
-**L3. bsv-kit `bsv` package, door `Me`**: add the field that `src/services/door-licence.ts` reads by hand.
+**L3. bsv-kit `bsv` package, door `Me`** (not built, and no longer needed here): the proposal was to add the field that services/door-licence.ts read by hand.
 
 ```ts
 // change in bsv-kit/bsv
 export interface Me { /* existing fields */ apps?: string[] }
 ```
 
-Versioning: additive and optional, so a minor bump (0.3.0). Then the app deletes `src/services/door-licence.ts` and pins the new commit in the same commit as the test that proves a held licence still reads (the bump rule). Tag 0.3.0 and, from then on, pin by tag.
+Versioning (as proposed): additive and optional, so a minor bump (0.3.0). Then the app would delete services/door-licence.ts and pin the new commit in the same commit as the test that proves a held licence still reads (the bump rule). Tag 0.3.0 and, from then on, pin by tag. What happened: the app deleted the file in 7b86005, on a bsv-kit pin with licence hooks and no `apps` field on `Me`.
 
 **L4. Passkey**: split so the DOM stays out of bsv-kit.
 
@@ -463,4 +463,4 @@ Versioning: 0.1.0; the limits are arguments with the current values as defaults.
 
 What stays in the app: the tax registry and the Connecticut module (a real candidate for a "sales-tax" library only if a second app needs state tax; there is none today), the pricing maths (too small to publish), and `nameSimilarity` (a few lines, no second user).
 
-Order for the Mayor: L3 first (smallest, unblocks deleting a file); then the new pwa-kit repo with L1 (four copies already, the strongest case); then L2, L6, L4; L5 last, after R1.
+Order for the Mayor, as proposed: L3 first (smallest, unblocks deleting a file); then the new pwa-kit repo with L1 (four copies already, the strongest case); then L2, L6, L4; L5 last, after R1. Since then: L1 is done in this app, L3 is closed and R1 is done.
