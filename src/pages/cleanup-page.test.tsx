@@ -5,6 +5,7 @@ import { tapSettings } from "pwa-kit/tap";
 import { FactoryProvider } from "@/contexts/factory-context";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { db } from "@/db/database";
+import { CheckImageRepository } from "@/db/repositories/check-image-repository";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { appRoutes } from "@/routes";
 import type { PasskeyPort } from "@/services/passkey";
@@ -532,6 +533,97 @@ describe("Clean up", () => {
     });
   });
 
+  describe("a change to a card while it is being sent (mw-mr4xgrw.98)", () => {
+    // a write a failed test left held would keep the writer busy for the tests after it
+    let release = () => {};
+    afterEach(() => release());
+
+    /** Holds every write to YNAB until the test lets it go; asked for before renderPage, which takes the fetch. */
+    function heldWrites() {
+      const real = ynab.fetch;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      ynab.fetch = async (input, init) => {
+        if (init?.method && init.method !== "GET") await gate;
+        return real(input, init);
+      };
+      return () => act(async () => release());
+    }
+
+    it("takes no category or tick on the cards while Approve is being sent", async () => {
+      const user = userEvent.setup();
+      const release = heldWrites();
+      renderPage();
+      const tj = await screen.findByRole("group", { name: "Trader Joe's" });
+      await user.click(screen.getByRole("button", { name: "Approve 2" }));
+      await screen.findByRole("button", { name: "Approving…" });
+
+      // his pick on a card being sent is refused, not taken and then lost with the card
+      const group = within(tj).getByLabelText("Category for Trader Joe's");
+      await user.selectOptions(group, "c2");
+      expect(group).toHaveValue("c1");
+      expect(group).toBeDisabled();
+      for (const select of within(tj).getAllByLabelText(/^Category for \$/)) expect(select).toBeDisabled();
+      for (const box of within(tj).getAllByRole("checkbox")) {
+        await user.click(box);
+        expect(box).toBeChecked();
+        expect(box).toBeDisabled();
+      }
+      expect(within(groupOfPayee("Costco")).getByLabelText("Category for Costco")).toBeDisabled();
+
+      await release();
+      await waitFor(() => expect(screen.queryByRole("group", { name: "Trader Joe's" })).not.toBeInTheDocument());
+      expect(patches()[0]?.body).toEqual({
+        transactions: [
+          { id: "tj1", category_id: "c1", approved: true },
+          { id: "tj2", category_id: "c1", approved: true },
+        ],
+      });
+    });
+
+    it("takes his changes again when the write fails", async () => {
+      const user = userEvent.setup();
+      const release = heldWrites();
+      renderPage();
+      const tj = await screen.findByRole("group", { name: "Trader Joe's" });
+      ynab.failNextBulk = 500;
+      await user.click(screen.getByRole("button", { name: "Approve 2" }));
+      await screen.findByRole("button", { name: "Approving…" });
+      await release();
+      await screen.findByRole("alert");
+      await user.selectOptions(within(tj).getByLabelText("Category for Trader Joe's"), "c2");
+      expect(within(tj).getByLabelText("Category for Trader Joe's")).toHaveValue("c2");
+      for (const box of within(tj).getAllByRole("checkbox")) expect(box).toBeEnabled();
+    });
+
+    it("takes no category or tick while Always is being sent", async () => {
+      const user = userEvent.setup();
+      const release = heldWrites();
+      renderPage();
+      const tj = await screen.findByRole("group", { name: "Trader Joe's" });
+      await user.click(within(tj).getByRole("button", { name: "Always Groceries" }));
+      await screen.findByRole("button", { name: "Approving…" });
+      expect(within(tj).getByLabelText("Category for Trader Joe's")).toBeDisabled();
+      for (const box of within(tj).getAllByRole("checkbox")) expect(box).toBeDisabled();
+      await release();
+      await waitFor(() => expect(screen.queryByRole("group", { name: "Trader Joe's" })).not.toBeInTheDocument());
+    });
+
+    it("takes no category or tick while a Drop is being sent", async () => {
+      const user = userEvent.setup();
+      const release = heldWrites();
+      renderPage();
+      await screen.findByRole("group", { name: "Trader Joe's" });
+      await user.click(within(groupOfPayee("Costco")).getByRole("button", { name: /^Drop / }));
+      await user.click(await screen.findByRole("button", { name: "Drop" }));
+      await screen.findByRole("button", { name: "Approving…" });
+      const costco = groupOfPayee("Costco");
+      expect(within(costco).getByLabelText("Category for Costco")).toBeDisabled();
+      expect(within(costco).getByRole("checkbox", { name: /^Approve / })).toBeDisabled();
+      await release();
+      await waitFor(() => expect(screen.queryByRole("group", { name: "Costco" })).not.toBeInTheDocument());
+    });
+  });
+
   it("says there is nothing to clean when nothing is unapproved", async () => {
     ynab.transactions = ynab.transactions.filter((t) => t.approved);
     renderPage();
@@ -1002,6 +1094,40 @@ describe("Clean up: the Checks pile (his words, 2026-11-12)", () => {
     expect(await within(card).findByRole("img", { name: "Image of check 1089" })).toBeInTheDocument();
   });
 
+  it("takes no category, tick or image on a check card while Approve is being sent (mw-mr4xgrw.98)", async () => {
+    checks();
+    const user = userEvent.setup();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const real = ynab.fetch;
+    ynab.fetch = async (input, init) => {
+      if (init?.method === "PATCH") await gate;
+      return real(input, init);
+    };
+    const readCheck = vi.fn(diner);
+    renderPage({ readCheck: null });
+    const card = await screen.findByRole("group", { name: "CHECK 1089 *8368" });
+    await user.upload(within(card).getByTestId("check-file-input"), jpeg());
+    await within(card).findByRole("img", { name: "Image of check 1089" });
+    await user.upload(within(card).getByTestId("check-file-input"), jpeg());
+    await user.click(await screen.findByRole("button", { name: "Replace" }));
+    await within(card).findByRole("button", { name: "Undo" });
+    await user.click(screen.getByRole("button", { name: /^Approve \d/ }));
+    await screen.findByRole("button", { name: "Approving…" });
+
+    expect(within(card).getByLabelText("Category for CHECK 1089 *8368")).toBeDisabled();
+    expect(within(card).getByRole("checkbox", { name: /^Approve / })).toBeDisabled();
+    expect(within(card).getByRole("button", { name: "Replace check image" })).toBeDisabled();
+    expect(within(card).getByRole("button", { name: "Undo" })).toBeDisabled();
+    fireEvent.paste(card, { clipboardData: { files: [jpeg()] } });
+    await act(async () => {
+      await new CheckImageRepository().get("ck1");
+    });
+    expect(screen.queryByText("Replace the check image?")).not.toBeInTheDocument();
+    expect(readCheck).not.toHaveBeenCalled();
+    await act(async () => release());
+  });
+
   it("does not ask for the first image of a check", async () => {
     checks();
     const user = userEvent.setup();
@@ -1019,7 +1145,10 @@ describe("Clean up: the Checks pile (his words, 2026-11-12)", () => {
       checks();
       const reads: { resolve: (answer: Read) => void; reject: (err: Error) => void }[] = [];
       const user = userEvent.setup();
-      renderPage({ readCheck: () => new Promise<Read>((resolve, reject) => reads.push({ resolve, reject })) });
+      // each read sets its deadline and clears it as the last thing it does, so the cleared deadline says that read has ended
+      const set = vi.spyOn(globalThis, "setTimeout");
+      const cleared = vi.spyOn(globalThis, "clearTimeout");
+      renderPage({ readCheck: () => new Promise<Read>((resolve, reject) => reads.push({ resolve, reject })), checkTimeoutMs: DEADLINE });
       const card = await screen.findByRole("group", { name: "CHECK 1089 *8368" });
       await user.upload(within(card).getByTestId("check-file-input"), jpeg());
       await waitFor(() => expect(reads).toHaveLength(1));
@@ -1027,34 +1156,38 @@ describe("Clean up: the Checks pile (his words, 2026-11-12)", () => {
       await user.upload(within(card).getByTestId("check-file-input"), jpeg());
       await user.click(await screen.findByRole("button", { name: "Replace" }));
       await waitFor(() => expect(reads).toHaveLength(2));
-      return { card, older: reads[0]!, newer: reads[1]! };
+      const deadline = set.mock.results[set.mock.calls.findIndex(([, ms]) => ms === DEADLINE)]!.value;
+      const olderEnded = () => waitFor(() => expect(cleared).toHaveBeenCalledWith(deadline));
+      return { card, older: reads[0]!, newer: reads[1]!, olderEnded };
     }
-    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
+    /** A read's deadline, a length no other timer has. */
+    const DEADLINE = 123_456;
+    afterEach(() => vi.restoreAllMocks());
     const newerAnswer: Read = { payTo: "Joe's Diner", memo: "lunch", category: "Eating Out", confidence: "high", why: "A diner." };
     const olderAnswer: Read = { payTo: "Farmer Joe", memo: "eggs", category: "Household", confidence: "high", why: "Eggs." };
 
     it("keeps the newer read's 'Reading the image…' when the older one ends", async () => {
-      const { card, older } = await twoReads();
+      const { card, older, olderEnded } = await twoReads();
       older.resolve(olderAnswer);
-      await settle();
+      await olderEnded();
       expect(within(card).getByText("Reading the image…")).toBeInTheDocument();
       expect(card).not.toHaveTextContent("Farmer Joe");
     });
 
     it("keeps the newer read's 'Reading the image…' when the older one fails", async () => {
-      const { card, older } = await twoReads();
+      const { card, older, olderEnded } = await twoReads();
       older.reject(new Error("The factory could not answer this one."));
-      await settle();
+      await olderEnded();
       expect(within(card).getByText("Reading the image…")).toBeInTheDocument();
       expect(within(card).queryByText(/could not be read/i)).not.toBeInTheDocument();
     });
 
     it("keeps the newer read's answer when the older one fails after it", async () => {
-      const { card, older, newer } = await twoReads();
+      const { card, older, newer, olderEnded } = await twoReads();
       newer.resolve(newerAnswer);
       await waitFor(() => expect(within(card).getByLabelText("Category for CHECK 1089 *8368")).toHaveValue("c2"));
       older.reject(new Error("The factory could not answer this one."));
-      await settle();
+      await olderEnded();
       expect(within(card).queryByText(/could not be read/i)).not.toBeInTheDocument();
       expect(card).toHaveTextContent("Joe's Diner");
       expect(within(card).getByLabelText("Category for CHECK 1089 *8368")).toHaveValue("c2");
@@ -1313,6 +1446,25 @@ describe("Clean up: charges in YNAB twice (mw-mr4xgrw.69)", () => {
   beforeEach(() => {
     const { bank, tracker } = doubledCharges("a1");
     ynab.transactions.push(...bank, ...tracker);
+  });
+
+  it("takes no category or tick on the cards while a Merge is being sent (mw-mr4xgrw.98)", async () => {
+    const user = userEvent.setup();
+    const real = ynab.fetch;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    ynab.fetch = async (input, init) => {
+      if (init?.method && init.method !== "GET") await gate;
+      return real(input, init);
+    };
+    renderPage();
+    await user.click((await screen.findAllByRole("button", { name: /^Merge \$/ }))[0]!);
+    const card = groupOfPayee("Costco");
+    await waitFor(() => expect(within(card).getByLabelText("Category for Costco")).toBeDisabled());
+    for (const box of within(card).getAllByRole("checkbox", { name: /^Approve / })) expect(box).toBeDisabled();
+    await act(async () => release());
+    await screen.findByText("Merged 1 charge.");
+    expect(within(groupOfPayee("Costco")).getByLabelText("Category for Costco")).toBeEnabled();
   });
 
   it("lists each pair with the category Trade Tracker's copy holds, and writes nothing until he taps", async () => {

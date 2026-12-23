@@ -86,11 +86,11 @@ function Badge({ confidence }: { confidence: Confidence }) {
 const choicesFor = (categories: readonly YnabCategory[], moneyIn: boolean): readonly YnabCategory[] => (moneyIn ? categories : categories.filter((c) => !isInflowCategory(c)));
 
 /** The categories as a list narrowed by their group; `value` "" says none (or, for a group, that its transactions differ). */
-function CategorySelect({ label, value, categories, onChange, mixed = false }: { label: string; value: string; categories: readonly YnabCategory[]; onChange: (id: string) => void; mixed?: boolean }) {
+function CategorySelect({ label, value, categories, onChange, mixed = false, disabled }: { label: string; value: string; categories: readonly YnabCategory[]; onChange: (id: string) => void; mixed?: boolean; disabled: boolean }) {
   const groups = new Map<string, YnabCategory[]>();
   for (const category of categories) groups.set(category.groupName, [...(groups.get(category.groupName) ?? []), category]);
   return (
-    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={SELECT}>
+    <select aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={SELECT}>
       <option value="" disabled={!mixed}>
         {mixed ? "Different categories" : "Choose a category"}
       </option>
@@ -178,7 +178,7 @@ function GroupCard({
       <p className="text-sm text-gray-600 dark:text-gray-400">
         {plural(group.items.length)} · {said(group.total)}
       </p>
-      {editable.length > 0 && <CategorySelect label={`Category for ${group.payee}`} value={shared} mixed={mixed} categories={choicesFor(categories, group.items.some((i) => i.amount > 0))} onChange={(id) => onGroupCategory(group.key, id)} />}
+      {editable.length > 0 && <CategorySelect disabled={busy} label={`Category for ${group.payee}`} value={shared} mixed={mixed} categories={choicesFor(categories, group.items.some((i) => i.amount > 0))} onChange={(id) => onGroupCategory(group.key, id)} />}
       {onAlways && sharedName && (
         <button type="button" disabled={busy} className={`${SECONDARY} w-full`} onClick={() => onAlways(group, shared)}>
           Always {sharedName}
@@ -186,7 +186,7 @@ function GroupCard({
       )}
       {group.items.length > 1 && tickable.length > 0 && (
         <label className="flex min-h-12 items-center gap-3 text-sm text-gray-800 dark:text-gray-200">
-          <input type="checkbox" className="h-5 w-5" aria-label={`Tick all of ${group.payee}`} checked={allTicked} onChange={(e) => onTickAll(group.key, e.target.checked)} />
+          <input type="checkbox" className="h-5 w-5" aria-label={`Tick all of ${group.payee}`} checked={allTicked} disabled={busy} onChange={(e) => onTickAll(group.key, e.target.checked)} />
           Tick all
         </label>
       )}
@@ -201,7 +201,7 @@ function GroupCard({
                   className="h-5 w-5 shrink-0"
                   aria-label={`Approve ${what}`}
                   checked={item.ticked}
-                  disabled={item.categoryId === null && !item.fixedLabel}
+                  disabled={busy || (item.categoryId === null && !item.fixedLabel)}
                   onChange={(e) => onTick(item.id, e.target.checked)}
                 />
                 <span className="min-w-0 flex-1 text-base text-gray-900 dark:text-gray-100">
@@ -217,7 +217,7 @@ function GroupCard({
               ) : (
                 group.items.length > 1 && (
                   <div className="pl-8">
-                    <CategorySelect label={`Category for ${what}`} value={item.categoryId ?? ""} categories={choicesFor(categories, item.amount > 0)} onChange={(id) => onItemCategory(item.id, id)} />
+                    <CategorySelect disabled={busy} label={`Category for ${what}`} value={item.categoryId ?? ""} categories={choicesFor(categories, item.amount > 0)} onChange={(id) => onItemCategory(item.id, id)} />
                   </div>
                 )
               )}
@@ -307,6 +307,7 @@ function CheckCard({
   const what = `${said(item.amount)} on ${item.date}`;
   const file = useRef<HTMLInputElement>(null);
   const pasted = (event: ClipboardEvent) => {
+    if (busy) return;
     const picture = [...(event.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
     if (!picture) return;
     event.preventDefault();
@@ -324,7 +325,7 @@ function CheckCard({
           className="h-5 w-5 shrink-0"
           aria-label={`Approve ${what}`}
           checked={item.ticked}
-          disabled={item.categoryId === null && !item.fixedLabel}
+          disabled={busy || (item.categoryId === null && !item.fixedLabel)}
           onChange={(e) => onTick(item.id, e.target.checked)}
         />
         <span className="min-w-0 flex-1 text-base text-gray-900 dark:text-gray-100">
@@ -338,11 +339,11 @@ function CheckCard({
       {item.fixedLabel ? (
         <p className="text-sm font-medium text-gray-800 dark:text-gray-200">{item.fixedLabel}</p>
       ) : (
-        <CategorySelect label={`Category for ${group.payee}`} value={item.categoryId ?? ""} categories={choicesFor(categories, item.amount > 0)} onChange={(id) => onItemCategory(item.id, id)} />
+        <CategorySelect disabled={busy} label={`Category for ${group.payee}`} value={item.categoryId ?? ""} categories={choicesFor(categories, item.amount > 0)} onChange={(id) => onItemCategory(item.id, id)} />
       )}
       <ItemActions item={item} what={what} busy={busy} onKeep={onKeep} onDrop={onDrop} />
       {image && <CheckThumb image={image} check={number} />}
-      <button type="button" className={`${SECONDARY} w-full`} onClick={() => file.current?.click()}>
+      <button type="button" disabled={busy} className={`${SECONDARY} w-full`} onClick={() => file.current?.click()}>
         {image ? "Replace check image" : "Add check image"}
       </button>
       <input
@@ -359,7 +360,7 @@ function CheckCard({
       />
       <p className="text-xs text-gray-600 dark:text-gray-400">Take a photo, choose a file, or paste an image here. It stays on this phone and never goes to YNAB.</p>
       {canUndo && (
-        <UndoNotice onUndo={() => onUndo(item)}>The earlier image was replaced.</UndoNotice>
+        <UndoNotice disabled={busy} onUndo={() => onUndo(item)}>The earlier image was replaced.</UndoNotice>
       )}
       {note && (
         <p role="status" className="text-sm text-gray-800 dark:text-gray-200">
@@ -508,6 +509,7 @@ export default function CleanupPage() {
   const [pairs, setPairs] = useState<CleanupPair[]>([]);
   const [merged, setMerged] = useState<number | null>(null);
   const [start, setStart] = useState(0);
+  // while a write is being sent the cards take no change: what is sent is what they held at the tap, and a later change would be lost
   const [saving, setSaving] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
   const [round, setRound] = useState(0);
