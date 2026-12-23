@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.171
+_2026-12-23_
+- Fixed: If your phone cannot save something you typed or photographed, the app now says so and lets you try again.
+
 ## 0.1.170
 _2026-12-23_
 - Fixed: The 'Update ready, tap to reload' banner no longer keeps staying up top after you tap it; if the old version will not let go, it says to close the app and open it again.
