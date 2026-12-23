@@ -358,15 +358,6 @@ export function recordSorted(records: readonly SortedRecord[]): void {
   changed();
 }
 
-/** Takes a charge's record back: it turned out not to be sorted (the write failed after the charge left the feed). */
-export function unrecordSorted(id: string): void {
-  const kept = readSorted();
-  const left = kept.filter((r) => r.id !== id);
-  if (left.length === kept.length) return;
-  storage()?.setItem(SORTED_KEY, JSON.stringify(left));
-  changed();
-}
-
 /** The records of today (this phone's day), newest first. */
 export function sortedToday(records: readonly SortedRecord[], now: Date = new Date()): SortedRecord[] {
   const start = startOfDay(now);

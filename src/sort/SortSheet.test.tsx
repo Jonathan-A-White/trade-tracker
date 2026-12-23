@@ -1822,14 +1822,39 @@ describe("a possible duplicate hold: marked on Home, Keep clears the mark, Drop 
 
 describe("the Sort sheet: a write that fails after the take is said where he is (mw-mr4xgrw.92)", () => {
   const WORDS = "This phone could not keep the transaction.";
+  // the charge happened just now: one older than 25 days that leaves the feed is the backend's sweep, and names nobody whatever the app does
+  const JUST_NOW = new Date().toISOString();
   /** A create that answers only when the test says so. */
   const heldCreate = () => {
-    const held: { reject: () => void } = { reject: () => {} };
-    create.mockImplementationOnce(() => new Promise((_, reject) => (held.reject = () => reject(new Error(WORDS)))));
+    const held: { resolve: () => void; reject: () => void } = { resolve: () => {}, reject: () => {} };
+    create.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          held.resolve = () => resolve("local-id");
+          held.reject = () => reject(new Error(WORDS));
+        }),
+    );
     return held;
   };
+  /** The backend does what a claim asks at once; its answer reaches the phone only when the test says so. Call before renderPhone. */
+  const heldClaimAnswer = () => {
+    const real = client;
+    const held: { answer: () => void } = { answer: () => {} };
+    client = {
+      ...real,
+      claim: async (id) => {
+        const claimed = await real.claim(id);
+        await new Promise<void>((resolve) => (held.answer = resolve));
+        return claimed;
+      },
+    };
+    return held;
+  };
+  /** the feed is read again, as when the network comes back */
+  const readFeedAgain = () => act(() => void window.dispatchEvent(new Event("online")));
+  const sortedToday = () => screen.findByRole("list", { name: "Sorted today" });
   const doneOnDunkin = async (user: ReturnType<typeof userEvent.setup>, beforeDone: () => void = () => {}) => {
-    const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: WHEN });
+    const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: JUST_NOW });
     const phone = renderPhone();
     await user.click(await screen.findByRole("link", { name: /Dunkin'/ }));
     const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
@@ -1973,5 +1998,81 @@ describe("the Sort sheet: a write that fails after the take is said where he is 
     await user.click(within(line).getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument());
     expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("feed read during Done: Sorted today names this phone, which is still writing the charge (mw-mr4xgrw.95)", async () => {
+    const user = userEvent.setup();
+    const held = heldCreate();
+    await doneOnDunkin(user);
+    readFeedAgain();
+    await screen.findByRole("dialog", { name: "Sort a charge" });
+    await act(async () => held.resolve());
+
+    await waitFor(() => expect(where()).toBe("/"));
+    const sorted = await sortedToday();
+    expect(within(sorted).getByText("Jonathan")).toBeInTheDocument();
+    expect(within(sorted).queryByText("Sarah")).not.toBeInTheDocument();
+  });
+
+  it("a feed read while the claim is still unanswered names this phone too (mw-mr4xgrw.95)", async () => {
+    const user = userEvent.setup();
+    const claim = heldClaimAnswer();
+    const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: JUST_NOW });
+    renderPhone(`/sort/${alert.id}`);
+    const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+    await user.click(await within(sheet).findByRole("radio", { name: /Eating Out/ }));
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(backend.feed).toEqual([]));
+    readFeedAgain();
+    await screen.findByRole("dialog", { name: "Sort a charge" });
+    await act(async () => claim.answer());
+
+    await waitFor(() => expect(where()).toBe("/"));
+    const sorted = await sortedToday();
+    expect(within(sorted).getByText("Jonathan")).toBeInTheDocument();
+    expect(within(sorted).queryByText("Sarah")).not.toBeInTheDocument();
+  });
+
+  it("a feed read during Done for a charge the other phone had taken still names them (mw-mr4xgrw.95)", async () => {
+    const user = userEvent.setup();
+    const claim = heldClaimAnswer();
+    const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: JUST_NOW });
+    renderPhone(`/sort/${alert.id}`);
+    const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+    await user.click(await within(sheet).findByRole("radio", { name: /Eating Out/ }));
+    expect(await makeAlertsClient(BACKEND, new Uint8Array(32).fill(9), backend.fetch).claim(alert.id)).toBe(true);
+    const before = backend.requests.filter((r) => r.method === "DELETE").length;
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(backend.requests.filter((r) => r.method === "DELETE")).toHaveLength(before + 1));
+    readFeedAgain();
+    await screen.findByRole("dialog", { name: "Sort a charge" });
+    await act(async () => claim.answer());
+
+    expect(within(await sortedToday()).getByText("Sarah")).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("a feed read while Try again is taking the charge neither drops its line nor names the other phone (mw-mr4xgrw.95)", async () => {
+    const user = userEvent.setup();
+    const claim = heldClaimAnswer();
+    const held = heldCreate();
+    // the backend is out of reach at Done, so the charge is still everybody's when Try again takes it
+    const { sheet } = await doneOnDunkin(user, () => (backend.refuse = { status: 503 }));
+    await user.click(within(sheet).getByRole("button", { name: "Later" }));
+    await act(async () => held.reject());
+    const line = await notSaved();
+    backend.refuse = null;
+
+    await user.click(within(line).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(backend.feed).toEqual([]));
+    readFeedAgain();
+    expect(await screen.findByRole("heading", { name: "Waiting · 0" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Not saved" })).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Sorted today" })).not.toBeInTheDocument();
+    await act(async () => claim.answer());
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument());
+    expect(within(await sortedToday()).getByText("Jonathan")).toBeInTheDocument();
+    expect(create).toHaveBeenCalledTimes(2);
   });
 });

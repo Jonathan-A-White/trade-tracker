@@ -24,7 +24,7 @@ import { makeReceiptClient } from "@/services/lookup-client";
 import { reconcileReceipt } from "@/services/receipt-reconcile";
 import { RECEIPT_DEADLINE_MS, type ReceiptReader } from "./receipt-read";
 import { SUGGEST_DEADLINE_MS, makeSortChargeAsk, type SortChargeAsk } from "./suggest";
-import { useAlerts, type AlertsFeed } from "./useAlerts";
+import { useAlerts, type AlertsFeed, type TakeResult } from "./useAlerts";
 import { UNSAVED_KEY, forgetUnsaved, parseUnsaved, readUnsaved, unsavedSnapshot, type UnsavedCharge } from "./unsaved";
 import {
   DROPPED_KEY,
@@ -94,6 +94,11 @@ const SortContext = createContext<SortSeams>({});
 const family = new FamilyRepository();
 /** An alert older than this that leaves the feed was dropped by the backend's 30-day sweep, not sorted. */
 const SWEEP_MS = 25 * 24 * 60 * 60_000;
+/**
+ * The charges this phone is taking and writing now (Done, Try again). Its own claim takes such a charge off the family's feed, so a
+ * read that finds it gone says nothing of who sorted it. Held for the app, not the screen: a write goes on after Home is left.
+ */
+const inHand = new Map<string, { holders: number; foundGone: boolean }>();
 
 /** What a sorted record keeps of its alert so a later charge can find it as a twin: the card and when it happened. */
 function twinFacts(alert: FamilyAlert): Pick<SortedRecord, "last4" | "happened"> {
@@ -213,6 +218,11 @@ export interface FamilyFeed {
   /** reads a photographed receipt; null when the AI is not allowed, and then the sheet offers no photo */
   readReceipt: ReceiptReader | null;
   receiptTimeoutMs: number;
+  /**
+   * Takes the charge before it is written (the feed's `take`). Call `release` when the write has ended, made or kept as failed:
+   * until then a feed read that finds a charge this phone took gone names nobody.
+   */
+  takeCharge: (alert: FamilyAlert) => Promise<{ taken: TakeResult; release: () => void }>;
   /** keeps that this phone sorted the charge; `claimed` false claims it for every phone now (or later, when unreached) */
   sortedHere: (charge: WaitingCharge, claimed: boolean) => void;
 }
@@ -389,8 +399,13 @@ export function useFamilyFeed(): FamilyFeed {
   useEffect(() => {
     meRef.current = { book, me, other };
   });
-  // a charge gone from the feed that this phone did not sort was claimed by another phone
-  const onGone = useCallback((gone: FamilyAlert[]) => {
+  // a charge gone from the feed that this phone did not sort, and is not sorting, was claimed by another phone
+  const onGone = useCallback((missing: FamilyAlert[]) => {
+    const gone = missing.filter((alert) => {
+      const held = inHand.get(alert.id);
+      if (held) held.foundGone = true;
+      return !held;
+    });
     const now = Date.now();
     const mine = new Set(readSorted().map((r) => r.id));
     // a charge this phone took and could not write was sorted by nobody; one it never took, now gone, another phone sorted
@@ -423,7 +438,25 @@ export function useFamilyFeed(): FamilyFeed {
   const appRefresh = useCallback(async () => refreshCache(await ynabClient("the balances")), [ynabClient]);
   const appRefreshTally = useCallback(async () => readYnabTally(await ynabClient("the history")), [ynabClient]);
 
-  const { claim, forget } = feed;
+  const { take, claim, forget } = feed;
+  const takeCharge = useCallback(
+    async (alert: FamilyAlert) => {
+      const held = inHand.get(alert.id) ?? { holders: 0, foundGone: false };
+      held.holders += 1;
+      inHand.set(alert.id, held);
+      const release = () => {
+        held.holders -= 1;
+        if (held.holders === 0) inHand.delete(alert.id);
+      };
+      const taken = await take(alert.id);
+      if (taken === "claimed") return { taken, release };
+      // the feed did not give it to this phone: another phone has it, or may have it when a read found it gone meanwhile
+      release();
+      if (taken === "gone" || held.foundGone) onGone([alert]);
+      return { taken, release: () => {} };
+    },
+    [take, onGone],
+  );
   const sortedHere = useCallback(
     (charge: WaitingCharge, claimed: boolean) => {
       recordSorted([{ id: charge.alert.id, amount: charge.amount, merchant: charge.merchant, by: meRef.current.me ?? "This phone", at: Date.now(), ...twinFacts(charge.alert) }]);
@@ -472,6 +505,7 @@ export function useFamilyFeed(): FamilyFeed {
     suggestTimeoutMs: seams.suggestTimeoutMs ?? SUGGEST_DEADLINE_MS,
     readReceipt: seams.readReceipt !== undefined ? seams.readReceipt : appReadReceipt,
     receiptTimeoutMs: seams.receiptTimeoutMs ?? RECEIPT_DEADLINE_MS,
+    takeCharge,
     sortedHere,
   };
 }

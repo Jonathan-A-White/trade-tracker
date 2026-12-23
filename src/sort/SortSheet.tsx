@@ -40,7 +40,7 @@ import type { FamilyFeed } from "./sort-context";
 import type { FeedPhase } from "./useAlerts";
 import { UnsavedList } from "./UnsavedCharges";
 import { forgetUnsaved, keepUnsaved, noteWritten, readUnsaved } from "./unsaved";
-import { chargeDate, dropCharge, handOff, keepCharge, money, readSorted, shortBy, takeBack, unrecordSorted, whenLine, type WaitingCharge } from "./waiting";
+import { chargeDate, dropCharge, handOff, keepCharge, money, readSorted, shortBy, takeBack, whenLine, type WaitingCharge } from "./waiting";
 
 const ynab = new YnabRepository();
 /** The memo's longest: YNAB keeps 200 characters, and the writer adds its marker to the tail. */
@@ -596,7 +596,9 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
     const write = heldMode || !family.writer || !account ? null : { writer: family.writer, input: inputFor(account) };
     // the first Done of the family takes it: one another phone already took is not written twice. One this phone took and could
     // not write is already its own
-    const taken = readUnsaved().some((u) => u.claimed && u.charge.alert.id === alert.id) ? "claimed" : await family.feed.take(alert.id);
+    const { taken, release } = readUnsaved().some((u) => u.claimed && u.charge.alert.id === alert.id)
+      ? { taken: "claimed" as const, release: () => {} }
+      : await family.takeCharge(alert);
     if (taken === "gone") {
       // the feed is read again, and the sheet says it was sorted on another phone
       forgetUnsaved(alert.id);
@@ -618,24 +620,26 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
       account: !cardAccount && chosenAccount && alert.last4 ? { lastFour: alert.last4, accountId: chosenAccount } : null,
     };
     try {
-      if (write) await write.writer.create(write.input, { localId: `alert-${alert.id}` });
-    } catch (err) {
-      const why = err instanceof Error && err.message ? err.message : "This phone could not keep the transaction. Try again.";
-      // the charge has been taken, and this sheet may be gone by now: the write is kept, and Home says so
-      if (write) keepUnsaved({ ...after, input: write.input, reason: why });
-      // the feed may have been read while the write was out, and put the taken charge down to another phone
-      if (after.claimed) unrecordSorted(alert.id);
-      setSaveError(why);
-      setSaving(false);
-      return;
-    }
-    try {
-      await noteWritten(after, family.sortedHere);
-      // he may have tapped Later and opened another charge while this one was being taken: that sheet is not this Done's to close
-      if (stillOpen()) onClose();
-    } catch (err) {
-      setSaveError(err instanceof Error && err.message ? err.message : "This phone could not keep the transaction. Try again.");
-      setSaving(false);
+      try {
+        if (write) await write.writer.create(write.input, { localId: `alert-${alert.id}` });
+      } catch (err) {
+        const why = err instanceof Error && err.message ? err.message : "This phone could not keep the transaction. Try again.";
+        // the charge has been taken, and this sheet may be gone by now: the write is kept, and Home says so
+        if (write) keepUnsaved({ ...after, input: write.input, reason: why });
+        setSaveError(why);
+        setSaving(false);
+        return;
+      }
+      try {
+        await noteWritten(after, family.sortedHere);
+        // he may have tapped Later and opened another charge while this one was being taken: that sheet is not this Done's to close
+        if (stillOpen()) onClose();
+      } catch (err) {
+        setSaveError(err instanceof Error && err.message ? err.message : "This phone could not keep the transaction. Try again.");
+        setSaving(false);
+      }
+    } finally {
+      release();
     }
   }
 

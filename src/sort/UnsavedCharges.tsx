@@ -18,13 +18,16 @@ async function tryAgain(entry: UnsavedCharge, family: FamilyFeed): Promise<void>
   if (!family.writer || trying.has(id)) return;
   trying.add(id);
   let claimed = entry.claimed;
+  let release = () => {};
   try {
     if (!claimed) {
-      const taken = await family.feed.take(id);
+      const take = await family.takeCharge(charge.alert);
+      const { taken } = take;
+      release = take.release;
       // another phone has taken it meanwhile: writing it here would enter it twice
       if (taken === "gone") return forgetUnsaved(id);
       claimed = taken === "claimed";
-      // kept as taken before the write: a feed read meanwhile must not put it down to another phone
+      // kept as taken before the write: a feed read after the app is opened again must not put it down to another phone
       if (claimed) keepUnsaved({ ...entry, claimed });
     }
     try {
@@ -35,6 +38,7 @@ async function tryAgain(entry: UnsavedCharge, family: FamilyFeed): Promise<void>
     }
     await noteWritten({ ...entry, claimed }, family.sortedHere);
   } finally {
+    release();
     trying.delete(id);
   }
 }
