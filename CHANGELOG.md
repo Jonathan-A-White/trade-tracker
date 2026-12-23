@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.166
+_2026-12-23_
+- Fixed: Clean up and Budget ideas now ask about every new shop instead of skipping about every second one, and a replaced check photo's late answer no longer covers the new one's.
+
 ## 0.1.165
 _2026-12-23_
 - Fixed: Tapping the word Price, Qty or Weight beside the small editor on a trip line now puts the cursor in its box.
