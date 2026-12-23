@@ -48,6 +48,9 @@ type Phase = { state: "loading" } | { state: "failed"; error: string } | { state
 /** What a card says of its category once he has chosen one other than the guess. */
 const YOUR_PICK = "Your pick.";
 
+/** A check card's line while its image is read. */
+const READING = "Reading the image…";
+
 /** How long Undo stays after "Always". */
 const UNDO_MS = 10_000;
 
@@ -513,10 +516,12 @@ export default function CleanupPage() {
   const [showRules, setShowRules] = useState(false);
   const [checkNotes, setCheckNotes] = useState<Record<string, string>>({});
   // a second image waiting for his answer to "Replace the check image?"
-  const [pendingImage, setPendingImage] = useState<{ item: CleanupItem; file: Blob } | null>(null);
+  const [pendingImage, setPendingImage] = useState<{ item: CleanupItem; file: Blob; since: number } | null>(null);
   // the item he tapped Drop on, waiting for his answer to "Drop this charge?"
   const [dropping, setDropping] = useState<CleanupItem | null>(null);
   const asked = useRef(new Set<string>());
+  // how often he has picked a category or set a tick, by item: a check image's read compares it with the count when he gave the image
+  const choices = useRef(new Map<string, number>());
 
   // read YNAB afresh on opening and when he goes through them again
   useEffect(() => {
@@ -589,26 +594,38 @@ export default function CleanupPage() {
   const change = useCallback((match: (i: CleanupItem) => boolean, patch: Partial<CleanupItem>) => {
     setItems((all) => all.map((i) => (match(i) ? { ...i, ...patch } : i)));
   }, []);
+  const choicesOf = (id: string) => choices.current.get(id) ?? 0;
+  const chose = (match: (i: CleanupItem) => boolean) => {
+    for (const { id } of items.filter(match)) choices.current.set(id, choicesOf(id) + 1);
+  };
   // a pick that differs from the category the card holds is his: the words about the guess (why) and about YNAB's category (note) no
   // longer say what the card will do, so they give way to "Your pick."
-  const pick = useCallback((match: (i: CleanupItem) => boolean, categoryId: string) => {
+  const pick = (match: (i: CleanupItem) => boolean, categoryId: string) => {
+    chose(match);
     setItems((all) => all.map((i) => (match(i) ? { ...i, categoryId, ticked: true, open: false, ...(i.categoryId === categoryId ? {} : { why: YOUR_PICK, note: undefined }) } : i)));
-  }, []);
+  };
+  // a tick he sets is his word on the category shown, so it closes the item to a late suggestion; taking it off does not open it again
+  const tick = (match: (i: CleanupItem) => boolean, ticked: boolean) => {
+    if (ticked) chose(match);
+    change(match, ticked ? { ticked, open: false } : { ticked });
+  };
   const onGroupCategory = (key: string, categoryId: string) => pick((i) => i.key === key && page.some((p) => p.id === i.id) && !i.fixedLabel, categoryId);
   const onItemCategory = (id: string, categoryId: string) => pick((i) => i.id === id, categoryId);
-  const onTick = (id: string, ticked: boolean) => change((i) => i.id === id, { ticked });
+  const onTick = (id: string, ticked: boolean) => tick((i) => i.id === id, ticked);
   const onTickAll = (key: string, ticked: boolean) =>
-    change((i) => i.key === key && page.some((p) => p.id === i.id) && (i.categoryId !== null || !!i.fixedLabel), { ticked });
+    tick((i) => i.key === key && page.some((p) => p.id === i.id) && (i.categoryId !== null || !!i.fixedLabel), ticked);
 
-  const note = (id: string, text: string | null) =>
+  // `over`: the card's note is changed only while it still says that
+  const note = (id: string, text: string | null, over?: string) =>
     setCheckNotes((all) => {
+      if (over !== undefined && all[id] !== over) return all;
       const rest = Object.fromEntries(Object.entries(all).filter(([key]) => key !== id));
       return text === null ? rest : { ...rest, [id]: text };
     });
 
   // an image he adds is kept on the device first, then read by the mill (when allowed) for the payee and memo; a failed read leaves
-  // the image kept and the card as it was
-  async function addImage(item: CleanupItem, file: Blob, previous?: CheckImage) {
+  // the image kept and the card as it was. `since` is choicesOf(item.id) as he gave the image: what he chose after it outlasts the read
+  async function addImage(item: CleanupItem, file: Blob, since: number, previous?: CheckImage) {
     let image: Blob;
     try {
       image = await stillFromFile(file, RECEIPT_STILL);
@@ -620,7 +637,7 @@ export default function CleanupPage() {
     if (previous) replacedImages.keep(item.id, previous);
     const kept = await repo.put(item.id, image);
     if (!readCheck) return note(item.id, null);
-    note(item.id, "Reading the image…");
+    note(item.id, READING);
     // a read that ends after another image took this one's place (replaced, or put back by Undo) writes nothing: the card's note is that one's
     const onCard = async () => (await repo.get(item.id))?.addedAt === kept.addedAt;
     const run = new AbortController();
@@ -631,12 +648,13 @@ export default function CleanupPage() {
       await repo.setRead(item.id, kept.addedAt, answer);
       if (!(await onCard())) return;
       const read = resolveCheckRead(answer, categories);
-      if (read) setItems((all) => all.map((i) => (i.id === item.id ? applyCheckRead(i, read) : i)));
-      note(item.id, read ? null : "The image was read, but it said nothing to go by.");
+      const keepChoice = choicesOf(item.id) !== since;
+      if (read) setItems((all) => all.map((i) => (i.id === item.id ? applyCheckRead(i, read, { keepChoice }) : i)));
+      note(item.id, !read ? "The image was read, but it said nothing to go by." : keepChoice ? "The image was read. Your category is kept." : null, READING);
     } catch (err) {
       if (!(await onCard())) return;
       const why = run.signal.aborted ? "The factory took too long." : err instanceof Error && err.message ? err.message : "The factory did not answer.";
-      note(item.id, `The image is kept, but it could not be read: ${why}`);
+      note(item.id, `The image is kept, but it could not be read: ${why}`, READING);
     } finally {
       clearTimeout(deadline);
     }
@@ -644,8 +662,9 @@ export default function CleanupPage() {
 
   // a second image on a check that has one is asked about first; the first image of a check is just kept
   async function offerImage(item: CleanupItem, file: Blob) {
-    if (await new CheckImageRepository().get(item.id)) setPendingImage({ item, file });
-    else await addImage(item, file);
+    const since = choicesOf(item.id);
+    if (await new CheckImageRepository().get(item.id)) setPendingImage({ item, file, since });
+    else await addImage(item, file, since);
   }
 
   async function replaceImage() {
@@ -653,7 +672,7 @@ export default function CleanupPage() {
     if (!pending) return;
     setPendingImage(null);
     const previous = await new CheckImageRepository().get(pending.item.id);
-    await addImage(pending.item, pending.file, previous);
+    await addImage(pending.item, pending.file, pending.since, previous);
   }
 
   // Undo puts the replaced image back, with its read, and what that read suggested

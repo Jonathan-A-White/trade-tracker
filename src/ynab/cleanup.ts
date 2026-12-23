@@ -380,12 +380,13 @@ const shortMoney = (dollars: number): string => new Intl.NumberFormat("en-US", {
 
 /**
  * An item with a check image's read applied: the category it suggests (kept as it was when none), the why naming what was read, never
- * ticked, and the memo to write on Approve. A split or a transfer keeps its fixed label and takes only the memo.
+ * ticked, and the memo to write on Approve. A split or a transfer keeps its fixed label and takes only the memo, and so does an item
+ * with `keepChoice`: he chose its category or ticked it after he gave the image, and the read came too late to say otherwise.
  */
-export function applyCheckRead(item: CleanupItem, read: CheckRead): CleanupItem {
+export function applyCheckRead(item: CleanupItem, read: CheckRead, { keepChoice = false } = {}): CleanupItem {
   const writeMemo = memoFor(item.memo, read);
   const memoPatch = writeMemo && writeMemo !== item.memo ? { writeMemo } : {};
-  if (item.fixedLabel) return { ...item, ...memoPatch };
+  if (item.fixedLabel || keepChoice) return { ...item, ...memoPatch };
   return {
     ...item,
     ...memoPatch,

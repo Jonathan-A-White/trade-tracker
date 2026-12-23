@@ -16,8 +16,14 @@ import { accountOf, doubledCharges, fakeYnab, groupOf, type FakeYnab, type FakeY
 import type { CheckReader } from "@/ynab/check-read";
 import { YNAB_BUSY_KEY, createYnabWriter } from "@/ynab/writer";
 
-// the browser's canvas makes the JPEG; here the picture is kept as it came
-vi.mock("@/scanner/capture-still", async (original) => ({ ...(await original<typeof import("@/scanner/capture-still")>()), stillFromFile: async (file: Blob) => file }));
+// the browser's canvas makes the JPEG; here the picture is kept as it came, and one named "bad.jpg" cannot be used
+vi.mock("@/scanner/capture-still", async (original) => ({
+  ...(await original<typeof import("@/scanner/capture-still")>()),
+  stillFromFile: async (file: Blob) => {
+    if (file instanceof File && file.name === "bad.jpg") throw new Error("not a picture");
+    return file;
+  },
+}));
 
 const noWebAuthn: PasskeyPort = {
   isAvailable: () => false,
@@ -476,6 +482,52 @@ describe("Clean up", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect([...asked].sort()).toEqual(UNKNOWN);
     for (const payee of asked.slice(0, 2)) expect(within(groupOfPayee(payee)).getByLabelText(`Category for ${payee}`)).toHaveValue("c4");
+  });
+
+  describe("a suggestion that answers after he has ticked (mw-mr4xgrw.90)", () => {
+    /** A guesser that answers only when the test says so. */
+    function held() {
+      const answers: (() => void)[] = [];
+      const suggest = vi.fn<SortChargeAsk>(() => new Promise((resolve) => answers.push(() => resolve(cafe))));
+      return { suggest, answer: () => act(async () => answers.forEach((give) => give())) };
+    }
+    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
+
+    async function tickThenAnswer(taps: number) {
+      const { suggest, answer } = held();
+      const user = userEvent.setup();
+      renderPage({ suggest });
+      const mystery = await screen.findByRole("group", { name: "Mystery Shop" });
+      await waitFor(() => expect(suggest).toHaveBeenCalledTimes(1));
+      const box = within(mystery).getByRole("checkbox", { name: /^Approve / });
+      for (let tap = 0; tap < taps; tap++) await user.click(box);
+      await answer();
+      await settle();
+      expect(within(mystery).getByLabelText("Category for Mystery Shop")).toHaveValue("c4");
+      return box;
+    }
+
+    it("leaves the category and the tick of a transaction he ticked", async () => {
+      expect(await tickThenAnswer(1)).toBeChecked();
+    });
+
+    it("does not open a transaction to a suggestion again when he takes the tick off", async () => {
+      expect(await tickThenAnswer(2)).not.toBeChecked();
+    });
+
+    it("leaves the categories and the ticks of a group he ticked with Tick all", async () => {
+      ynab.transactions.push(unapproved("Mystery Shop", null, "2026-10-06"));
+      const { suggest, answer } = held();
+      const user = userEvent.setup();
+      renderPage({ suggest });
+      const mystery = await screen.findByRole("group", { name: "Mystery Shop" });
+      await waitFor(() => expect(suggest).toHaveBeenCalledTimes(1));
+      await user.click(within(mystery).getByRole("checkbox", { name: "Tick all of Mystery Shop" }));
+      await answer();
+      await settle();
+      expect(within(mystery).getByLabelText("Category for Mystery Shop")).toHaveValue("c4");
+      for (const box of within(mystery).getAllByRole("checkbox", { name: /^Approve / })) expect(box).toBeChecked();
+    });
   });
 
   it("says there is nothing to clean when nothing is unapproved", async () => {
@@ -1004,6 +1056,71 @@ describe("Clean up: the Checks pile (his words, 2026-11-12)", () => {
       expect(within(card).queryByText(/could not be read/i)).not.toBeInTheDocument();
       expect(card).toHaveTextContent("Joe's Diner");
       expect(within(card).getByLabelText("Category for CHECK 1089 *8368")).toHaveValue("c2");
+    });
+  });
+
+  describe("a read that answers after he has chosen (mw-mr4xgrw.90)", () => {
+    type Read = Awaited<ReturnType<CheckReader>>;
+    const answerOf: Read = { payTo: "Joe's Diner", memo: "lunch", category: "Eating Out", confidence: "high", why: "A diner." };
+    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
+    /** The first check's card, and a reader that answers only when the test says so. `before` is what he does ahead of the image. */
+    async function heldRead(before?: (card: HTMLElement, user: ReturnType<typeof userEvent.setup>) => Promise<void>) {
+      checks();
+      const reads: ((answer: Read) => void)[] = [];
+      const user = userEvent.setup();
+      renderPage({ readCheck: () => new Promise<Read>((resolve) => reads.push(resolve)) });
+      const card = await screen.findByRole("group", { name: "CHECK 1089 *8368" });
+      await before?.(card, user);
+      await user.upload(within(card).getByTestId("check-file-input"), jpeg());
+      await waitFor(() => expect(reads).toHaveLength(1));
+      const answer = async () => {
+        reads[0]!(answerOf);
+        await settle();
+      };
+      const category = () => within(card).getByLabelText("Category for CHECK 1089 *8368");
+      const box = () => within(card).getByRole("checkbox", { name: /^Approve / });
+      return { user, card, answer, category, box };
+    }
+
+    it("keeps the category he picked while the image was read, and still writes the memo it read", async () => {
+      const { user, card, answer, category, box } = await heldRead();
+      await user.selectOptions(category(), "c3");
+      await answer();
+      expect(category()).toHaveValue("c3");
+      expect(box()).toBeChecked();
+      expect(within(card).getByText("Your pick.")).toBeInTheDocument();
+      expect(within(card).getByText("Memo on approve: Paid to Joe's Diner (lunch)")).toBeInTheDocument();
+      expect(within(card).getByRole("status")).toHaveTextContent("The image was read. Your category is kept.");
+    });
+
+    it("keeps the tick he set while the image was read, and the category he ticked", async () => {
+      const { user, card, answer, category, box } = await heldRead();
+      await user.click(box());
+      await answer();
+      expect(category()).toHaveValue("c4");
+      expect(box()).toBeChecked();
+      expect(within(card).getByText("Memo on approve: Paid to Joe's Diner (lunch)")).toBeInTheDocument();
+    });
+
+    it("replaces a category he picked before he gave the image, and takes its tick off, as before", async () => {
+      const { card, answer, category, box } = await heldRead(async (card, user) => {
+        await user.selectOptions(within(card).getByLabelText("Category for CHECK 1089 *8368"), "c3");
+      });
+      await answer();
+      expect(category()).toHaveValue("c2");
+      expect(box()).not.toBeChecked();
+      expect(within(card).queryByRole("status")).not.toBeInTheDocument();
+    });
+
+    it("keeps 'That picture could not be used' from a second picture when the first read ends", async () => {
+      const { user, card, answer, category } = await heldRead();
+      await user.upload(within(card).getByTestId("check-file-input"), new File([new Uint8Array([9])], "bad.jpg", { type: "image/jpeg" }));
+      await user.click(await screen.findByRole("button", { name: "Replace" }));
+      await within(card).findByText("That picture could not be used. Try another.");
+      await answer();
+      expect(within(card).getByText("That picture could not be used. Try another.")).toBeInTheDocument();
+      // what it read is applied all the same
+      expect(category()).toHaveValue("c2");
     });
   });
 
