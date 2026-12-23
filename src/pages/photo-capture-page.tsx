@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useAlive } from "pwa-kit/alive";
 import { db } from "@/db/database";
 import { PendingLookupRepository } from "@/db/repositories/pending-lookup-repository";
 import { useFactory } from "@/contexts/factory-context";
+import { NoticeContext } from "@/contexts/notice-context";
 import { RECEIPT_STILL, captureStill } from "@/scanner/capture-still";
 import { useCameraStream } from "@/hooks/use-camera-stream";
 import { useCameraZoomFocus } from "@/hooks/use-camera-zoom-focus";
@@ -14,6 +15,7 @@ const pendingLookupRepo = new PendingLookupRepository();
 export default function PhotoCapturePage() {
   const navigate = useNavigate();
   const alive = useAlive();
+  const showNotice = useContext(NoticeContext);
   const [searchParams] = useSearchParams();
   // on an ended trip's Edit page the route names the trip; on the live trip it does not
   // under /sort/:alertId/receipt the camera shoots the receipt of that charge instead
@@ -64,34 +66,38 @@ export default function PhotoCapturePage() {
       if (savingRef.current) return;
       savingRef.current = true;
       setBusy(true);
+      // kept once found, so a later try saves to the trip the photos were taken in
+      let tripId: string | undefined;
+      const write = async () => {
+        tripId ??= (
+          tripIdParam
+            ? await db.trips.get(tripIdParam)
+            : await db.trips.where("status").equals("active").first()
+        )?.id;
+        if (!tripId) throw new Error(tripIdParam ? "Trip not found" : "No active trip");
+        await pendingLookupRepo.create(
+          priceOnlyItemId
+            ? { barcode, tripId, photos: taken, mode: "price-only", itemId: priceOnlyItemId }
+            : { barcode, tripId, photos: taken },
+        );
+      };
       try {
-        const trip = tripIdParam
-          ? await db.trips.get(tripIdParam)
-          : await db.trips.where("status").equals("active").first();
-        if (!trip) throw new Error(tripIdParam ? "Trip not found" : "No active trip");
-        if (priceOnlyItemId) {
-          await pendingLookupRepo.create({
-            barcode,
-            tripId: trip.id,
-            photos: taken,
-            mode: "price-only",
-            itemId: priceOnlyItemId,
-          });
-          navigate(backTo, { replace: true });
-        } else {
-          await pendingLookupRepo.create({ barcode, tripId: trip.id, photos: taken });
-          navigate(`${basePath}/scan`, { replace: true });
-        }
+        await write();
+        navigate(priceOnlyItemId ? backTo : `${basePath}/scan`, { replace: true });
       } catch (err) {
         console.error("Failed to save the photos:", err);
         savingRef.current = false;
         if (alive()) {
           setError("Could not save the photos. Please try again.");
           setBusy(false);
+        } else {
+          // he has left the camera: the notice holds the photos until he saves or dismisses them
+          const photosWere = taken.length === 1 ? "photo of " + barcode + " was" : "photos of " + barcode + " were";
+          showNotice({ message: `The ${photosWere} not saved.`, retry: write });
         }
       }
     },
-    [barcode, navigate, priceOnlyItemId, backTo, tripIdParam, basePath, alive],
+    [barcode, navigate, priceOnlyItemId, backTo, tripIdParam, basePath, alive, showNotice],
   );
 
   const handleTake = useCallback(async () => {

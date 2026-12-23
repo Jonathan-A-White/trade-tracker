@@ -1,5 +1,6 @@
 import { createContext, useState, useCallback, useRef, useEffect } from "react";
 import type { ReactNode } from "react";
+import { NoticeContext, type Notice } from "./notice-context";
 
 export type ToastVariant = "success" | "error" | "info" | "warning";
 
@@ -28,6 +29,8 @@ const variantStyles: Record<ToastVariant, string> = {
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const nextId = useRef(0);
+  // notices have no timer and no limit: each goes only by his tap
+  const [notices, setNotices] = useState<(Notice & { id: number })[]>([]);
   // the 3 s dismissals still pending; a provider that goes (a test ends) clears them
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
 
@@ -63,10 +66,23 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [removeToast],
   );
 
+  const showNotice = useCallback((notice: Notice) => {
+    const id = nextId.current++;
+    setNotices((prev) => [...prev, { ...notice, id }]);
+  }, []);
+
+  const removeNotice = useCallback((id: number) => {
+    setNotices((prev) => prev.filter((n) => n.id !== id));
+  }, []);
+
   return (
     <ToastContext value={{ showToast }}>
-      {children}
-      <div className="fixed bottom-[calc(var(--tt-nav-h)+1rem)] right-4 z-50 flex flex-col gap-2">
+      <NoticeContext value={showNotice}>{children}</NoticeContext>
+      {/* above the camera screens, so a notice is seen on whatever he is on */}
+      <div className="fixed bottom-[calc(var(--tt-nav-h)+1rem)] right-4 z-[70] flex flex-col gap-2">
+        {notices.map((notice) => (
+          <NoticeItem key={notice.id} notice={notice} onDone={() => removeNotice(notice.id)} />
+        ))}
         {toasts.map((toast) => (
           <ToastItem
             key={toast.id}
@@ -111,6 +127,40 @@ function ToastItem({
       >
         ✕
       </button>
+    </div>
+  );
+}
+
+function NoticeItem({ notice, onDone }: { notice: Notice; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState(false);
+
+  async function retry() {
+    setBusy(true);
+    setRefused(false);
+    try {
+      await notice.retry();
+      onDone();
+    } catch (err) {
+      console.error(notice.message, err);
+      setRefused(true);
+      setBusy(false);
+    }
+  }
+
+  const button = "min-h-12 rounded-lg border border-white/70 px-4 text-sm font-semibold cursor-pointer disabled:opacity-50";
+  return (
+    <div role="alert" className="min-w-64 max-w-sm rounded-lg bg-red-600 px-4 py-3 text-white shadow-lg">
+      <p className="text-sm font-medium">{notice.message}</p>
+      {refused && <p className="text-sm">Still not saved.</p>}
+      <div className="mt-2 flex gap-2">
+        <button type="button" disabled={busy} onClick={() => void retry()} className={button}>
+          Try again
+        </button>
+        <button type="button" disabled={busy} onClick={onDone} className={button}>
+          Dismiss
+        </button>
+      </div>
     </div>
   );
 }
