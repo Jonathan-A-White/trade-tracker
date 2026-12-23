@@ -8,6 +8,21 @@
 /** The message posted to an open page when a push comes, so it reads the feed at once (useAlerts' PUSH_MESSAGE). */
 export const PUSH_MESSAGE = "tradetracker-alert-push";
 
+/**
+ * The longest either handler keeps the worker busy. While an event is open the browser holds a new build's worker back, so his
+ * update tap cannot take (mw-mr4xgrw.101). The browser goes on with what was asked. PROVISIONAL.
+ */
+export const EVENT_PATIENCE_MS = 5000;
+
+/** `work`, waited for EVENT_PATIENCE_MS at the longest. */
+function endWithin(work: Promise<unknown>): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const patience = new Promise<void>((done) => {
+    timer = setTimeout(done, EVENT_PATIENCE_MS);
+  });
+  return Promise.race([work, patience]).finally(() => clearTimeout(timer));
+}
+
 /** A push's JSON, as much of it as the worker reads. */
 export interface AlertPush {
   class?: string;
@@ -107,19 +122,21 @@ export function handlePush(scope: PushScope, event: PushEventLike): void {
   if (push.class !== undefined && push.class !== "alert") return;
   const shown = notificationFor(push);
   event.waitUntil(
-    Promise.all([
-      scope.registration.showNotification(shown.title, {
-        body: shown.body,
-        tag: shown.tag,
-        icon: new URL("icon-192.png", scope.registration.scope).href,
-        badge: new URL("icon-192.png", scope.registration.scope).href,
-        data: { url: shown.url },
-      }),
-      scope.clients
-        .matchAll({ type: "window", includeUncontrolled: true })
-        .then((open) => open.forEach((client) => client.postMessage({ type: PUSH_MESSAGE })))
-        .catch(() => {}),
-    ]),
+    endWithin(
+      Promise.all([
+        scope.registration.showNotification(shown.title, {
+          body: shown.body,
+          tag: shown.tag,
+          icon: new URL("icon-192.png", scope.registration.scope).href,
+          badge: new URL("icon-192.png", scope.registration.scope).href,
+          data: { url: shown.url },
+        }),
+        scope.clients
+          .matchAll({ type: "window", includeUncontrolled: true })
+          .then((open) => open.forEach((client) => client.postMessage({ type: PUSH_MESSAGE })))
+          .catch(() => {}),
+      ]),
+    ),
   );
 }
 
@@ -129,15 +146,17 @@ export function handleNotificationClick(scope: PushScope, event: NotificationCli
   const data = event.notification.data as { url?: unknown } | undefined;
   const target = new URL(typeof data?.url === "string" ? data.url : "", scope.registration.scope).href;
   event.waitUntil(
-    scope.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (open) => {
-      const window = open.find((client) => client.url.startsWith(scope.registration.scope));
-      if (window?.navigate) {
-        await window.focus();
-        await window.navigate(target);
-        return;
-      }
-      await scope.clients.openWindow(target);
-    }),
+    endWithin(
+      scope.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (open) => {
+        const window = open.find((client) => client.url.startsWith(scope.registration.scope));
+        if (window?.navigate) {
+          await window.focus();
+          await window.navigate(target);
+          return;
+        }
+        await scope.clients.openWindow(target);
+      }),
+    ),
   );
 }
 

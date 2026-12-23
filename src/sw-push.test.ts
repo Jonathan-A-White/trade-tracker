@@ -1,6 +1,7 @@
 import type { FamilyAlertKind } from "@/family/alerts-client";
 import { PUSH_MESSAGE as PAGE_MESSAGE } from "@/sort/useAlerts";
 import {
+  EVENT_PATIENCE_MS,
   PUSH_MESSAGE,
   handleNotificationClick,
   handlePush,
@@ -178,5 +179,39 @@ describe("the service worker's push", () => {
     const types: string[] = [];
     installPushHandlers({ ...worker.scope, addEventListener: (type) => void types.push(type) });
     expect(types).toEqual(["push", "notificationclick"]);
+  });
+});
+
+// While an event is open the browser holds a new build's worker back, so his update tap cannot take (mw-mr4xgrw.101).
+describe("an event of the service worker's that never finishes", () => {
+  const never = () => new Promise<never>(() => {});
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  async function endsAtThePatience(settled: () => Promise<unknown>) {
+    let ended = false;
+    void settled().then(() => (ended = true));
+    await vi.advanceTimersByTimeAsync(EVENT_PATIENCE_MS - 1);
+    expect(ended).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended).toBe(true);
+  }
+
+  it("a tap whose window never finishes moving is let go after 5 seconds", async () => {
+    const window: WindowClientLike = { url: SCOPE, focus: vi.fn(async () => {}), navigate: vi.fn(never), postMessage: vi.fn() };
+    const click = clickEvent({ url: "sort/a1" });
+    handleNotificationClick(fakeWorker([window]).scope, click.event);
+    expect(EVENT_PATIENCE_MS).toBe(5000);
+    await endsAtThePatience(click.settled);
+  });
+
+  it("a push whose open windows are never listed is let go after 5 seconds, its notification shown", async () => {
+    const worker = fakeWorker();
+    worker.scope.clients.matchAll = never;
+    const push = pushEvent({ class: "alert" });
+    handlePush(worker.scope, push.event);
+    await endsAtThePatience(push.settled);
+    expect(worker.shown).toHaveLength(1);
   });
 });
