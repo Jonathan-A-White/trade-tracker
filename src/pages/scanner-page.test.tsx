@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import ScannerPage from "./scanner-page";
@@ -93,5 +93,16 @@ describe("ScannerPage", () => {
     await user.click(screen.getByText("read databar"));
     expect(await screen.findByText("Mango")).toBeInTheDocument();
     expect(screen.getByText("Barcode: 4959")).toBeInTheDocument();
+  });
+
+  it("names the minus and plus buttons as the Quantity group", async () => {
+    const user = userEvent.setup();
+    renderScanner();
+    await user.click(screen.getByText("read known"));
+    await screen.findByText("Milk");
+
+    const quantity = screen.getByRole("group", { name: "Quantity" });
+    expect(within(quantity).getByRole("button", { name: "-" })).toBeInTheDocument();
+    expect(within(quantity).getByRole("button", { name: "+" })).toBeInTheDocument();
   });
 });

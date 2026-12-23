@@ -154,13 +154,17 @@ export default function AddItemPage() {
                 </div>
               ) : (
                 <div>
-                  <label
-                    htmlFor="add-qty"
+                  <span
+                    id="add-qty-label"
                     className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
                   >
                     Quantity
-                  </label>
-                  <div className="flex items-center gap-3">
+                  </span>
+                  <div
+                    role="group"
+                    aria-labelledby="add-qty-label"
+                    className="flex items-center gap-3"
+                  >
                     <button
                       type="button"
                       onClick={() =>

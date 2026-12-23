@@ -135,13 +135,17 @@ export default function ScannerPage() {
               </div>
             ) : (
               <div>
-                <label
-                  htmlFor="scanner-qty"
+                <span
+                  id="scanner-qty-label"
                   className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
                 >
                   Quantity
-                </label>
-                <div className="flex items-center gap-3">
+                </span>
+                <div
+                  role="group"
+                  aria-labelledby="scanner-qty-label"
+                  className="flex items-center gap-3"
+                >
                   <button
                     type="button"
                     onClick={() => setQuantity((q) => Math.max(1, q - 1))}
