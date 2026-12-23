@@ -47,6 +47,14 @@ describe("What's new", () => {
     expect(screen.getByRole("heading", { name: "What's new" })).toBeInTheDocument();
     expect(screen.getByText(newest!.version)).toBeInTheDocument();
   });
+
+  // mw-mr4xgrw.82: the list stopped at 0.1.32. Versions landed after 0.1.158 go above it, so only those up to it are read.
+  it("shows 0.1.158 first of the versions up to it", () => {
+    renderAbout();
+    const shown = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent ?? "");
+    const upTo = shown.filter((v) => Number(v.split(".")[2]) <= 158);
+    expect(upTo[0]).toBe("0.1.158");
+  });
 });
 
 describe("Address", () => {
