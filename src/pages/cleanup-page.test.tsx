@@ -491,6 +491,8 @@ describe("Clean up", () => {
       const suggest = vi.fn<SortChargeAsk>(() => new Promise((resolve) => answers.push(() => resolve(cafe))));
       return { suggest, answer: () => act(async () => answers.forEach((give) => give())) };
     }
+    // a late answer rightly ignored brings nothing to the screen, so there is nothing to wait for. It passes only promise steps (no
+    // IndexedDB), which answer()'s act has already run; this short wait is only a margin
     const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
 
     async function tickThenAnswer(taps: number) {
@@ -1062,7 +1064,6 @@ describe("Clean up: the Checks pile (his words, 2026-11-12)", () => {
   describe("a read that answers after he has chosen (mw-mr4xgrw.90)", () => {
     type Read = Awaited<ReturnType<CheckReader>>;
     const answerOf: Read = { payTo: "Joe's Diner", memo: "lunch", category: "Eating Out", confidence: "high", why: "A diner." };
-    const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
     /** The first check's card, and a reader that answers only when the test says so. `before` is what he does ahead of the image. */
     async function heldRead(before?: (card: HTMLElement, user: ReturnType<typeof userEvent.setup>) => Promise<void>) {
       checks();
@@ -1073,9 +1074,11 @@ describe("Clean up: the Checks pile (his words, 2026-11-12)", () => {
       await before?.(card, user);
       await user.upload(within(card).getByTestId("check-file-input"), jpeg());
       await waitFor(() => expect(reads).toHaveLength(1));
+      // the answer passes several IndexedDB awaits before the card changes, so wait for what it brings (the memo line, which every test
+      // here gets), never for a time: a busy host takes longer than any fixed wait
       const answer = async () => {
         reads[0]!(answerOf);
-        await settle();
+        await within(card).findByText("Memo on approve: Paid to Joe's Diner (lunch)");
       };
       const category = () => within(card).getByLabelText("Category for CHECK 1089 *8368");
       const box = () => within(card).getByRole("checkbox", { name: /^Approve / });
