@@ -88,9 +88,11 @@ async function stubYnab(page: Page, created: unknown[]): Promise<void> {
       created.push(request.postDataJSON());
       return json(route, 201, { data: { transaction: { id: `t${created.length}` } } });
     }
-    // eighteen past charges at the merchant, all to Eating Out: YNAB's tally makes that the usual, so it is suggested with no grist
+    // eighteen past charges at the merchant, all to Eating Out: YNAB's tally makes that the usual, so it is suggested with no grist.
+    // Dated a month before the run, so they never age out of the two years the tally reads.
     if (path.endsWith("/transactions")) {
-      const past = Array.from({ length: 18 }, (_, i) => i + 1).map((n) => ({ id: `p${n}`, account_id: "a1", date: "2026-10-01", amount: -9_000, payee_name: "Dunkin' Donuts", category_id: "c2", category_name: "Eating Out", deleted: false }));
+      const date = new Date(Date.now() - 30 * 24 * 60 * 60_000).toISOString().slice(0, 10);
+      const past = Array.from({ length: 18 }, (_, i) => i + 1).map((n) => ({ id: `p${n}`, account_id: "a1", date, amount: -9_000, payee_name: "Dunkin' Donuts", category_id: "c2", category_name: "Eating Out", deleted: false }));
       return json(route, 200, { data: { transactions: past } });
     }
     return json(route, 404, { error: { id: "404.2" } });
@@ -112,7 +114,12 @@ async function openDunkinSheet(page: Page, created: unknown[]) {
   await stubBackend(page, feed);
   await stubYnab(page, created);
   await page.route("https://api.whatsonchain.com/**", (route) => route.abort());
-  await page.addInitScript(() => localStorage.setItem("pwa-kit:tapSettleMs", "0"));
+  await page.addInitScript(() => {
+    localStorage.setItem("pwa-kit:tapSettleMs", "0");
+    // Eating Out is short for this charge, and in Strict mode (the default) that turns Done off: these specs are about the
+    // suggestion, so they sort in Cleanup mode (Settings > YNAB), which lets Done through
+    localStorage.setItem("tradetracker-short-rule", "cleanup");
+  });
   await virtualFingerprint(page);
 
   // the key, the licence, and the key unlocked by the fingerprint
