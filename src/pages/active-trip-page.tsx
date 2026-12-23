@@ -20,6 +20,8 @@ import { UseEstimateButton } from "@/components/forms/use-estimate-button";
 import { ItemForm } from "@/components/forms/item-form";
 import { UndoNotice } from "@/components/undo-notice";
 import { useUndo } from "@/hooks/use-undo";
+import { SaveError } from "@/components/feedback/save-error";
+import { REMOVE_FAILED, useSave } from "@/hooks/use-save";
 
 
 const tripRepo = new TripRepository();
@@ -63,7 +65,8 @@ export default function ActiveTripPage() {
   const [budgetInput, setBudgetInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [fillingLookupId, setFillingLookupId] = useState<string | null>(null);
-  const [fillError, setFillError] = useState<string | null>(null);
+  const { save: tryRemove, error: removeError } = useSave();
+  const { save: tryBudget, error: budgetError, clearError: clearBudgetError } = useSave();
 
   // The page is keyed by the active trip; useTripLines reads the rest by its id.
   const trip = useLiveQuery(() => tripRepo.getActive(), []);
@@ -116,10 +119,12 @@ export default function ActiveTripPage() {
 
   const handleRemove = useCallback(
     async (id: string) => {
-      const line = await tripItemRepo.remove(id);
-      if (line) keepRemoved(REMOVED, { line, name: map[line.itemId]?.name ?? "Unknown Item" });
+      await tryRemove(async () => {
+        const line = await tripItemRepo.remove(id);
+        if (line) keepRemoved(REMOVED, { line, name: map[line.itemId]?.name ?? "Unknown Item" });
+      }, REMOVE_FAILED);
     },
-    [keepRemoved, map],
+    [keepRemoved, map, tryRemove],
   );
 
   const handleUndoRemove = useCallback(async () => {
@@ -158,7 +163,6 @@ export default function ActiveTripPage() {
   }, [lastDiscarded, dropDiscarded]);
 
   const handleFillByHand = useCallback((lookupId: string) => {
-    setFillError(null);
     setFillingLookupId(lookupId);
   }, []);
 
@@ -171,38 +175,36 @@ export default function ActiveTripPage() {
       category: string;
     }) => {
       if (!fillingLookupId) return;
-      try {
-        const existing = await itemRepo.findByBarcode(values.barcode);
-        const item =
-          existing ??
-          (await itemRepo.create({
-            barcode: values.barcode,
-            name: values.name,
-            currentPrice: values.currentPrice,
-            unitType: values.unitType as Item["unitType"],
-            category: values.category || undefined,
-          }));
-        await pendingLookupRepo.fillByHand(fillingLookupId, item);
-        setFillingLookupId(null);
-      } catch (err) {
-        console.error("Failed to fill pending line:", err);
-        setFillError("Could not save the item. Please try again.");
-      }
+      // a refused write is the form's to say (ItemForm), and the next press finds the item already made
+      const existing = await itemRepo.findByBarcode(values.barcode);
+      const item =
+        existing ??
+        (await itemRepo.create({
+          barcode: values.barcode,
+          name: values.name,
+          currentPrice: values.currentPrice,
+          unitType: values.unitType as Item["unitType"],
+          category: values.category || undefined,
+        }));
+      await pendingLookupRepo.fillByHand(fillingLookupId, item);
+      setFillingLookupId(null);
     },
     [fillingLookupId],
   );
 
   const handleOpenBudgetEdit = useCallback(() => {
     setBudgetInput(trip?.budget?.toFixed(2) ?? "");
+    clearBudgetError();
     setEditingBudget(true);
-  }, [trip?.budget]);
+  }, [trip?.budget, clearBudgetError]);
 
   const handleSaveBudget = useCallback(async () => {
     if (!trip) return;
     const value = budgetInput.trim() ? parseFloat(budgetInput) : undefined;
-    await tripRepo.updateBudget(trip.id, value && value > 0 ? value : undefined);
-    setEditingBudget(false);
-  }, [trip, budgetInput]);
+    if (await tryBudget(() => tripRepo.updateBudget(trip.id, value && value > 0 ? value : undefined))) {
+      setEditingBudget(false);
+    }
+  }, [trip, budgetInput, tryBudget]);
 
   const handleCancelEdit = useCallback(() => {
     setEditingId(null);
@@ -276,6 +278,7 @@ export default function ActiveTripPage() {
             Add Manually
           </Link>
         </div>
+        <SaveError error={removeError} className="px-4 pb-2" />
         {lastRemoved && (
           <div className="px-4 pb-2">
             <UndoNotice
@@ -449,6 +452,7 @@ export default function ActiveTripPage() {
             <p className="text-xs text-gray-500 dark:text-gray-400 mb-4">
               Leave empty to remove budget.
             </p>
+            <SaveError error={budgetError} className="mb-4" />
             <div className="flex gap-3">
               <button
                 type="button"
@@ -482,11 +486,6 @@ export default function ActiveTripPage() {
               onCancel={() => setFillingLookupId(null)}
               submitLabel="Save Item"
             />
-            {fillError && (
-              <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
-                {fillError}
-              </p>
-            )}
           </div>
         </div>
       )}

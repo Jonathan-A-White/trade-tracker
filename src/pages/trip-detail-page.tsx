@@ -27,6 +27,8 @@ import { ReceiptReconcileCard } from "@/components/data-display/receipt-reconcil
 import { FixUnknownItemModal } from "@/components/forms/fix-unknown-item-modal";
 import { UndoNotice } from "@/components/undo-notice";
 import { useUndo } from "@/hooks/use-undo";
+import { SaveError } from "@/components/feedback/save-error";
+import { DELETE_FAILED, useSave } from "@/hooks/use-save";
 
 const tripRepo = new TripRepository();
 const tripItemRepo = new TripItemRepository();
@@ -89,7 +91,12 @@ export default function TripDetailPage() {
     return taxEstimate.lines;
   }, [taxEstimate]);
 
-  const handleToggleTax = async (tripItemId: string, currentTaxOverride: boolean | undefined, currentlyTaxable: boolean) => {
+  // the line whose tax tap was refused, so the error is drawn beside the button he tapped
+  const { save: trySaveTax, error: taxError } = useSave();
+  const [taxFailedId, setTaxFailedId] = useState<string | null>(null);
+  const { save: tryDelete, error: deleteError, clearError: clearDeleteError } = useSave();
+
+  const writeTax = async (tripItemId: string, currentTaxOverride: boolean | undefined, currentlyTaxable: boolean) => {
     if (currentTaxOverride !== undefined) {
       // Currently overridden — clear back to heuristic
       // Dexie ignores undefined in update(), so we modify the record directly
@@ -102,6 +109,11 @@ export default function TripDetailPage() {
       // Currently using heuristic — flip to explicit override
       await tripItemRepo.update(tripItemId, { taxOverride: !currentlyTaxable });
     }
+  };
+
+  const handleToggleTax = async (tripItemId: string, currentTaxOverride: boolean | undefined, currentlyTaxable: boolean) => {
+    setTaxFailedId(null);
+    if (!(await trySaveTax(() => writeTax(tripItemId, currentTaxOverride, currentlyTaxable)))) setTaxFailedId(tripItemId);
   };
 
   function handleReimportFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -431,6 +443,7 @@ export default function TripDetailPage() {
                         </p>
                       </div>
                     </div>
+                    {taxFailedId === ti.id && <SaveError error={taxError} className="mt-1" />}
                   </li>
                 );
               })}
@@ -549,17 +562,20 @@ export default function TripDetailPage() {
               <p className="text-sm text-red-700 dark:text-red-300">
                 Delete this trip and all its items? This cannot be undone.
               </p>
+              <SaveError error={deleteError} />
               <div className="flex gap-3">
                 <button
-                  onClick={() => setShowDeleteConfirm(false)}
+                  onClick={() => {
+                    clearDeleteError();
+                    setShowDeleteConfirm(false);
+                  }}
                   className="flex-1 rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   onClick={async () => {
-                    if (id) {
-                      await tripRepo.delete(id);
+                    if (id && (await tryDelete(() => tripRepo.delete(id), DELETE_FAILED))) {
                       navigate("/trips/history", { replace: true });
                     }
                   }}

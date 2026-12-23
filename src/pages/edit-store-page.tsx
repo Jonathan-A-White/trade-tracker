@@ -5,12 +5,15 @@ import { db } from "@/db/database";
 import { PageHeader } from "@/components/layout/page-header";
 import { StoreForm } from "@/components/forms/store-form";
 import { StoreRepository } from "@/db/repositories/store-repository";
+import { SaveError } from "@/components/feedback/save-error";
+import { DELETE_FAILED, useSave } from "@/hooks/use-save";
 
 export function EditStorePage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const storeRepo = new StoreRepository();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const { save: tryDelete, error: deleteError, clearError: clearDeleteError } = useSave();
 
   const store = useLiveQuery(() => {
     if (!id) return undefined;
@@ -30,8 +33,7 @@ export function EditStorePage() {
 
   async function handleDelete() {
     if (!id) return;
-    await storeRepo.delete(id);
-    navigate("/stores");
+    if (await tryDelete(() => storeRepo.delete(id), DELETE_FAILED)) navigate("/stores");
   }
 
   if (store === undefined) {
@@ -73,10 +75,14 @@ export function EditStorePage() {
                 Are you sure you want to delete this store? This action cannot
                 be undone.
               </p>
+              <SaveError error={deleteError} className="mb-3" />
               <div className="flex gap-3">
                 <button
                   type="button"
-                  onClick={() => setShowDeleteConfirm(false)}
+                  onClick={() => {
+                    clearDeleteError();
+                    setShowDeleteConfirm(false);
+                  }}
                   className="flex-1 rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors cursor-pointer"
                 >
                   Cancel

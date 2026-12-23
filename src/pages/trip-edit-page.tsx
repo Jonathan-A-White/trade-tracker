@@ -11,6 +11,8 @@ import { TripItemRow } from "@/components/data-display/trip-item-row";
 import { InlineEditor } from "@/components/forms/inline-editor";
 import { UndoNotice } from "@/components/undo-notice";
 import { useUndo } from "@/hooks/use-undo";
+import { SaveError } from "@/components/feedback/save-error";
+import { REMOVE_FAILED, useSave } from "@/hooks/use-save";
 
 const tripRepo = new TripRepository();
 const tripItemRepo = new TripItemRepository();
@@ -25,6 +27,8 @@ export default function TripEditPage() {
   const [editField, setEditField] = useState<"price" | "quantity" | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const { save: tryRemove, error: removeError, clearError: clearRemoveError } = useSave();
+  const { save: trySave, error: saveError } = useSave();
 
   const {
     trip,
@@ -92,24 +96,22 @@ export default function TripEditPage() {
 
   const handleConfirmRemove = useCallback(async () => {
     if (!confirmRemoveId) return;
-    await tripItemRepo.remove(confirmRemoveId);
-    setConfirmRemoveId(null);
-  }, [confirmRemoveId]);
+    if (await tryRemove(() => tripItemRepo.remove(confirmRemoveId), REMOVE_FAILED)) setConfirmRemoveId(null);
+  }, [confirmRemoveId, tryRemove]);
 
   const handleSaveChanges = useCallback(async () => {
     if (!id || saving) return;
     setSaving(true);
-    try {
+    const saved = await trySave(async () => {
       // Subtotal is auto-recalculated by the repository on item changes,
       // but force a recalc to be safe
       const allItems = await tripItemRepo.getByTrip(id);
       const { subtotal } = tripTotals(allItems);
       await tripRepo.updateSubtotal(id, subtotal);
-      navigate(`/trips/${id}`);
-    } finally {
-      setSaving(false);
-    }
-  }, [id, saving, navigate]);
+    });
+    setSaving(false);
+    if (saved) navigate(`/trips/${id}`);
+  }, [id, saving, navigate, trySave]);
 
   if (!trip) {
     return (
@@ -222,6 +224,7 @@ export default function TripEditPage() {
 
       {/* Save bar */}
       <div className="fixed bottom-(--tt-nav-h) left-0 right-0 z-10 bg-white dark:bg-gray-800 border-t dark:border-gray-700 px-4 py-3">
+        <SaveError error={saveError} className="mb-2" />
         <button
           type="button"
           onClick={handleSaveChanges}
@@ -251,10 +254,14 @@ export default function TripEditPage() {
               </span>{" "}
               from the trip?
             </p>
+            <SaveError error={removeError} className="mb-3" />
             <div className="flex gap-3">
               <button
                 type="button"
-                onClick={() => setConfirmRemoveId(null)}
+                onClick={() => {
+                  clearRemoveError();
+                  setConfirmRemoveId(null);
+                }}
                 className="flex-1 rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors cursor-pointer"
               >
                 Cancel
