@@ -3,12 +3,14 @@ import type { FormEvent } from "react";
 import { US_STATES } from "@/core/tax/us-states";
 import { MicRow } from "./mic-row";
 import { FormDoor } from "@/tutor/form-door";
+import { SaveError } from "@/components/feedback/save-error";
+import { SAVE_FAILED, useSave } from "@/hooks/use-save";
 import { STORE_FORM, storeSaveCommand, storeStrings } from "@/tutor/form-commands";
 import type { StoreFormValues } from "@/tutor/form-commands";
 
 interface StoreFormProps {
   initialValues?: Partial<StoreFormValues>;
-  onSubmit: (values: StoreFormValues) => void;
+  onSubmit: (values: StoreFormValues) => void | Promise<void>;
   onCancel: () => void;
 }
 
@@ -18,9 +20,16 @@ export function StoreForm({ initialValues, onSubmit, onCancel }: StoreFormProps)
   const [state, setState] = useState(initialValues?.state ?? "");
   const [notes, setNotes] = useState(initialValues?.notes ?? "");
 
+  const { save, error } = useSave();
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    onSubmit({ name, city, state, notes });
+    void save(() => onSubmit({ name, city, state, notes }));
+  }
+
+  /** The tutor's Send says it saved unless this throws. */
+  async function sendForTutor(values: StoreFormValues) {
+    if (!(await save(() => onSubmit(values)))) throw new Error(SAVE_FAILED);
   }
 
   /** The tutor's value for a field; false when the field cannot take it. */
@@ -51,7 +60,7 @@ export function StoreForm({ initialValues, onSubmit, onCancel }: StoreFormProps)
     <form onSubmit={handleSubmit} className="space-y-4">
       <FormDoor
         form={STORE_FORM}
-        command={storeSaveCommand(onSubmit)}
+        command={storeSaveCommand(sendForTutor)}
         values={storeStrings({ name, city, state, notes })}
         onFill={fill}
       />
@@ -122,6 +131,8 @@ export function StoreForm({ initialValues, onSubmit, onCancel }: StoreFormProps)
           />
         </MicRow>
       </div>
+
+      <SaveError error={error} />
 
       <div className="flex gap-3 pt-2">
         <button

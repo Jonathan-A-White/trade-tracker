@@ -195,6 +195,24 @@ describe("Let the tutor do it on StoreForm", () => {
   });
 });
 
+describe("Let the tutor do it when the phone refuses the write", () => {
+  it("a refused save fails the tutor's Send too: it never says it saved, and the form says Not saved", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    const { ask } = fakeGrind([{ answer: "Ready to send.", form_values: [{ field: "name", value: "Aldi" }] }]);
+    const onSubmit = vi.fn().mockRejectedValue(new Error("QuotaExceededError"));
+    render(withTutor(ask, <StoreForm onSubmit={onSubmit} onCancel={vi.fn()} />));
+
+    await user.click(screen.getByRole("button", OPEN));
+    await user.click(await screen.findByRole("button", { name: "Send" }));
+
+    expect(await screen.findByText("Not saved. Please try again.", { selector: "form > p" })).toBeInTheDocument();
+    expect(screen.queryByText("Saved the store.")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Store Name")).toHaveValue("Aldi");
+    vi.restoreAllMocks();
+  });
+});
+
 describe("Let the tutor do it on Identify Item", () => {
   it("fills the modal and Send runs the modal's own save", async () => {
     const user = userEvent.setup();

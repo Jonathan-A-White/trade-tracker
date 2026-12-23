@@ -6,6 +6,8 @@ import { MicRow } from "./mic-row";
 import { CategoryAutocomplete } from "./category-autocomplete";
 import { ScannerViewfinder } from "../scanner/scanner-viewfinder";
 import { FormDoor } from "@/tutor/form-door";
+import { SaveError } from "@/components/feedback/save-error";
+import { SAVE_FAILED, useSave } from "@/hooks/use-save";
 import {
   ITEM_FORM,
   itemSaveCommand,
@@ -17,7 +19,7 @@ import type { ItemFormValues } from "@/tutor/form-commands";
 
 interface ItemFormProps {
   initialValues?: Partial<ItemFormValues>;
-  onSubmit: (values: ItemFormValues) => void;
+  onSubmit: (values: ItemFormValues) => void | Promise<void>;
   onCancel: () => void;
   submitLabel?: string;
 }
@@ -42,9 +44,16 @@ export function ItemForm({
     setScannerOpen(false);
   }, []);
 
+  const { save, error } = useSave();
+
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    onSubmit({ barcode, name, currentPrice, unitType, category });
+    void save(() => onSubmit({ barcode, name, currentPrice, unitType, category }));
+  }
+
+  /** The tutor's Send says it saved unless this throws. */
+  async function sendForTutor(values: ItemFormValues) {
+    if (!(await save(() => onSubmit(values)))) throw new Error(SAVE_FAILED);
   }
 
   /** The tutor's value for a field; false when the field cannot take it. */
@@ -82,7 +91,7 @@ export function ItemForm({
     <form onSubmit={handleSubmit} className="space-y-4">
       <FormDoor
         form={ITEM_FORM}
-        command={itemSaveCommand(onSubmit)}
+        command={itemSaveCommand(sendForTutor)}
         values={itemStrings({ barcode, name, currentPrice, unitType, category })}
         onFill={fill}
       />
@@ -172,6 +181,8 @@ export function ItemForm({
           className={inputClass}
         />
       </div>
+
+      <SaveError error={error} />
 
       <div className="flex gap-3 pt-2">
         <button
