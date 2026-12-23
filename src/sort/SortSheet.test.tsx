@@ -1819,3 +1819,159 @@ describe("a possible duplicate hold: marked on Home, Keep clears the mark, Drop 
     expect(backend.feed.map((a) => a.id)).toContain(penny.id);
   });
 });
+
+describe("the Sort sheet: a write that fails after the take is said where he is (mw-mr4xgrw.92)", () => {
+  const WORDS = "This phone could not keep the transaction.";
+  /** A create that answers only when the test says so. */
+  const heldCreate = () => {
+    const held: { reject: () => void } = { reject: () => {} };
+    create.mockImplementationOnce(() => new Promise((_, reject) => (held.reject = () => reject(new Error(WORDS)))));
+    return held;
+  };
+  const doneOnDunkin = async (user: ReturnType<typeof userEvent.setup>, beforeDone: () => void = () => {}) => {
+    const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: WHEN });
+    const phone = renderPhone();
+    await user.click(await screen.findByRole("link", { name: /Dunkin'/ }));
+    const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+    await user.click(await within(sheet).findByRole("radio", { name: /Eating Out/ }));
+    beforeDone();
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    return { alert, phone, sheet };
+  };
+  const notSaved = () => screen.findByRole("region", { name: "Not saved" });
+  const failAfterLater = async (user: ReturnType<typeof userEvent.setup>) => {
+    const held = heldCreate();
+    const done = await doneOnDunkin(user);
+    await user.click(within(done.sheet).getByRole("button", { name: "Later" }));
+    await waitFor(() => expect(where()).toBe("/"));
+    await act(async () => held.reject());
+    return done;
+  };
+
+  it("after Later: Home says the charge was not saved, with its merchant and amount, and records and teaches nothing", async () => {
+    const user = userEvent.setup();
+    await failAfterLater(user);
+
+    const line = await notSaved();
+    expect(within(line).getByText("$8.50 at Dunkin' was not saved.")).toBeInTheDocument();
+    expect(within(line).getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(within(line).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+    expect(readHistory("Dunkin'")).toHaveLength(0);
+    expect(screen.queryByRole("list", { name: "Sorted today" })).not.toBeInTheDocument();
+  });
+
+  it("he stays and the sheet has given way because the charge is taken: the failure is shown there", async () => {
+    const user = userEvent.setup();
+    const held = heldCreate();
+    const { alert } = await doneOnDunkin(user);
+    // the feed is read again (a push) while the write is still out: the taken charge is gone from it
+    act(() => void window.dispatchEvent(new Event("online")));
+    const gone = await screen.findByRole("dialog", { name: "Sort a charge" });
+    await act(async () => held.reject());
+
+    expect(await within(gone).findByText("$8.50 at Dunkin' was not saved.")).toBeInTheDocument();
+    expect(within(gone).queryByText(/sorted on another phone/)).not.toBeInTheDocument();
+    expect(where()).toBe(`/sort/${alert.id}`);
+    // another phone did not sort it, so Sorted today does not say one did
+    await user.click(within(gone).getByRole("button", { name: "Close" }));
+    expect(await notSaved()).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Sorted today" })).not.toBeInTheDocument();
+  });
+
+  it("Dismiss on the sheet that has given way closes it, and no other phone is said to have sorted the charge", async () => {
+    const user = userEvent.setup();
+    const held = heldCreate();
+    await doneOnDunkin(user);
+    act(() => void window.dispatchEvent(new Event("online")));
+    const gone = await screen.findByRole("dialog", { name: "Sort a charge" });
+    await act(async () => held.reject());
+    await user.click(await within(gone).findByRole("button", { name: "Dismiss" }));
+
+    await waitFor(() => expect(where()).toBe("/"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Sorted today" })).not.toBeInTheDocument();
+  });
+
+  it("Dismiss before the feed is read again leaves no charge waiting and none sorted by another phone", async () => {
+    const user = userEvent.setup();
+    await failAfterLater(user);
+    await user.click(within(await notSaved()).getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByRole("heading", { name: "Waiting · 0" })).toBeInTheDocument();
+    act(() => void window.dispatchEvent(new Event("online")));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    expect(screen.queryByRole("list", { name: "Sorted today" })).not.toBeInTheDocument();
+  });
+
+  it("the sheet still open says it, and Done again writes it, though the charge is already this phone's", async () => {
+    const user = userEvent.setup();
+    create.mockRejectedValueOnce(new Error(WORDS));
+    const { alert, sheet } = await doneOnDunkin(user);
+    expect(await within(sheet).findByText(WORDS)).toBeInTheDocument();
+
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(where()).toBe("/"));
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]![1]).toEqual({ localId: `alert-${alert.id}` });
+    expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
+  });
+
+  it("Try again makes the same write once, under the same localId; the line goes and the charge is recorded", async () => {
+    const user = userEvent.setup();
+    const { alert, phone } = await failAfterLater(user);
+    // the line is kept on the phone: it is still there after the app is opened again
+    phone.unmount();
+    renderPhone();
+    await user.click(within(await notSaved()).getByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument());
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+    expect(create.mock.calls[1]![1]).toEqual({ localId: `alert-${alert.id}` });
+    expect(readHistory("Dunkin'")).toHaveLength(1);
+    expect(await screen.findByRole("list", { name: "Sorted today" })).toHaveTextContent("Jonathan");
+  });
+
+  it("a second failure keeps the line", async () => {
+    const user = userEvent.setup();
+    await failAfterLater(user);
+    create.mockRejectedValueOnce(new Error("Still no room."));
+    await user.click(within(await notSaved()).getByRole("button", { name: "Try again" }));
+
+    const line = await notSaved();
+    expect(await within(line).findByText("Still no room.")).toBeInTheDocument();
+    expect(within(line).getByText("$8.50 at Dunkin' was not saved.")).toBeInTheDocument();
+    expect(within(line).getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(readHistory("Dunkin'")).toHaveLength(0);
+  });
+
+  it("Dismiss takes the line away and writes nothing", async () => {
+    const user = userEvent.setup();
+    const { phone } = await failAfterLater(user);
+    await user.click(within(await notSaved()).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument());
+
+    phone.unmount();
+    renderPhone();
+    expect(await screen.findByRole("heading", { name: "Waiting · 0" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("the backend out of reach: Try again leaves a charge another phone has meanwhile taken", async () => {
+    const user = userEvent.setup();
+    const held = heldCreate();
+    const { alert, sheet } = await doneOnDunkin(user, () => (backend.refuse = { status: 503 }));
+    await user.click(within(sheet).getByRole("button", { name: "Later" }));
+    await act(async () => held.reject());
+    const line = await notSaved();
+    backend.refuse = null;
+    expect(await makeAlertsClient(BACKEND, new Uint8Array(32).fill(9), backend.fetch).claim(alert.id)).toBe(true);
+
+    await user.click(within(line).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument());
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+});

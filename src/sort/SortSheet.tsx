@@ -10,7 +10,7 @@ import type { LaunchTiming } from "pwa-kit/launch-gate";
 import { useSettled, useTapGuard } from "pwa-kit/tap";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import type { YnabCategory, YnabTransactionInput } from "@/contracts/types";
-import { ANYONE, rememberAccount } from "@/family/cards";
+import { ANYONE } from "@/family/cards";
 import { useYnabOn } from "@/settings/connections";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
 import { MicRow } from "@/components/forms/mic-row";
@@ -23,9 +23,7 @@ import { groupLines, receiptSplits } from "./receiptSplits";
 import {
   SUGGEST_LATE_MS,
   buildRequest,
-  learnChoice,
   readHistory,
-  recordCharge,
   resolveGrouping,
   resolveSuggestion,
   seenCategoryIds,
@@ -40,7 +38,9 @@ import { readTally, TALLY_FRESH_MS } from "@/ynab/tally";
 import { judgeTransfer, missingPayeeLine, transferPayee, transferTitle } from "./transfer";
 import type { FamilyFeed } from "./sort-context";
 import type { FeedPhase } from "./useAlerts";
-import { chargeDate, dropCharge, handOff, keepCharge, money, readSorted, shortBy, takeBack, whenLine, type WaitingCharge } from "./waiting";
+import { UnsavedList } from "./UnsavedCharges";
+import { forgetUnsaved, keepUnsaved, noteWritten, readUnsaved } from "./unsaved";
+import { chargeDate, dropCharge, handOff, keepCharge, money, readSorted, shortBy, takeBack, unrecordSorted, whenLine, type WaitingCharge } from "./waiting";
 
 const ynab = new YnabRepository();
 /** The memo's longest: YNAB keeps 200 characters, and the writer adds its marker to the tail. */
@@ -594,34 +594,45 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
     setSaveError(null);
     // the transfer YNAB already holds is not written again: Done only takes the alert off the list
     const write = heldMode || !family.writer || !account ? null : { writer: family.writer, input: inputFor(account) };
-    // the first Done of the family takes it: one another phone already took is not written twice
-    const taken = await family.feed.take(alert.id);
+    // the first Done of the family takes it: one another phone already took is not written twice. One this phone took and could
+    // not write is already its own
+    const taken = readUnsaved().some((u) => u.claimed && u.charge.alert.id === alert.id) ? "claimed" : await family.feed.take(alert.id);
     if (taken === "gone") {
       // the feed is read again, and the sheet says it was sorted on another phone
+      forgetUnsaved(alert.id);
+      setSaving(false);
+      return;
+    }
+    const nameOf = (id: string) => categories?.find((c) => c.id === id)?.name;
+    // a transfer is not a charge sorted into a category: nothing is recorded to suggest from, nothing taught
+    const sortedInto = transferMode
+      ? null
+      : (splitting ? parts.map((p) => ({ id: p.categoryId, amount: (partCents(p.amount) ?? 0) / 100 })) : [{ id: categoryId ?? "", amount }])
+          .map((p) => ({ category: nameOf(p.id), amount: p.amount }))
+          .filter((p): p is { category: string; amount: number } => p.category !== undefined);
+    const after = {
+      charge,
+      claimed: taken === "claimed",
+      sortedInto,
+      teach: !transferMode && changedTo && !justOnce ? { id: changedTo.id, name: changedTo.name } : null,
+      account: !cardAccount && chosenAccount && alert.last4 ? { lastFour: alert.last4, accountId: chosenAccount } : null,
+    };
+    try {
+      if (write) await write.writer.create(write.input, { localId: `alert-${alert.id}` });
+    } catch (err) {
+      const why = err instanceof Error && err.message ? err.message : "This phone could not keep the transaction. Try again.";
+      // the charge has been taken, and this sheet may be gone by now: the write is kept, and Home says so
+      if (write) keepUnsaved({ ...after, input: write.input, reason: why });
+      // the feed may have been read while the write was out, and put the taken charge down to another phone
+      if (after.claimed) unrecordSorted(alert.id);
+      setSaveError(why);
       setSaving(false);
       return;
     }
     try {
-      if (write) await write.writer.create(write.input, { localId: `alert-${alert.id}` });
-      // the account he chose for a card the book did not map is kept for its next charge; failing to keep it loses nothing sent
-      if (!cardAccount && chosenAccount && alert.last4) await rememberAccount(alert.last4, chosenAccount).catch((err: unknown) => console.warn(`The account for the card ending ${alert.last4} was not kept, so the next charge on it asks again.`, err));
-      family.sortedHere(charge, taken === "claimed");
+      await noteWritten(after, family.sortedHere);
       // he may have tapped Later and opened another charge while this one was being taken: that sheet is not this Done's to close
-      const close = () => {
-        if (stillOpen()) onClose();
-      };
-      if (transferMode) {
-        // a transfer is not a charge sorted into a category: nothing is recorded to suggest from, nothing taught
-        close();
-        return;
-      }
-      const nameOf = (id: string) => categories?.find((c) => c.id === id)?.name;
-      const sortedInto = (splitting ? parts.map((p) => ({ id: p.categoryId, amount: (partCents(p.amount) ?? 0) / 100 })) : [{ id: categoryId ?? "", amount }])
-        .map((p) => ({ category: nameOf(p.id), amount: p.amount }))
-        .filter((p): p is { category: string; amount: number } => p.category !== undefined);
-      recordCharge(charge.merchant, amount, sortedInto);
-      if (changedTo && !justOnce) learnChoice(alert.merchant ?? "", changedTo);
-      close();
+      if (stillOpen()) onClose();
     } catch (err) {
       setSaveError(err instanceof Error && err.message ? err.message : "This phone could not keep the transaction. Try again.");
       setSaving(false);
@@ -726,6 +737,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
         onCancel={() => setDropping(false)}
         onConfirm={() => {
           dropCharge(alert.id);
+          forgetUnsaved(alert.id);
           setDropping(false);
           onClose();
         }}
@@ -986,6 +998,8 @@ export function SortSheet({ family, alertId, onClose }: { family: FamilyFeed; al
   }, [alertId]);
   if (charge) return <ChargeSheet key={alertId} family={family} charge={charge} onClose={onClose} stillOpen={() => openId.current === alertId} />;
 
+  // a charge taken whose write failed is not waiting any more, and no other phone sorted it: say what became of it
+  const unsaved = family.unsaved.filter((u) => u.charge.alert.id === alertId);
   const { phase, error, refresh } = family.feed;
   const closeFooter = (
     <button type="button" onClick={onClose} className={`${SECONDARY} w-full`}>
@@ -993,7 +1007,13 @@ export function SortSheet({ family, alertId, onClose }: { family: FamilyFeed; al
     </button>
   );
   let body: ReactNode;
-  if (!family.on) {
+  if (unsaved.length > 0) {
+    body = (
+      <div className="mt-4">
+        <UnsavedList entries={unsaved} family={family} onDismissed={onClose} />
+      </div>
+    );
+  } else if (!family.on) {
     body = <p className="mt-4 text-base text-gray-700 dark:text-gray-300">Family is Off on this phone. Turn it on under Settings to sort the family's charges.</p>;
   } else if (family.blocked) {
     body = <p className="mt-4 text-base text-gray-700 dark:text-gray-300">{family.blocked} under Settings &gt; Factory to read the family's charges.</p>;
