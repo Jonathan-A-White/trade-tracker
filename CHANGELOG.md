@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.163
+_2026-12-23_
+- Fixed: Tapping the words over a barcode box now puts the cursor in it, and a screen reader now names that box and the quantity buttons.
+
 ## 0.1.162
 _2026-12-23_
 - Fixed: in the window for identifying an item, tapping the word Category now puts you in its box.
