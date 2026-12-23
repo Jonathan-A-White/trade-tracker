@@ -2,10 +2,13 @@ import { WhatsNewList } from "pwa-kit/whats-new";
 import { PageHeader } from "@/components/layout/page-header";
 import { CREDIT_GROUPS, NEWTON_QUOTE } from "@/content/credits";
 import { changelogEntries } from "@/services/changelog-entries";
+import { useYnabOn } from "@/settings/connections";
 import changelog from "../../CHANGELOG.md?raw";
 
 // What's new is CHANGELOG.md's own lines, bundled with the build (an installed app reads it offline).
 const ENTRIES = changelogEntries(changelog);
+// While YNAB is Off nothing of it is drawn anywhere (VISION.md), so the lines that name it wait until it is On.
+const ENTRIES_WITHOUT_YNAB = ENTRIES.filter((e) => !/ynab/i.test(e.text));
 
 const NEW_ADDRESS = "https://trade.allmymind.org";
 const OLD_ADDRESS = "https://jonathan-a-white.github.io/trade-tracker/";
@@ -13,6 +16,7 @@ const OLD_ADDRESS = "https://jonathan-a-white.github.io/trade-tracker/";
 const linkClass = "text-blue-600 dark:text-blue-400 underline";
 
 export default function AboutPage() {
+  const ynabOn = useYnabOn();
   return (
     <div>
       <PageHeader title="About" backTo="/settings" />
@@ -29,7 +33,7 @@ export default function AboutPage() {
 
         <section className="space-y-2">
           <h2 className="text-sm font-medium text-gray-700 dark:text-gray-300">What&apos;s new</h2>
-          <WhatsNewList entries={ENTRIES} className="text-sm text-gray-700 dark:text-gray-300" />
+          <WhatsNewList entries={ynabOn ? ENTRIES : ENTRIES_WITHOUT_YNAB} className="text-sm text-gray-700 dark:text-gray-300" />
         </section>
 
         <section className="space-y-2">

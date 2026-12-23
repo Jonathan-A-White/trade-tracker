@@ -1,4 +1,4 @@
-// CHANGELOG.md (written at each landing by mw next) read as the entries pwa-kit/whats-new draws: per "## <version>"
+// CHANGELOG.md (mw next writes a line at each landing with news) read as the entries pwa-kit/whats-new draws: per "## <version>"
 // the "_date_" line and its "- New: ..." / "- Fixed: ..." lines, newest first as the file has them. A version that says
 // "No visible change", the notes under "###" headings and the notes before 0.1.1 are not lines of a version.
 import type { ChangelogEntry } from "pwa-kit/whats-new";
