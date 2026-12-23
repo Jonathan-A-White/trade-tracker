@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.162
+_2026-12-23_
+- Fixed: in the window for identifying an item, tapping the word Category now puts you in its box.
+
 ## 0.1.158
 _2026-12-23_
 - New: Hold the microphone beside any text box to speak instead of type.
