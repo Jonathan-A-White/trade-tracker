@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FixUnknownItemModal } from "./fix-unknown-item-modal";
+import { ItemForm } from "./item-form";
 import { db } from "@/db/database";
 
 describe("FixUnknownItemModal", () => {
@@ -111,5 +112,29 @@ describe("FixUnknownItemModal", () => {
       }),
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("names the Category box from its label", async () => {
+    render(
+      <FixUnknownItemModal
+        itemId="target-item"
+        currentPrice={2.49}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const user = userEvent.setup();
+    const categoryInput = screen.getByLabelText("Category (optional)");
+    expect(categoryInput).toHaveAttribute("role", "combobox");
+
+    await user.click(screen.getByText("Category (optional)"));
+    expect(categoryInput).toHaveFocus();
+  });
+
+  it("leaves the item form's Category label naming its box", () => {
+    render(<ItemForm onSubmit={vi.fn()} onCancel={vi.fn()} />);
+
+    expect(screen.getByLabelText("Category (optional)")).toHaveAttribute("role", "combobox");
   });
 });
