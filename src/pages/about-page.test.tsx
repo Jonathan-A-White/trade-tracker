@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import AboutPage from "@/pages/about-page";
 import { CREDITS, NEWTON_QUOTE } from "@/content/credits";
+import { setYnabOn } from "@/settings/connections";
 
 function renderAbout() {
   return render(
@@ -41,7 +42,8 @@ describe("What's new", () => {
       .split(/^## /m)
       .slice(1)
       .map((s) => ({ version: s.split("\n")[0].trim(), body: s }))
-      .find((s) => /^- (New|Fixed): /m.test(s.body));
+      // YNAB is Off here, so a line that names it is not shown.
+      .find((s) => s.body.split("\n").some((l) => /^- (New|Fixed): /.test(l) && !/ynab/i.test(l)));
     expect(newest).toBeDefined();
     renderAbout();
     expect(screen.getByRole("heading", { name: "What's new" })).toBeInTheDocument();
@@ -54,6 +56,18 @@ describe("What's new", () => {
     const shown = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent ?? "");
     const upTo = shown.filter((v) => Number(v.split(".")[2]) <= 158);
     expect(upTo[0]).toBe("0.1.158");
+  });
+
+  it("shows the lines that name YNAB only while YNAB is On", async () => {
+    const line = "Refresh YNAB now fills in category balances that were saved before the app kept them.";
+    const off = renderAbout();
+    expect(screen.queryByText(line)).not.toBeInTheDocument();
+    off.unmount();
+
+    await setYnabOn(true);
+    renderAbout();
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    await setYnabOn(false);
   });
 });
 
