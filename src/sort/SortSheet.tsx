@@ -262,7 +262,7 @@ type ReceiptStatus =
   | { phase: "off" }
   | { phase: "reading" | "grouping" | "slow" }
   | { phase: "failed"; message: string }
-  | { phase: "done"; why: string; line: string | null; parts: { categoryId: string; amount: number }[] };
+  | { phase: "done"; why: string; line: string | null; parts: { categoryId: string; amount: number }[]; kept: boolean };
 
 /** The parts a photographed receipt makes of the charge, as the sheet's own category ids and typed dollars. */
 interface ReceiptParts {
@@ -272,7 +272,8 @@ interface ReceiptParts {
 /**
  * Reads the receipt photographed for the charge once the categories are in: the receipt grind reads its lines, the sort-charge grind
  * groups them, and receiptSplits spreads the tax and checks the total against the charge. Each wait has the deadline; `onParts` is
- * given the split (or the one category); a receipt that cannot make one (over the charge) fails with its plain sentence.
+ * given the split (or the one category) and answers false when his own choice stands instead; a receipt that cannot make one (over
+ * the charge) fails with its plain sentence.
  */
 function useReceipt(opts: {
   shots: Blob[] | undefined;
@@ -281,7 +282,7 @@ function useReceipt(opts: {
   timeoutMs: number;
   charge: WaitingCharge;
   categories: YnabCategory[] | undefined;
-  onParts: (result: ReceiptParts | { categoryId: string }) => void;
+  onParts: (result: ReceiptParts | { categoryId: string }) => boolean;
 }): { status: ReceiptStatus; retry: () => void } {
   const { shots, readReceipt, suggest, timeoutMs } = opts;
   const [status, setStatus] = useState<ReceiptStatus>({ phase: "off" });
@@ -333,9 +334,11 @@ function useReceipt(opts: {
         chargeCents: Math.round(c.amount * 100),
       });
       if (!split.ok) return fail(split.line);
-      setStatus({ phase: "done", why: resolved.why, line: split.line, parts: split.rows.map((r) => ({ categoryId: r.categoryId, amount: r.cents / 100 })) });
-      if (split.rows.length === 1) onParts({ categoryId: split.rows[0]!.categoryId });
-      else onParts({ parts: split.rows.map((r) => ({ categoryId: r.categoryId, amount: (r.cents / 100).toFixed(2) })) });
+      const used =
+        split.rows.length === 1
+          ? onParts({ categoryId: split.rows[0]!.categoryId })
+          : onParts({ parts: split.rows.map((r) => ({ categoryId: r.categoryId, amount: (r.cents / 100).toFixed(2) })) });
+      setStatus({ phase: "done", why: resolved.why, line: split.line, parts: split.rows.map((r) => ({ categoryId: r.categoryId, amount: r.cents / 100 })), kept: !used });
     };
     run().catch((err: unknown) => {
       if (!current || abort.signal.aborted) return;
@@ -357,7 +360,7 @@ function chargeTitle(charge: WaitingCharge): string {
 }
 
 /** The sheet for one charge that is waiting. */
-function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: WaitingCharge; onClose: () => void }) {
+function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFeed; charge: WaitingCharge; onClose: () => void; stillOpen: () => boolean }) {
   const guard = useTapGuard();
   const scroller = useRef<HTMLDivElement>(null);
   const memoId = useId();
@@ -398,6 +401,12 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
 
   // the suggestion fills the sheet in only while nothing has been chosen by hand; a receipt he photographed takes its place
   const touched = useRef(shots !== undefined);
+  // whether he has chosen by hand since he gave the receipt (the photos, or Try again): its answer then leaves his choice alone
+  const choseSinceReceipt = useRef(false);
+  const byHand = () => {
+    touched.current = true;
+    choseSinceReceipt.current = true;
+  };
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
   const [notTransfer, setNotTransfer] = useState(false);
   const [chosenCard, setChosenCard] = useState("");
@@ -469,6 +478,7 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
     charge,
     categories,
     onParts: (result) => {
+      if (choseSinceReceipt.current) return false;
       if ("parts" in result) {
         setSplitting(true);
         setParts(result.parts.map((p) => ({ ...newPart(p.categoryId), amount: p.amount })));
@@ -476,27 +486,36 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
         setSplitting(false);
         setCategoryId(result.categoryId);
       }
+      return true;
     },
   });
-  // like the suggestion's box: the receipt's words stay only while the sheet still shows what the receipt made of the charge
-  const receiptShown =
+  // Try again gives the receipt anew, so its answer takes the place of what he chose before it
+  const retryReceipt = () => {
+    choseSinceReceipt.current = false;
+    receipt.retry();
+  };
+  // like the suggestion's box: the receipt's words stay only while the sheet still shows what the receipt made of the charge, or
+  // when his own choice stood against them, so that what was read is still said
+  const receiptUsed =
     receipt.status.phase === "done" &&
+    !receipt.status.kept &&
     (receipt.status.parts.length === 1 ? !splitting && categoryId === receipt.status.parts[0]!.categoryId : splitting);
+  const receiptShown = receiptUsed || (receipt.status.phase === "done" && receipt.status.kept);
   // a suggestion, or a receipt, of one category opens the list narrowed to it, with an X (clearChoice) that brings the full list back for good
-  const narrowed = !fullList && ((suggestedShown && suggestion !== null && "categoryId" in suggestion) || (receiptShown && receipt.status.phase === "done" && receipt.status.parts.length === 1));
+  const narrowed = !fullList && ((suggestedShown && suggestion !== null && "categoryId" in suggestion) || (receiptUsed && receipt.status.phase === "done" && receipt.status.parts.length === 1));
   const selectCategory = (id: string) => {
-    touched.current = true;
+    byHand();
     setCategoryId(id);
   };
   const clearChoice = () => {
-    touched.current = true;
+    byHand();
     setFullList(true);
     setCategoryId(null);
     // the full list begins at its top, with its search field
     if (scroller.current) scroller.current.scrollTop = 0;
   };
   const changeParts = (next: SplitPart[]) => {
-    touched.current = true;
+    byHand();
     setParts(next);
   };
 
@@ -587,9 +606,13 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
       // the account he chose for a card the book did not map is kept for its next charge; failing to keep it loses nothing sent
       if (!cardAccount && chosenAccount && alert.last4) await rememberAccount(alert.last4, chosenAccount).catch((err: unknown) => console.warn(`The account for the card ending ${alert.last4} was not kept, so the next charge on it asks again.`, err));
       family.sortedHere(charge, taken === "claimed");
+      // he may have tapped Later and opened another charge while this one was being taken: that sheet is not this Done's to close
+      const close = () => {
+        if (stillOpen()) onClose();
+      };
       if (transferMode) {
         // a transfer is not a charge sorted into a category: nothing is recorded to suggest from, nothing taught
-        onClose();
+        close();
         return;
       }
       const nameOf = (id: string) => categories?.find((c) => c.id === id)?.name;
@@ -598,7 +621,7 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
         .filter((p): p is { category: string; amount: number } => p.category !== undefined);
       recordCharge(charge.merchant, amount, sortedInto);
       if (changedTo && !justOnce) learnChoice(alert.merchant ?? "", changedTo);
-      onClose();
+      close();
     } catch (err) {
       setSaveError(err instanceof Error && err.message ? err.message : "This phone could not keep the transaction. Try again.");
       setSaving(false);
@@ -813,7 +836,7 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
             <button
               type="button"
               onClick={() => {
-                touched.current = true;
+                byHand();
                 setSplitting((s) => !s);
               }}
               className={LINK}
@@ -845,7 +868,7 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
           {receipt.status.phase === "slow" && (
             <div role="status" className="space-y-2 text-sm text-amber-700 dark:text-amber-400">
               <p>The receipt is taking too long. Choose by hand.</p>
-              <button type="button" onClick={receipt.retry} className={SECONDARY}>
+              <button type="button" onClick={retryReceipt} className={SECONDARY}>
                 Try again
               </button>
             </div>
@@ -853,7 +876,7 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
           {receipt.status.phase === "failed" && (
             <div role="status" className="space-y-2 text-sm text-amber-700 dark:text-amber-400">
               <p>{receipt.status.message}</p>
-              <button type="button" onClick={receipt.retry} className={SECONDARY}>
+              <button type="button" onClick={retryReceipt} className={SECONDARY}>
                 Try again
               </button>
             </div>
@@ -952,7 +975,16 @@ function ChargeSheet({ family, charge, onClose }: { family: FamilyFeed; charge: 
 /** The sheet for an alert id: the charge when it is waiting, the wait for the feed while it is read, or what became of it. */
 export function SortSheet({ family, alertId, onClose }: { family: FamilyFeed; alertId: string; onClose: () => void }) {
   const charge = family.waiting.find((c) => c.alert.id === alertId);
-  if (charge) return <ChargeSheet key={alertId} family={family} charge={charge} onClose={onClose} />;
+  // the alert whose sheet is open now, null once no sheet is: asked by a Done that comes back late. It is kept here, not in the
+  // ChargeSheet, which gives way to "not waiting any more" as soon as the charge is taken while the sheet itself is still open
+  const openId = useRef<string | null>(null);
+  useEffect(() => {
+    openId.current = alertId;
+    return () => {
+      openId.current = null;
+    };
+  }, [alertId]);
+  if (charge) return <ChargeSheet key={alertId} family={family} charge={charge} onClose={onClose} stillOpen={() => openId.current === alertId} />;
 
   const { phase, error, refresh } = family.feed;
   const closeFooter = (

@@ -1,5 +1,5 @@
 import { Blob } from "node:buffer";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useRoutes } from "react-router";
 import { tapSettings } from "pwa-kit/tap";
@@ -582,6 +582,33 @@ describe("the Sort sheet: the first Done of the family takes the charge", () => 
     await waitFor(() => expect(JSON.parse(localStorage.getItem(PENDING_CLAIMS_KEY) ?? "[]")).toEqual([alert.id]));
     expect(await screen.findByRole("heading", { name: "Waiting · 0" })).toBeInTheDocument();
   });
+
+  // mw-06ggew.42: the first Done, back late, closed whatever sheet he had open by then
+  it("a Done answering after Later, with another charge open, writes its charge once and leaves that sheet open (mw-mr4xgrw.85)", async () => {
+    const user = userEvent.setup();
+    const first = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: WHEN });
+    const second = backend.receive({ kind: "charge", amount: "9.99", merchant: "Spotify", last4: "1234", when: WHEN });
+    let answerTake: () => void = () => {};
+    const slow: AlertsClient = { ...client, claim: (id) => new Promise<boolean>((resolve) => (answerTake = () => resolve(client.claim(id)))) };
+    renderPhone("/", { client: slow });
+
+    await user.click(await screen.findByRole("link", { name: /Dunkin'/ }));
+    const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+    await user.click(await within(sheet).findByRole("radio", { name: /Eating Out/ }));
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    await user.click(within(sheet).getByRole("button", { name: "Later" }));
+    await user.click(await screen.findByRole("link", { name: /Spotify/ }));
+    await screen.findByRole("dialog", { name: "$9.99 at Spotify" });
+
+    answerTake();
+    await waitFor(() => expect(readHistory("Dunkin'")).toHaveLength(1));
+    // a close the late Done asked for is drawn a tick later: give it that tick before looking
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0]![1]).toEqual({ localId: `alert-${first.id}` });
+    expect(where()).toBe(`/sort/${second.id}`);
+    expect(screen.getByRole("dialog", { name: "$9.99 at Spotify" })).toBeInTheDocument();
+  });
 });
 
 describe("the Sort sheet with the AI's suggestion", () => {
@@ -1150,6 +1177,89 @@ describe("the Sort sheet with a photographed receipt", () => {
     expect(await within(sheet).findByText("The factory could not read the receipt.")).toBeInTheDocument();
     expect(within(sheet).getByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(within(sheet).getByRole("radio", { name: /Groceries/ })).toBeInTheDocument();
+  });
+
+  /** A receipt reader that answers only when the test says so. */
+  const heldReceipt = () => {
+    let release: () => void = () => {};
+    const answered = receipt();
+    const reader = vi.fn<ReceiptReader>(
+      (...args) => new Promise((resolve) => (release = () => resolve(answered(...args)))),
+    );
+    return { reader, release: () => release() };
+  };
+  const oneFood = () => vi.fn<SortChargeAsk>(async () => ({ split: [{ category: "Groceries", amount: 40 }], why: "It is all food." }));
+
+  // mw-06ggew.44: the receipt's late answer replaced what he had chosen by hand while waiting for it
+  it("a category picked while the receipt is being read is kept, and the receipt's answer is still shown (mw-mr4xgrw.85)", async () => {
+    const user = userEvent.setup();
+    const alert = backend.receive({ kind: "charge", amount: "43.12", merchant: "Target", last4: "1234", when: WHEN });
+    keepReceiptShots(alert.id, [new Blob(["jpeg"], { type: "image/jpeg" }) as unknown as globalThis.Blob]);
+    const { reader, release } = heldReceipt();
+    renderPhone(`/sort/${alert.id}`, { readReceipt: reader, suggest: oneFood() });
+    const sheet = await screen.findByRole("dialog", { name: "$43.12 at Target" });
+    expect(await within(sheet).findByText("Reading the receipt…")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("radio", { name: /Eating Out/ }));
+
+    release();
+    expect(await within(sheet).findByText(/From the receipt/)).toBeInTheDocument();
+    expect(within(sheet).getByText(/It is all food/)).toBeInTheDocument();
+    expect(within(sheet).getByRole("radio", { name: /Eating Out/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(sheet).getByRole("radio", { name: /Groceries/ })).toHaveAttribute("aria-checked", "false");
+    // his choice, not the receipt's: the full list stays, with no X
+    expect(within(sheet).queryByRole("button", { name: "Show all categories" })).not.toBeInTheDocument();
+  });
+
+  it("a split part edited while the receipt is being read is kept, and the receipt's answer is still shown (mw-mr4xgrw.85)", async () => {
+    const user = userEvent.setup();
+    const alert = backend.receive({ kind: "charge", amount: "43.12", merchant: "Target", last4: "1234", when: WHEN });
+    keepReceiptShots(alert.id, [new Blob(["jpeg"], { type: "image/jpeg" }) as unknown as globalThis.Blob]);
+    const { reader, release } = heldReceipt();
+    renderPhone(`/sort/${alert.id}`, { readReceipt: reader, suggest: grouped() });
+    const sheet = await screen.findByRole("dialog", { name: "$43.12 at Target" });
+    expect(await within(sheet).findByText("Reading the receipt…")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Split" }));
+    await user.selectOptions(within(sheet).getByLabelText("Category for part 1"), "c2");
+    await user.type(within(sheet).getByLabelText("Amount for part 1"), "8");
+
+    release();
+    expect(await within(sheet).findByText(/From the receipt/)).toBeInTheDocument();
+    expect(within(sheet).getByLabelText("Category for part 1")).toHaveValue("c2");
+    expect(within(sheet).getByLabelText("Amount for part 1")).toHaveValue("8");
+    expect(within(sheet).getByLabelText("Category for part 2")).toHaveValue("");
+    expect(within(sheet).getByLabelText("Amount for part 2")).toHaveValue("");
+  });
+
+  it("a category picked before he gave the receipt is replaced by the receipt's answer (mw-mr4xgrw.85)", async () => {
+    const user = userEvent.setup();
+    const alert = backend.receive({ kind: "charge", amount: "43.12", merchant: "Target", last4: "1234", when: WHEN });
+    renderPhone(`/sort/${alert.id}`, { readReceipt: receipt(), suggest: oneFood() });
+    const sheet = await screen.findByRole("dialog", { name: "$43.12 at Target" });
+    await user.click(await within(sheet).findByRole("radio", { name: /Eating Out/ }));
+    await user.click(within(sheet).getByRole("button", { name: "Photo the receipt" }));
+    await user.click(screen.getByRole("button", { name: "Take photo" }));
+    await user.click(await screen.findByRole("button", { name: "Use photo" }));
+    await user.click(await screen.findByRole("button", { name: "Read the receipt" }));
+
+    const back = await screen.findByRole("dialog", { name: "$43.12 at Target" });
+    expect(await within(back).findByText(/From the receipt/)).toBeInTheDocument();
+    expect(within(back).getByRole("radio", { name: /Groceries/ })).toBeChecked();
+  });
+
+  it("Try again gives the receipt anew: what he chose before it is replaced by the answer (mw-mr4xgrw.85)", async () => {
+    const user = userEvent.setup();
+    const alert = backend.receive({ kind: "charge", amount: "43.12", merchant: "Target", last4: "1234", when: WHEN });
+    keepReceiptShots(alert.id, [new Blob(["jpeg"], { type: "image/jpeg" }) as unknown as globalThis.Blob]);
+    const readReceipt = receipt();
+    vi.mocked(readReceipt).mockResolvedValueOnce({ ok: false, error: "The factory could not read the receipt." });
+    renderPhone(`/sort/${alert.id}`, { readReceipt, suggest: oneFood() });
+    const sheet = await screen.findByRole("dialog", { name: "$43.12 at Target" });
+    await within(sheet).findByText("The factory could not read the receipt.");
+    await user.click(within(sheet).getByRole("radio", { name: /Eating Out/ }));
+    await user.click(within(sheet).getByRole("button", { name: "Try again" }));
+
+    expect(await within(sheet).findByText(/From the receipt/)).toBeInTheDocument();
+    expect(within(sheet).getByRole("radio", { name: /Groceries/ })).toBeChecked();
   });
 
   it("without the factory there is no Photo the receipt", async () => {
