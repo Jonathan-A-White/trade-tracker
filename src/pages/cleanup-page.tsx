@@ -16,6 +16,7 @@ import type { CheckImage, YnabCategory, YnabPayeeRule, YnabRestore } from "@/con
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
 import { PageHeader } from "@/components/layout/page-header";
 import { UndoNotice } from "@/components/undo-notice";
+import { useAskInTurn, type AskOne } from "@/hooks/use-ask-in-turn";
 import { useUndo } from "@/hooks/use-undo";
 import { db } from "@/db/database";
 import { CheckImageRepository } from "@/db/repositories/check-image-repository";
@@ -565,42 +566,25 @@ export default function CleanupPage() {
   // a payee nothing else knows holds Stuff I Forgot to Budget For and is asked of the AI, one at a time; its answer replaces that
   // unsure and unticked, and never names Food or Household for a payee not seen there before
   const needing = useMemo(() => groups.filter((g) => g.items.some((i) => !i.fixedLabel && i.open)).map((g) => g.payee), [groups]);
-  const needKey = needing.join("\u0000");
-  useEffect(() => {
-    if (!suggest || needKey === "" || categories.length === 0) return;
-    let cancelled = false;
-    const run = new AbortController();
-    void (async () => {
-      for (const payee of needKey.split("\u0000")) {
-        if (cancelled) return;
-        if (asked.current.has(payee)) continue;
-        asked.current.add(payee);
-        const key = payee.trim().toLowerCase();
-        const amount = Math.abs(items.find((i) => i.payee === payee)?.amount ?? 0);
-        const deadline = setTimeout(() => run.abort(), suggestTimeoutMs);
-        try {
+  const askCategory: AskOne | null =
+    suggest && categories.length > 0
+      ? async (payee, signal) => {
+          const key = payee.trim().toLowerCase();
+          const amount = Math.abs(items.find((i) => i.payee === payee)?.amount ?? 0);
           const spending = categories.filter((c) => !isInflowCategory(c));
           const tally = tallyFor(payee, readTally(), spending);
-          const answer = await suggest(buildRequest({ merchant: payee, amount }, spending, readHistory(payee), undefined, tally), run.signal);
+          // the AI is only a help: a failure leaves the group as it is until he chooses a category
+          const answer = await suggest(buildRequest({ merchant: payee, amount }, spending, readHistory(payee), undefined, tally), signal);
           const seen = new Set(items.find((i) => i.payee === payee)?.seen ?? []);
           const found = resolveSuggestion(answer, spending, amount, seen);
-          if (found && "categoryId" in found && !cancelled) {
-            setItems((all) => all.map((i) => (i.key === key && !i.fixedLabel && i.open ? { ...i, categoryId: found.categoryId, why: found.why, open: false } : i)));
-          }
-        } catch {
-          // the AI is only a help: the group stays without a category until he chooses one
-        } finally {
-          clearTimeout(deadline);
+          return () => {
+            if (found && "categoryId" in found) {
+              setItems((all) => all.map((i) => (i.key === key && !i.fixedLabel && i.open ? { ...i, categoryId: found.categoryId, why: found.why, open: false } : i)));
+            }
+          };
         }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      run.abort();
-    };
-    // `items` is read for the amount and the categories seen only, once per payee
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needKey, suggest, suggestTimeoutMs, categories]);
+      : null;
+  useAskInTurn(needing, askCategory, { asked, timeoutMs: suggestTimeoutMs });
 
   const change = useCallback((match: (i: CleanupItem) => boolean, patch: Partial<CleanupItem>) => {
     setItems((all) => all.map((i) => (match(i) ? { ...i, ...patch } : i)));
@@ -637,18 +621,20 @@ export default function CleanupPage() {
     const kept = await repo.put(item.id, image);
     if (!readCheck) return note(item.id, null);
     note(item.id, "Reading the image…");
+    // a read that ends after another image took this one's place (replaced, or put back by Undo) writes nothing: the card's note is that one's
+    const onCard = async () => (await repo.get(item.id))?.addedAt === kept.addedAt;
     const run = new AbortController();
     const deadline = setTimeout(() => run.abort(), checkTimeoutMs);
     try {
       const request = { check: item.payee, date: item.date, amount: Math.abs(item.amount), categories: categories.filter((c) => !isInflowCategory(c)).slice(0, 150).map((c) => ({ name: c.name.slice(0, 60) })) };
       const answer = await readCheck(request, image, run.signal);
-      // the image was put back by Undo while the mill was reading: the read is of an image no longer on the card
-      if ((await repo.get(item.id))?.addedAt !== kept.addedAt) return note(item.id, null);
       await repo.setRead(item.id, kept.addedAt, answer);
+      if (!(await onCard())) return;
       const read = resolveCheckRead(answer, categories);
       if (read) setItems((all) => all.map((i) => (i.id === item.id ? applyCheckRead(i, read) : i)));
       note(item.id, read ? null : "The image was read, but it said nothing to go by.");
     } catch (err) {
+      if (!(await onCard())) return;
       const why = run.signal.aborted ? "The factory took too long." : err instanceof Error && err.message ? err.message : "The factory did not answer.";
       note(item.id, `The image is kept, but it could not be read: ${why}`);
     } finally {
