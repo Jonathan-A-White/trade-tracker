@@ -25,7 +25,7 @@
     "react-router": "^7.13.1",
     "recharts": "^2.15.4",
     "tailwindcss": "^4.2.1",
-    "voice-kit": "github:Jonathan-A-White/voice-kit#ecf3247cb45a4efadba7005b2dd63bbb7e2d9c5c"
+    "voice-kit": "github:Jonathan-A-White/voice-kit#202b8f27e33f134a4d0c1688285a98ff59e0f410"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.4",
