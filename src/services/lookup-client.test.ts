@@ -1,7 +1,7 @@
 import { vault } from "bsv-kit/bsv";
 import { db } from "@/db/database";
-import { ItemRepository } from "@/db/repositories/item-repository";
-import { TripItemRepository } from "@/db/repositories/trip-item-repository";
+import type { Item, TripItem } from "@/contracts/types";
+import { calculateLineTotal } from "@/core/pricing";
 import { TripRepository } from "@/db/repositories/trip-repository";
 import { buildReceiptRequest, reconcileReceipt } from "./receipt-reconcile";
 import { currentReceiptClient, makeLookupClient } from "./lookup-client";
@@ -29,32 +29,47 @@ const TJ_NAMES = [
 ];
 
 /**
- * A Trader Joe's trip of `count` lines, names up to 40 characters, UUID line ids. Seeding is CPU work
- * (about 9 to 12 s for 300 lines at host load 9 to 14), not a clock: these tests take the shared test
- * timeout from the preset (40 s) rather than a hand-set 20 s under it, and none is a timing test.
+ * A Trader Joe's trip of `count` lines, names up to 40 characters, UUID line ids. Written in bulk: adding
+ * 300 lines one by one through the repository re-read the whole trip on every line and, on a loaded host,
+ * passed the shared test timeout.
  */
 async function seedTrip(count: number) {
   await Promise.all(db.tables.map((table) => table.clear()));
   const now = Date.now();
   await db.stores.put({ id: "s1", name: "Trader Joe's", createdAt: now, updatedAt: now });
   const trip = await new TripRepository().create({ storeId: "s1", startedAt: now });
+  const items: Item[] = [];
+  const lines: TripItem[] = [];
   for (let i = 0; i < count; i++) {
-    const item = await new ItemRepository().create({
+    const item: Item = {
+      id: crypto.randomUUID(),
       barcode: `0000${String(i).padStart(8, "0")}`,
       name: `${TJ_NAMES[i % TJ_NAMES.length]}`.slice(0, 40),
       currentPrice: 3.49 + i,
       unitType: i % 9 === 0 ? "per_lb" : "each",
-    });
-    await new TripItemRepository().addToTrip({
+      createdAt: now,
+      updatedAt: now,
+    };
+    const price = 3.49 + i;
+    const quantity = 1 + (i % 3);
+    const weightLbs = i % 9 === 0 ? 1.12 : undefined;
+    items.push(item);
+    lines.push({
+      id: crypto.randomUUID(),
       tripId: trip.id,
       itemId: item.id,
-      price: 3.49 + i,
-      quantity: 1 + (i % 3),
-      weightLbs: i % 9 === 0 ? 1.12 : undefined,
+      price,
+      quantity,
+      weightLbs,
+      lineTotal: calculateLineTotal(price, quantity, weightLbs),
+      // one millisecond apart, so the request's lines keep the order they were written in
+      addedAt: now + i,
       onSale: i % 4 === 0,
       bottleDeposit: i % 5 === 0 ? 0.05 : undefined,
     });
   }
+  await db.items.bulkAdd(items);
+  await db.tripItems.bulkAdd(lines);
   return trip;
 }
 
