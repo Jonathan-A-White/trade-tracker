@@ -10,7 +10,7 @@ export const PUSH_MESSAGE = "tradetracker-alert-push";
 
 /**
  * The longest either handler keeps the worker busy. While an event is open the browser holds a new build's worker back, so his
- * update tap cannot take (mw-mr4xgrw.101). The browser goes on with what was asked. PROVISIONAL.
+ * update tap cannot take (mw-mr4xgrw.101). The browser goes on with what was asked.
  */
 export const EVENT_PATIENCE_MS = 5000;
 
