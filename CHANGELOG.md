@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.165
+_2026-12-23_
+- Fixed: Tapping the word Price, Qty or Weight beside the small editor on a trip line now puts the cursor in its box.
+
 ## 0.1.164
 _2026-12-23_
 - Fixed: A slow Done or receipt reading no longer closes the charge you have open or replaces the category you picked while waiting.
