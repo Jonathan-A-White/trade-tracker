@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.164
+_2026-12-23_
+- Fixed: A slow Done or receipt reading no longer closes the charge you have open or replaces the category you picked while waiting.
+
 ## 0.1.163
 _2026-12-23_
 - Fixed: Tapping the words over a barcode box now puts the cursor in it, and a screen reader now names that box and the quantity buttons.
