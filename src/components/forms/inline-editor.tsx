@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { FormEvent } from "react";
 
 interface InlineEditorProps {
@@ -16,6 +16,7 @@ export function InlineEditor({
   onCancel,
   inputType = "currency",
 }: InlineEditorProps) {
+  const inputId = useId();
   const [localValue, setLocalValue] = useState(String(value));
 
   function getStep() {
@@ -43,10 +44,11 @@ export function InlineEditor({
 
   return (
     <form onSubmit={handleSubmit} className="flex items-center gap-2">
-      <label className="text-sm font-medium text-gray-700 dark:text-gray-300 shrink-0">
+      <label htmlFor={inputId} className="text-sm font-medium text-gray-700 dark:text-gray-300 shrink-0">
         {label}
       </label>
       <input
+        id={inputId}
         type="number"
         step={getStep()}
         value={localValue}

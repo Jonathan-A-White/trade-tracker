@@ -29,4 +29,17 @@ describe("InlineEditor", () => {
 
     expect(onSave).toHaveBeenCalledWith(3);
   });
+
+  it("names the box from its word, and tapping the word focuses it", async () => {
+    const user = userEvent.setup();
+    render(<InlineEditor label="Price" value={1} onSave={() => {}} onCancel={() => {}} />);
+
+    const input = screen.getByLabelText("Price");
+    // The box takes focus on its own when it opens, so leave it first.
+    input.blur();
+    expect(input).not.toHaveFocus();
+    await user.click(screen.getByText("Price"));
+
+    expect(input).toHaveFocus();
+  });
 });
