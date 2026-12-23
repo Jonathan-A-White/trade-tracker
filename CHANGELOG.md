@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.169
+_2026-12-23_
+- Fixed: A charge you are saving is no longer listed under Sorted today with the other person's name.
+
 ## 0.1.168
 _2026-12-23_
 - Fixed: Clean up no longer changes a category you have picked or ticked when a check picture or a suggestion answers late.
