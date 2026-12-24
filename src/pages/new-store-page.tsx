@@ -1,10 +1,12 @@
 import { useNavigate } from "react-router";
+import { useAlive } from "pwa-kit/alive";
 import { PageHeader } from "@/components/layout/page-header";
 import { StoreForm } from "@/components/forms/store-form";
 import { StoreRepository } from "@/db/repositories/store-repository";
 
 export function NewStorePage() {
   const navigate = useNavigate();
+  const alive = useAlive();
   const storeRepo = new StoreRepository();
 
   async function handleSubmit(values: { name: string; city: string; state: string; notes: string }) {
@@ -14,7 +16,7 @@ export function NewStorePage() {
       state: values.state || undefined,
       notes: values.notes || undefined,
     });
-    navigate("/stores");
+    if (alive()) navigate("/stores");
   }
 
   return (

@@ -1,5 +1,6 @@
 import { useState, useMemo, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router";
+import { useAlive } from "pwa-kit/alive";
 import { db } from "@/db/database";
 import type { Item, UnitType } from "@/contracts/types";
 import { TripRepository } from "@/db/repositories/trip-repository";
@@ -40,6 +41,7 @@ const REPLACED = "trip";
 export default function TripDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const alive = useAlive();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [fixingItem, setFixingItem] = useState<{
     itemId: string;
@@ -575,7 +577,7 @@ export default function TripDetailPage() {
                 </button>
                 <button
                   onClick={async () => {
-                    if (id && (await tryDelete(() => tripRepo.delete(id), DELETE_FAILED))) {
+                    if (id && (await tryDelete(() => tripRepo.delete(id), DELETE_FAILED)) && alive()) {
                       navigate("/trips/history", { replace: true });
                     }
                   }}

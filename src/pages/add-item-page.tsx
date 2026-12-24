@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useAlive } from "pwa-kit/alive";
 import { useLiveQuery } from "dexie-react-hooks";
 
 import type { Item, UnitType } from "@/contracts/types";
@@ -15,6 +16,7 @@ const itemRepo = new ItemRepository();
 
 export default function AddItemPage() {
   const navigate = useNavigate();
+  const alive = useAlive();
   const { id: tripIdParam } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const barcodeFromScanner = searchParams.get("barcode") ?? "";
@@ -72,7 +74,7 @@ export default function AddItemPage() {
       });
 
       setQuantityPrompt(null);
-      navigate(returnPath);
+      if (alive()) navigate(returnPath);
     } catch (err) {
       console.error("Failed to add item to trip:", err);
       alert("Failed to add item. Please try again.");
@@ -80,7 +82,7 @@ export default function AddItemPage() {
       savingRef.current = false;
       setAddingItemId(null);
     }
-  }, [quantityPrompt, navigate, resolveTargetTrip, returnPath]);
+  }, [quantityPrompt, navigate, resolveTargetTrip, returnPath, alive]);
 
   const handleCreateNewItem = useCallback(
     async (values: {

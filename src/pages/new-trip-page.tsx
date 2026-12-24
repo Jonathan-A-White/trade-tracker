@@ -1,6 +1,7 @@
 import { useState, useCallback } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useNavigate } from "react-router";
+import { useAlive } from "pwa-kit/alive";
 import { db } from "@/db/database";
 import { TripRepository } from "@/db/repositories/trip-repository";
 import { StoreRepository } from "@/db/repositories/store-repository";
@@ -13,6 +14,7 @@ const storeRepo = new StoreRepository();
 
 export default function NewTripPage() {
   const navigate = useNavigate();
+  const alive = useAlive();
   const [showStoreForm, setShowStoreForm] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingStoreId, setPendingStoreId] = useState<string | null>(null);
@@ -27,9 +29,9 @@ export default function NewTripPage() {
   const startTrip = useCallback(
     async (storeId: string, budget?: number) => {
       await tripRepo.create({ storeId, startedAt: Date.now(), budget });
-      navigate("/trips/active");
+      if (alive()) navigate("/trips/active");
     },
-    [navigate],
+    [navigate, alive],
   );
 
   const handleStoreSelect = useCallback(

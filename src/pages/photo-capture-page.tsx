@@ -83,7 +83,8 @@ export default function PhotoCapturePage() {
       };
       try {
         await write();
-        navigate(priceOnlyItemId ? backTo : `${basePath}/scan`, { replace: true });
+        // he may have left the camera while it saved: stay on the page he went to
+        if (alive()) navigate(priceOnlyItemId ? backTo : `${basePath}/scan`, { replace: true });
       } catch (err) {
         console.error("Failed to save the photos:", err);
         savingRef.current = false;
