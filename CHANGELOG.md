@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.183
+_2026-12-24_
+- Fixed: While a charge is being saved on the Sort sheet, its category, split, memo and account can no longer be changed.
+
 ## 0.1.182
 _2026-12-24_
 - Fixed: If your connection drops while you are sorting a charge, Trade Tracker no longer says the other person sorted it.
