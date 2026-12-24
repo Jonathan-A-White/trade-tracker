@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.184
+_2026-12-24_
+- Fixed: Closing the app just as you tap Done on a card payment already entered as a transfer no longer credits someone else with sorting it.
+
 ## 0.1.183
 _2026-12-24_
 - Fixed: While a charge is being saved on the Sort sheet, its category, split, memo and account can no longer be changed.
