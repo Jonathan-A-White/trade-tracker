@@ -1,6 +1,7 @@
 import { Blob } from "node:buffer";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import Dexie from "dexie";
 import { MemoryRouter, Route, Routes } from "react-router";
 import type { GristAnswer, Photo } from "@/factory/mill";
 import TripDetailPage from "./trip-detail-page";
@@ -204,6 +205,44 @@ describe("A completed trip: Photograph receipt", () => {
 
     await waitFor(() => expect(actualTotalText()).toHaveTextContent("$6.49"));
     expect((await db.trips.get(trip.id))?.actualTotal).toBe(6.49);
+  });
+
+  it("says so when saving the receipt's total is refused, and 'Save the total' saves the same one (mw-mr4xgrw.132)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const full = () => new Error("QuotaExceededError");
+    const setTotal = vi.spyOn(TripRepository.prototype, "setActualTotal").mockRejectedValueOnce(full());
+    // the runner writes a finished trip's total too: a full phone refuses that one as well
+    const update = db.trips.update.bind(db.trips);
+    let refused = false;
+    vi.spyOn(db.trips, "update").mockImplementation((key, changes) => {
+      if (!refused && "actualTotal" in (changes as object)) {
+        refused = true;
+        return Dexie.Promise.reject(full());
+      }
+      return update(key, changes);
+    });
+    const { trip, lines } = await seedCompletedTrip();
+    factory.client = fakeClient(() => answered(receipt([{ tripItemId: lines.Milk, price: 3.99, text: "MILK" }], 6.49))).client;
+    const user = userEvent.setup();
+    await renderPage(trip.id);
+
+    await takeOnePhoto(user);
+    await user.click(screen.getByRole("button", { name: "Send receipt" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The receipt's total was not saved.");
+    const again = screen.getByRole("button", { name: "Save the total" });
+    await waitFor(() => expect(refused).toBe(true));
+    expect(actualTotalText()).toHaveTextContent("--");
+
+    await user.click(again);
+    await waitFor(() => expect(actualTotalText()).toHaveTextContent("$6.49"));
+    expect(setTotal.mock.calls).toEqual([
+      [trip.id, 6.49],
+      [trip.id, 6.49],
+    ]);
+    expect(screen.queryByText("The receipt's total was not saved.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save the total" })).not.toBeInTheDocument();
+    vi.restoreAllMocks();
   });
 
   it("a receipt that shows no total leaves the Actual Total as it was", async () => {
