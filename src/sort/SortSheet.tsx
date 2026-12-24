@@ -541,6 +541,8 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
   const shortLines = strict ? [] : shortNames.map((n) => `${n.name} will be short by ${n.lack}`);
   // Done or Try again elsewhere (this sheet closed and opened again meanwhile) is writing this charge
   const savingElsewhere = !saving && family.holding(alert.id) !== null;
+  // what Done writes was read at the tap: until it ends, nothing it is made of can be changed
+  const sending = saving || savingElsewhere;
   const reason = !ynabOn
     ? null
     : savingElsewhere
@@ -572,7 +574,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
             : shortReason;
   // a card the book does not map is asked its account in the footer, beside the line that says why Done is off, where no scrolling hides it
   const askAccount = ynabOn && !cardAccount && !heldMode;
-  const canDone = ynabOn && (heldMode || (!!family.writer && !!account)) && ready && !shortReason && !saving && !savingElsewhere;
+  const canDone = ynabOn && (heldMode || (!!family.writer && !!account)) && ready && !shortReason && !sending;
 
   function inputFor(accountId: string): YnabTransactionInput {
     return {
@@ -656,9 +658,10 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
           </label>
           <select
             id={accountId}
+            disabled={sending}
             value={chosenAccount}
             onChange={(e) => setChosenAccount(e.target.value)}
-            className="min-h-12 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 text-base text-gray-900 dark:text-gray-100"
+            className="min-h-12 w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 text-base text-gray-900 dark:text-gray-100 disabled:opacity-50"
           >
             <option value="">Choose the account</option>
             {accounts.map((a) => (
@@ -729,7 +732,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
             Keep
           </button>
         )}
-        <button type="button" disabled={saving || savingElsewhere} onClick={guard(() => setDropping(true))} className={`${SECONDARY} disabled:opacity-50`}>
+        <button type="button" disabled={sending} onClick={guard(() => setDropping(true))} className={`${SECONDARY} disabled:opacity-50`}>
           Drop
         </button>
       </div>
@@ -777,7 +780,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
       {!ynabOn ? (
         <p className="mt-4 text-base text-gray-700 dark:text-gray-300">Connect YNAB under Settings to sort a charge into a category.</p>
       ) : (
-        <div className="mt-4 space-y-4">
+        <fieldset disabled={sending} className="mt-4 min-w-0 space-y-4 disabled:opacity-60">
           {transferMode && offer && (
             <div className="space-y-3">
               <div role="status" className="rounded-lg bg-blue-50 dark:bg-blue-950 px-3 py-2 text-sm text-gray-800 dark:text-gray-100">
@@ -972,7 +975,8 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
                 {memo.length} of {MEMO_MAX}
               </span>
             </div>
-            <MicRow name="Memo" value={memo} onChange={setMemo} maxLength={MEMO_MAX}>
+            {/* words a mic hold is still bringing in are left out too: the box keeps what was sent */}
+            <MicRow name="Memo" value={memo} onChange={sending ? () => {} : setMemo} maxLength={MEMO_MAX} disabled={sending}>
               <input
                 id={memoId}
                 autoComplete="off"
@@ -983,7 +987,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
               />
             </MicRow>
           </div>
-        </div>
+        </fieldset>
       )}
     </Sheet>
   );
