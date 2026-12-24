@@ -238,10 +238,11 @@ export interface FamilyFeed {
   receiptTimeoutMs: number;
   /**
    * Takes the charge before it is written (the feed's `take`; not asked for one this phone is known to have taken). `write` is kept
-   * on the phone before the claim goes out, also when there is nothing to write (its `input` null). Call `release` when the write has ended, made or kept as failed: until then the charge
-   * is in hand, and a feed read that finds a charge this phone may have taken gone names nobody. `lookFirst`: the claim did not
-   * come back 'claimed' (refused, unanswered), or it is this phone's earlier unanswered one that took the charge, so another phone
-   * may have written it: the write must look in YNAB for its marker before it makes one.
+   * on the phone before the claim goes out, also when there is nothing to write (its `input` null). Call `release` when the write
+   * has ended, made or kept as failed: until then the charge is in hand, and a feed read that finds a charge this phone may have
+   * taken gone names nobody. `lookFirst`: the claim did not come back 'claimed' (refused, unanswered), or it is this phone's
+   * earlier unanswered one that took the charge, so another phone may have written it: the write must look in YNAB for its marker
+   * before it makes one.
    */
   takeCharge: (alert: FamilyAlert, write: KeptWrite) => Promise<{ taken: "claimed" | "gone" | "unreached"; lookFirst: boolean; release: () => void }>;
   /** whether this run of the app is taking or writing the charge now: 'theirs' when the claim failed, so another phone may take it */
