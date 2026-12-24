@@ -7,7 +7,7 @@ import { CategoryAutocomplete } from "./category-autocomplete";
 import { ScannerViewfinder } from "../scanner/scanner-viewfinder";
 import { FormDoor } from "@/tutor/form-door";
 import { SaveError } from "@/components/feedback/save-error";
-import { SAVE_FAILED, useSave } from "@/hooks/use-save";
+import { SAVE_FAILED, saveFailedWords, useSave } from "@/hooks/use-save";
 import {
   ITEM_FORM,
   itemSaveCommand,
@@ -55,7 +55,16 @@ export function ItemForm({
 
   /** The tutor's Send says it saved unless this throws. */
   async function sendForTutor(values: ItemFormValues) {
-    if (!(await save(() => onSubmit(values)))) throw new Error(SAVE_FAILED);
+    let why = SAVE_FAILED;
+    const saved = await save(async () => {
+      try {
+        await onSubmit(values);
+      } catch (err) {
+        why = saveFailedWords(err);
+        throw err;
+      }
+    });
+    if (!saved) throw new Error(why);
   }
 
   /** The tutor's value for a field; false when the field cannot take it. */

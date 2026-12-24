@@ -1,9 +1,15 @@
 import { useCallback, useState } from "react";
+import { BarcodeUsedError } from "@/db/repositories/item-repository";
 
 export const SAVE_FAILED = "Not saved. Please try again.";
 export const DELETE_FAILED = "Not deleted. Please try again.";
 export const REMOVE_FAILED = "Not removed. Please try again.";
 export const PUT_BACK_FAILED = "Not put back. Please try again.";
+
+/** The words for a refused write: a refusal that says why is said as it is, any other as `failed`. */
+export function saveFailedWords(err: unknown, failed: string = SAVE_FAILED): string {
+  return err instanceof BarcodeUsedError ? err.message : failed;
+}
 
 /**
  * A write to the phone's database that can be refused (storage full, the database closed by the phone). `save` runs it and resolves
@@ -20,7 +26,7 @@ export function useSave() {
       return true;
     } catch (err) {
       console.error(failed, err);
-      setError(failed);
+      setError(saveFailedWords(err, failed));
       return false;
     }
   }, []);
