@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.187
+_2026-12-24_
+- Fixed: You can now save more than one item that has no barcode.
+
 ## 0.1.185
 _2026-12-24_
 - Fixed: When two phones sort the same charge into different YNAB accounts, it is now entered only once.
