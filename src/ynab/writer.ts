@@ -44,8 +44,11 @@ export interface YnabWriterOptions {
 export interface YnabWriter {
   /** Starts sending what is queued; answers the call that stops it. */
   start(): () => void;
-  /** Queues a transaction to be entered in YNAB; answers its local id (the marker 'TT:<id>' in YNAB's memo). */
-  create(input: YnabTransactionInput, options?: { localId?: string }): Promise<string>;
+  /**
+   * Queues a transaction to be entered in YNAB; answers its local id (the marker 'TT:<id>' in YNAB's memo). `lookFirst`: it may have
+   * been entered already under this id (by another phone), so the send looks for the marker before it posts.
+   */
+  create(input: YnabTransactionInput, options?: { localId?: string; lookFirst?: boolean }): Promise<string>;
   /** Queues a change to a transaction entered earlier. */
   update(localId: string, input: YnabTransactionInput): Promise<void>;
   /** Queues the deletion of a transaction entered earlier. */
@@ -316,6 +319,8 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
     },
     async create(input, createOptions = {}) {
       const localId = createOptions.localId ?? crypto.randomUUID();
+      // a link marked started is what makes the send look for its marker first
+      if (createOptions.lookFirst && !(await repo.getLink(localId))) await repo.markStarted(localId);
       await outbox.enqueue({ kind: "create", localId, transaction: input }, { clientId: localId });
       return localId;
     },

@@ -32,14 +32,16 @@ export interface AlertsFeed {
   claim: (id: string) => Promise<void>;
   /**
    * Asks the backend for the alert before it is sorted, with a short deadline: 'claimed' (this phone has it), 'gone'
-   * (another phone claimed it first; the feed is read again) or 'unreached' (nothing changed; sort it anyway).
+   * (another phone claimed it first; the feed is read again), 'unreached' (the claim failed: nothing changed; sort it anyway) or
+   * 'unanswered' (no answer by the deadline: the claim may still have taken it; sort it anyway). An answer that comes after that
+   * is told to `late`: true when this claim took the alert.
    */
-  take: (id: string) => Promise<TakeResult>;
+  take: (id: string, late?: (claimed: boolean) => void) => Promise<TakeResult>;
   /** drops an alert from this phone's list (and its notification), asking the backend nothing */
   forget: (id: string) => void;
 }
 
-export type TakeResult = "claimed" | "gone" | "unreached";
+export type TakeResult = "claimed" | "gone" | "unreached" | "unanswered";
 
 /** How long Done waits to hear whether another phone took the charge first; past it the charge is sorted offline. */
 export const TAKE_TIMEOUT_MS = 4_000;
@@ -49,6 +51,8 @@ export interface UseAlertsOptions {
   timing?: LaunchTiming;
   /** told of the alerts that were in the last list and are not in this one (claimed by another phone) */
   onGone?: (gone: FamilyAlert[]) => void;
+  /** told of the alerts in each list the backend gave */
+  onRead?: (alerts: FamilyAlert[]) => void;
 }
 
 function readList<T>(key: string, valid: (v: unknown) => v is T): T[] | null {
@@ -94,8 +98,10 @@ export function useAlerts(client: AlertsClient | null, options: UseAlertsOptions
   const [error, setError] = useState<string | null>(null);
   const [wake, setWake] = useState(0);
   const onGone = useRef(options.onGone);
+  const onRead = useRef(options.onRead);
   useEffect(() => {
     onGone.current = options.onGone;
+    onRead.current = options.onRead;
   });
   const last = useRef<FamilyAlert[] | null>(alerts);
 
@@ -142,6 +148,7 @@ export function useAlerts(client: AlertsClient | null, options: UseAlertsOptions
         if (!current) return;
         const stillPending = new Set(pendingClaims());
         const fresh = page.alerts.filter((a) => !stillPending.has(a.id)).sort((a, b) => a.seq - b.seq);
+        onRead.current?.(fresh);
         const before = last.current;
         if (before) {
           const now = new Set(fresh.map((a) => a.id));
@@ -211,13 +218,17 @@ export function useAlerts(client: AlertsClient | null, options: UseAlertsOptions
   );
 
   const take = useCallback(
-    async (id: string): Promise<TakeResult> => {
+    async (id: string, late?: (claimed: boolean) => void): Promise<TakeResult> => {
       if (!client) return "unreached";
+      const answer = client.claim(id);
       let claimed: boolean;
       try {
-        claimed = await openWithin(() => client.claim(id), { slowAfterMs: TAKE_TIMEOUT_MS, tryAgainAfterMs: TAKE_TIMEOUT_MS, timeoutMs: TAKE_TIMEOUT_MS });
-      } catch {
-        return "unreached";
+        claimed = await openWithin(() => answer, { slowAfterMs: TAKE_TIMEOUT_MS, tryAgainAfterMs: TAKE_TIMEOUT_MS, timeoutMs: TAKE_TIMEOUT_MS });
+      } catch (err) {
+        if (!(err instanceof LaunchTimeout)) return "unreached";
+        // a claim that fails after the deadline still says nothing of whether it landed
+        void answer.then(late, () => {});
+        return "unanswered";
       }
       if (claimed) return "claimed";
       refresh();

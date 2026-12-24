@@ -538,6 +538,17 @@ describe("the YNAB writer: a create whose answer is lost", () => {
     expect(await repo.ynabIdOf(localId)).toBe("landed");
   });
 
+  it("lookFirst: a charge another phone already entered under the same id is found by its marker, not posted again (mw-mr4xgrw.104)", async () => {
+    await setup();
+    const localId = "alert-1";
+    ynab.transactions.push({ id: "theirs", account_id: "a1", date: "2026-10-30", amount: -42370, memo: `TT:${localId}` });
+    await writer.create(entry, { localId, lookFirst: true });
+    await writer.settled();
+    expect(posts()).toHaveLength(0);
+    expect(ynab.transactions).toHaveLength(1);
+    expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe("theirs");
+  });
+
   it("posts when the recheck finds nothing (the first try never landed)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     await setup();
