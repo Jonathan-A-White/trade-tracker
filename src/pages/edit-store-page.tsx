@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router";
+import { useAlive } from "pwa-kit/alive";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/db/database";
 import { PageHeader } from "@/components/layout/page-header";
@@ -11,6 +12,7 @@ import { DELETE_FAILED, useSave } from "@/hooks/use-save";
 export function EditStorePage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const alive = useAlive();
   const storeRepo = new StoreRepository();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const { save: tryDelete, error: deleteError, clearError: clearDeleteError } = useSave();
@@ -28,12 +30,12 @@ export function EditStorePage() {
       state: values.state || undefined,
       notes: values.notes || undefined,
     });
-    navigate("/stores");
+    if (alive()) navigate("/stores");
   }
 
   async function handleDelete() {
     if (!id) return;
-    if (await tryDelete(() => storeRepo.delete(id), DELETE_FAILED)) navigate("/stores");
+    if ((await tryDelete(() => storeRepo.delete(id), DELETE_FAILED)) && alive()) navigate("/stores");
   }
 
   if (store === undefined) {

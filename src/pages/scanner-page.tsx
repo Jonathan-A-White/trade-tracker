@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from "react";
 import { useNavigate, useParams } from "react-router";
+import { useAlive } from "pwa-kit/alive";
 import { db } from "@/db/database";
 import type { Item } from "@/contracts/types";
 import { TripItemRepository } from "@/db/repositories/trip-item-repository";
@@ -10,6 +11,7 @@ const tripItemRepo = new TripItemRepository();
 
 export default function ScannerPage() {
   const navigate = useNavigate();
+  const alive = useAlive();
   // on an ended trip's Edit page the route names the trip; on the live trip it does not
   const { id: tripIdParam } = useParams<{ id: string }>();
   const basePath = tripIdParam ? `/trips/${tripIdParam}/edit` : "/trips/active";
@@ -28,11 +30,11 @@ export default function ScannerPage() {
       const item = await db.items.where("barcode").equals(barcode).first();
       if (item) {
         setFoundItem(item);
-      } else {
+      } else if (alive()) {
         navigate(`${basePath}/photo?barcode=${encodeURIComponent(barcode)}`);
       }
     },
-    [foundItem, navigate, basePath],
+    [foundItem, navigate, basePath, alive],
   );
 
   const handleAddToTrip = useCallback(async () => {

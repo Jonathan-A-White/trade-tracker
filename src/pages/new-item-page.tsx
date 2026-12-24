@@ -1,4 +1,5 @@
 import { useNavigate, useSearchParams } from "react-router";
+import { useAlive } from "pwa-kit/alive";
 import { PageHeader } from "@/components/layout/page-header";
 import { ItemForm } from "@/components/forms/item-form";
 import { ItemRepository } from "@/db/repositories/item-repository";
@@ -6,6 +7,7 @@ import type { UnitType } from "@/contracts/types";
 
 export function NewItemPage() {
   const navigate = useNavigate();
+  const alive = useAlive();
   const [searchParams] = useSearchParams();
   const barcodeFromUrl = searchParams.get("barcode") ?? "";
   const itemRepo = new ItemRepository();
@@ -24,7 +26,7 @@ export function NewItemPage() {
       unitType: values.unitType as UnitType,
       category: values.category || undefined,
     });
-    navigate("/items");
+    if (alive()) navigate("/items");
   }
 
   return (

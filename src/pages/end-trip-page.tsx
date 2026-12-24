@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback, useRef } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useNavigate } from "react-router";
+import { useAlive } from "pwa-kit/alive";
 import { TripRepository } from "@/db/repositories/trip-repository";
 import { PageHeader } from "@/components/layout/page-header";
 import { PendingLineRow } from "@/components/data-display/pending-line-row";
@@ -15,6 +16,7 @@ const tripRepo = new TripRepository();
 
 export default function EndTripPage() {
   const navigate = useNavigate();
+  const alive = useAlive();
   const [typedTotal, setReceiptTotal] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -89,14 +91,14 @@ export default function EndTripPage() {
         trip.id,
         receiptTotal ? receiptValue : undefined,
       );
-      navigate("/");
+      if (alive()) navigate("/");
     } catch (error) {
       console.error("Failed to save trip:", error);
       setSaveError("Failed to save trip. Please try again.");
       savingRef.current = false;
       setSaving(false);
     }
-  }, [trip, receiptTotal, receiptValue, navigate]);
+  }, [trip, receiptTotal, receiptValue, navigate, alive]);
 
   if (!trip) {
     return (

@@ -1,5 +1,6 @@
 import { Fragment, useState, useCallback } from "react";
 import { useParams, useNavigate, Outlet } from "react-router";
+import { useAlive } from "pwa-kit/alive";
 import { TripRepository } from "@/db/repositories/trip-repository";
 import { TripItemRepository } from "@/db/repositories/trip-item-repository";
 import { PendingLookupRepository, type DiscardedLookup } from "@/db/repositories/pending-lookup-repository";
@@ -22,6 +23,7 @@ const DISCARDED = "photo";
 export default function TripEditPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const alive = useAlive();
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editField, setEditField] = useState<"price" | "quantity" | null>(null);
@@ -132,8 +134,8 @@ export default function TripEditPage() {
       await tripRepo.updateSubtotal(id, subtotal);
     });
     setSaving(false);
-    if (saved) navigate(`/trips/${id}`);
-  }, [id, saving, navigate, trySave]);
+    if (saved && alive()) navigate(`/trips/${id}`);
+  }, [id, saving, navigate, trySave, alive]);
 
   if (!trip) {
     return (
