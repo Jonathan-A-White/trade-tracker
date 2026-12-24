@@ -169,16 +169,14 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
         if (link?.ynabId) return;
         const wire = toWire(write.transaction, write.localId);
         if (link) {
-          // an earlier try may have landed without our hearing: look for it by its marker before posting again
+          // an earlier try may have landed without our hearing, or another phone entered it: look for it by its marker before posting again.
+          // The marker names this one charge, so whatever carries it is the charge, on any account and for any amount
           const marker = ` TT:${write.localId}`;
-          const found = (await client.transactionsSince(budgetId, write.transaction.date, call)).find(
-            (t) =>
-              t.account_id === wire.account_id &&
-              t.amount === wire.amount &&
-              typeof t.id === "string" &&
-              !t.deleted &&
-              ((t.memo ?? "").endsWith(marker) || t.memo === `TT:${write.localId}`),
+          const marked = (await client.transactionsSince(budgetId, write.transaction.date, call)).filter(
+            (t) => typeof t.id === "string" && !t.deleted && ((t.memo ?? "").endsWith(marker) || t.memo === `TT:${write.localId}`),
           );
+          // a transfer may carry the memo on both its sides: the side signed like this charge is the one that was entered
+          const found = marked.find((t) => Math.sign(t.amount) === Math.sign(wire.amount)) ?? marked[0];
           if (found?.id) {
             await repo.setYnabId(write.localId, found.id, { bank: !!found.import_id });
             return;

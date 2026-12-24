@@ -549,6 +549,42 @@ describe("the YNAB writer: a create whose answer is lost", () => {
     expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe("theirs");
   });
 
+  it("a marker on another account is this charge's too: two phones filing one charge to different accounts make one entry (mw-mr4xgrw.128)", async () => {
+    await setup();
+    const localId = "alert-1";
+    // the other phone filed it to the card; this one files the same alert to checking
+    ynab.transactions.push({ id: "theirs", account_id: "a2", date: "2026-10-30", amount: -42370, memo: `Their words TT:${localId}` });
+    await writer.create(entry, { localId, lookFirst: true });
+    await writer.settled();
+    expect(posts()).toHaveLength(0);
+    expect(ynab.transactions).toHaveLength(1);
+    expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe("theirs");
+  });
+
+  it("a marker on another account and amount is still this charge's (mw-mr4xgrw.128)", async () => {
+    await setup();
+    const localId = "alert-1";
+    ynab.transactions.push({ id: "theirs", account_id: "a2", date: "2026-10-30", amount: -45000, memo: `TT:${localId}` });
+    await writer.create(entry, { localId, lookFirst: true });
+    await writer.settled();
+    expect(posts()).toHaveLength(0);
+    expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe("theirs");
+  });
+
+  it("a marker on another account: of a transfer's two sides, the one that was entered is taken, not its mirror (mw-mr4xgrw.128)", async () => {
+    await setup();
+    const localId = "alert-1";
+    // the other phone filed it as a transfer from checking to the card: YNAB holds a side in each account, both with the memo
+    ynab.transactions.push(
+      { id: "mirror", account_id: "a2", date: "2026-10-30", amount: 42370, memo: `TT:${localId}`, transfer_account_id: "a1" },
+      { id: "entered", account_id: "a1", date: "2026-10-30", amount: -42370, memo: `TT:${localId}`, transfer_account_id: "a2" },
+    );
+    await writer.create({ ...entry, accountId: "a2" }, { localId, lookFirst: true });
+    await writer.settled();
+    expect(posts()).toHaveLength(0);
+    expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe("entered");
+  });
+
   it("posts when the recheck finds nothing (the first try never landed)", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     await setup();
