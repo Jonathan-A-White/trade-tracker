@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.179
+_2026-12-24_
+- Fixed: If you leave a page while it is still saving, the app now keeps you on the page you went to instead of pulling you back.
+
 ## 0.1.178
 _2026-12-24_
 - Fixed: Tapping a charge's notification now opens it even when the app already open would not move there.
