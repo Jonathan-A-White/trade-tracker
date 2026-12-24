@@ -1,5 +1,6 @@
 import { db } from "@/db/database";
 import { countsTowardTotal } from "@/core/trip-totals";
+import { shownBarcode } from "@/services/trip-exchange-service";
 
 function escapeCsvField(field: string): string {
   if (field.includes(",") || field.includes('"') || field.includes("\n")) {
@@ -32,7 +33,7 @@ export async function exportItemsAsCsv(): Promise<string> {
 
   const rows = items.map((item) => [
     item.id,
-    item.barcode,
+    shownBarcode(item.barcode),
     item.name,
     item.currentPrice.toFixed(2),
     item.unitType,
@@ -81,7 +82,7 @@ export async function exportTripsAsCsv(): Promise<string> {
         date,
         storeName,
         item?.name ?? "Unknown Item",
-        item?.barcode ?? "",
+        shownBarcode(item?.barcode ?? ""),
         ti.quantity.toString(),
         item?.unitType ?? "each",
         ti.price.toFixed(2),

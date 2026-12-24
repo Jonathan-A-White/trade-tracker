@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useAlive } from "pwa-kit/alive";
+import { shownBarcode } from "@/services/trip-exchange-service";
 import { db } from "@/db/database";
 import { PendingLookupRepository } from "@/db/repositories/pending-lookup-repository";
 import { useFactory } from "@/contexts/factory-context";
@@ -93,7 +94,8 @@ export default function PhotoCapturePage() {
           setBusy(false);
         } else {
           // he has left the camera: the notice holds the photos until he saves or dismisses them
-          const photosWere = taken.length === 1 ? "photo of " + barcode + " was" : "photos of " + barcode + " were";
+          const what = shownBarcode(barcode) || "this item";
+          const photosWere = taken.length === 1 ? "photo of " + what + " was" : "photos of " + what + " were";
           showNotice({ message: `The ${photosWere} not saved.`, retry: write });
         }
       }
@@ -222,7 +224,7 @@ export default function PhotoCapturePage() {
           {!receiptFor && !priceOnly && step === "tag" && (
             <p className="text-sm text-white/80">Optional: Skip if the tag is not handy</p>
           )}
-          {!receiptFor && <p className="text-sm text-white/80">Barcode {barcode}</p>}
+          {!receiptFor && shownBarcode(barcode) && <p className="text-sm text-white/80">Barcode {barcode}</p>}
           {!receiptFor && door !== "licensed" && (
             <p className="mt-1 text-sm text-amber-300">
               Waiting for a licence: the lookup is kept and sent once the factory is ready.

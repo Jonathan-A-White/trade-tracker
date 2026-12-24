@@ -154,13 +154,18 @@ RULES:
 12. TAX: If the receipt marks individual lines as taxable (e.g., with a "T" flag, or a "Taxable" column), set tripItem.taxable accordingly (true = taxed, false = exempt). Omit taxable if the receipt doesn't distinguish — the app will fall back to its own classification heuristic. Do NOT include a separate tax line as a tripItem.
 13. BOTTLE DEPOSITS: If the receipt shows a per-container deposit (e.g., CT $0.05/can, "CT DEP"), attribute it to the beverage line it belongs to by setting tripItem.bottleDeposit to the total deposit for that line (e.g., 12 cans × $0.05 = 0.60). Do NOT create a separate tripItem for deposit lines, and do NOT include the deposit in tripItem.price or items.currentPrice.`;
 
-/** The placeholder barcode of an item added without one; the trip page offers to fix it later. */
+/** The placeholder barcode of an item added without one (the barcode index is unique, so two may not be empty). */
 export function newManualBarcode(): string {
   return `${MANUAL_BARCODE_PREFIX}${crypto.randomUUID()}`;
 }
 
 export function isManualBarcode(barcode: string): boolean {
   return barcode.startsWith(MANUAL_BARCODE_PREFIX);
+}
+
+/** The barcode as he reads it: a made-up one is never shown. */
+export function shownBarcode(barcode: string): string {
+  return isManualBarcode(barcode) ? "" : barcode;
 }
 
 export async function exportTripForAI(tripId: string): Promise<string> {

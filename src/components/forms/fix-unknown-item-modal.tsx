@@ -4,7 +4,7 @@ import { BarcodeInput } from "./barcode-input";
 import { MicRow } from "./mic-row";
 import { CategoryAutocomplete } from "./category-autocomplete";
 import { ScannerViewfinder } from "../scanner/scanner-viewfinder";
-import { isManualBarcode } from "@/services/trip-exchange-service";
+import { isManualBarcode, newManualBarcode } from "@/services/trip-exchange-service";
 import { barcodeUsedMessage, ItemRepository } from "@/db/repositories/item-repository";
 import { FormDoor } from "@/tutor/form-door";
 import {
@@ -14,6 +14,7 @@ import {
   unitTypeOf,
 } from "@/tutor/form-commands";
 import type { IdentifyValues } from "@/tutor/form-commands";
+import { saveFailedWords } from "@/hooks/use-save";
 
 const itemRepo = new ItemRepository();
 
@@ -72,8 +73,10 @@ export function FixUnknownItemModal({
     setError(null);
 
     const trimmedBarcode = values.barcode.trim();
+    // left empty, an item keeps the made-up barcode it already has
     const finalBarcode =
-      trimmedBarcode || `manual-${crypto.randomUUID()}`;
+      trimmedBarcode ||
+      (existingBarcode && isManualBarcode(existingBarcode) ? existingBarcode : newManualBarcode());
 
     setSubmitting(true);
     try {
@@ -97,10 +100,8 @@ export function FixUnknownItemModal({
       });
       return null;
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : "Something went wrong saving this item. Please try again.";
+      const message = saveFailedWords(err);
+      console.error(message, err);
       setError(message);
       setSubmitting(false);
       return message;

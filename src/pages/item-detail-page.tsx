@@ -9,6 +9,7 @@ import { ItemForm } from "@/components/forms/item-form";
 import { ItemRepository } from "@/db/repositories/item-repository";
 import { PendingLookupRepository, type DiscardedLookup } from "@/db/repositories/pending-lookup-repository";
 import { photoPricePath, priceLookupNote } from "@/core/photo-price";
+import { shownBarcode } from "@/services/trip-exchange-service";
 import type { UnitType } from "@/contracts/types";
 import { sendHoldText, useSendHold } from "@/factory/send-hold";
 import { UndoNotice } from "@/components/undo-notice";
@@ -245,7 +246,7 @@ export function ItemDetailPage() {
                 <div>
                   <span className="text-gray-500 dark:text-gray-400">Barcode</span>
                   <p className="font-medium text-gray-900 dark:text-gray-100 mt-0.5">
-                    {item.barcode}
+                    {shownBarcode(item.barcode) || "None"}
                   </p>
                 </div>
                 <div>

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { FixUnknownItemModal } from "./fix-unknown-item-modal";
 import { ItemForm } from "./item-form";
 import { db } from "@/db/database";
+import { SAVE_FAILED } from "@/hooks/use-save";
 
 describe("FixUnknownItemModal", () => {
   it("shows an inline error and stays open when the barcode is already used by another item", async () => {
@@ -52,7 +53,8 @@ describe("FixUnknownItemModal", () => {
     expect(screen.getByRole("button", { name: /save/i })).toBeEnabled();
   });
 
-  it("awaits onSave and shows a thrown error instead of leaving the modal stuck", async () => {
+  it("says plain words when the save fails, never the error's own text, and does not stay stuck", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
     const onSave = vi.fn().mockRejectedValue(new Error("boom"));
     const onCancel = vi.fn();
 
@@ -72,8 +74,9 @@ describe("FixUnknownItemModal", () => {
     await user.click(screen.getByRole("button", { name: /save/i }));
 
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent("boom");
+      expect(screen.getByRole("alert")).toHaveTextContent(SAVE_FAILED);
     });
+    expect(screen.queryByText(/boom/)).not.toBeInTheDocument();
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: /save/i })).toBeEnabled();
   });
@@ -112,6 +115,24 @@ describe("FixUnknownItemModal", () => {
       }),
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the made-up barcode an item has when the box is left empty", async () => {
+    const onSave = vi.fn();
+    render(
+      <FixUnknownItemModal
+        itemId="target-item"
+        currentPrice={2.49}
+        existingName="Organic coleslaw mix"
+        existingBarcode="manual-abc"
+        onSave={onSave}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    await userEvent.setup().click(screen.getByRole("button", { name: /save/i }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ barcode: "manual-abc" })));
   });
 
   it("names the Category box from its label", async () => {

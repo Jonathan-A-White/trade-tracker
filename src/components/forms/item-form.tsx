@@ -6,6 +6,7 @@ import { MicRow } from "./mic-row";
 import { CategoryAutocomplete } from "./category-autocomplete";
 import { ScannerViewfinder } from "../scanner/scanner-viewfinder";
 import { FormDoor } from "@/tutor/form-door";
+import { shownBarcode } from "@/services/trip-exchange-service";
 import { SaveError } from "@/components/feedback/save-error";
 import { SAVE_FAILED, saveFailedWords, useSave } from "@/hooks/use-save";
 import {
@@ -30,7 +31,8 @@ export function ItemForm({
   onCancel,
   submitLabel = "Save",
 }: ItemFormProps) {
-  const [barcode, setBarcode] = useState(initialValues?.barcode ?? "");
+  // an empty box for a made-up barcode: saved empty, the item keeps the one it has
+  const [barcode, setBarcode] = useState(shownBarcode(initialValues?.barcode ?? ""));
   const [name, setName] = useState(initialValues?.name ?? "");
   // "" while the box holds no number: the box is required, so no 0 is saved for him.
   const [currentPrice, setCurrentPrice] = useState<number | "">(

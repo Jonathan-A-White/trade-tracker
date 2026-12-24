@@ -10,6 +10,7 @@ import { ItemRepository } from "@/db/repositories/item-repository";
 import { PageHeader } from "@/components/layout/page-header";
 import { ItemForm } from "@/components/forms/item-form";
 import { formatCurrency } from "@/core/pricing";
+import { shownBarcode } from "@/services/trip-exchange-service";
 
 const tripItemRepo = new TripItemRepository();
 const itemRepo = new ItemRepository();
@@ -257,7 +258,7 @@ export default function AddItemPage() {
                           {item.name}
                         </p>
                         <p className="text-xs text-gray-500 dark:text-gray-400">
-                          {item.barcode} &middot;{" "}
+                          {shownBarcode(item.barcode) && <>{item.barcode} &middot; </>}
                           {item.unitType === "per_lb" ? "per lb" : "each"}
                         </p>
                       </div>
