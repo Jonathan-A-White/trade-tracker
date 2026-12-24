@@ -2334,4 +2334,113 @@ describe("the Sort sheet: a write that fails after the take is said where he is 
     expect(create.mock.calls[0]![1]).toEqual({ localId: `alert-${alert.id}` });
     await waitFor(() => expect(where()).toBe("/"));
   });
+
+  /** The backend does what a claim asks; the connection drops before its answer, as fetch rejects. Call before renderPhone. */
+  const dropClaimAnswer = () => {
+    const real = client;
+    client = {
+      ...real,
+      claim: async (id) => {
+        await real.claim(id);
+        throw new TypeError("Failed to fetch");
+      },
+    };
+  };
+
+  it("claim answer dropped: the backend claims and the connection drops; a feed read during the write names this phone (mw-mr4xgrw.124)", async () => {
+    const user = userEvent.setup();
+    dropClaimAnswer();
+    const held = heldCreate();
+    const { alert } = await doneOnDunkin(user);
+    expect(backend.feed).toEqual([]);
+    expect(create.mock.calls[0]![1]).toEqual({ localId: `alert-${alert.id}`, lookFirst: true });
+    readFeedAgain();
+    await screen.findByRole("dialog", { name: "Sort a charge" });
+    await settle();
+    await act(async () => held.resolve());
+
+    await waitFor(() => expect(where()).toBe("/"));
+    const sorted = await sortedToday();
+    expect(within(sorted).getByText("Jonathan")).toBeInTheDocument();
+    expect(within(sorted).queryByText("Sarah")).not.toBeInTheDocument();
+  });
+
+  it("claim answer dropped through the door: the DELETE is taken and its answer lost; Sorted today names this phone (mw-mr4xgrw.124)", async () => {
+    const user = userEvent.setup();
+    client = makeAlertsClient(BACKEND, key, async (input, init) => {
+      const response = await backend.fetch(input, init);
+      if (init?.method === "DELETE") throw new TypeError("Failed to fetch");
+      return response;
+    });
+    const held = heldCreate();
+    await doneOnDunkin(user);
+    readFeedAgain();
+    await screen.findByRole("dialog", { name: "Sort a charge" });
+    await settle();
+    await act(async () => held.resolve());
+
+    await waitFor(() => expect(where()).toBe("/"));
+    expect(within(await sortedToday()).getByText("Jonathan")).toBeInTheDocument();
+  });
+
+  it("claim answer dropped in Try again: a feed read before the write ends names this phone (mw-mr4xgrw.124)", async () => {
+    const user = userEvent.setup();
+    dropClaimAnswer();
+    const drops = client.claim;
+    client.claim = makeAlertsClient(BACKEND, key, backend.fetch).claim;
+    const { line } = await unclaimedLine(user);
+    client.claim = drops;
+    const held = heldCreate();
+    await user.click(within(line).getByRole("button", { name: "Try again" }));
+    await createCalled(2);
+    readFeedAgain();
+    await settle();
+    await act(async () => held.resolve());
+
+    const sorted = await sortedToday();
+    expect(within(sorted).getByText("Jonathan")).toBeInTheDocument();
+    expect(within(sorted).queryByText("Sarah")).not.toBeInTheDocument();
+  });
+
+  it("a claim that never left a phone with no network: a charge the other phone takes after a read listed it is theirs (mw-mr4xgrw.124)", async () => {
+    const user = userEvent.setup();
+    const real = client;
+    client = { ...real, claim: () => Promise.reject(new TypeError("Failed to fetch")) };
+    const held = heldCreate();
+    const { alert, sheet } = await doneOnDunkin(user);
+    client.claim = real.claim;
+    await user.click(within(sheet).getByRole("button", { name: "Later" }));
+    await act(async () => held.reject());
+    await notSaved();
+    readFeedAgain();
+    await settle();
+    await otherClaims(alert.id);
+    readFeedAgain();
+
+    expect(within(await sortedToday()).getByText("Sarah")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
+  });
+
+  it("a claim that fails after the deadline without being taken: a charge the other phone takes after is theirs (mw-mr4xgrw.124)", async () => {
+    const user = userEvent.setup();
+    const real = client;
+    let fail: () => void = () => {};
+    client = { ...real, claim: () => new Promise<boolean>((_, reject) => (fail = () => reject(new TypeError("Failed to fetch")))) };
+    create.mockRejectedValueOnce(new Error(WORDS));
+    const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: JUST_NOW });
+    renderPhone(`/sort/${alert.id}`);
+    const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+    await user.click(await within(sheet).findByRole("radio", { name: /Eating Out/ }));
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    expect(await within(sheet).findByText(WORDS, undefined, { timeout: PAST_TAKE })).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "Later" }));
+    await act(async () => fail());
+    readFeedAgain();
+    await settle();
+    await otherClaims(alert.id);
+    readFeedAgain();
+
+    expect(within(await sortedToday()).getByText("Sarah")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
+  }, LONG.timeout);
 });

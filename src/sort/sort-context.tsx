@@ -522,7 +522,8 @@ export function useFamilyFeed(): FamilyFeed {
           handsChanged();
         }
       };
-      const taken = await take(id, late);
+      // once the claim has failed, a read that still lists the charge shows it was not taken (onRead)
+      const taken = await take(id, late, () => hands.asked.delete(id));
       if (taken === "claimed") {
         patchUnsaved(id, { claimed: true, asked: false });
         return { taken, lookFirst: false, release };

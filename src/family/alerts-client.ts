@@ -41,11 +41,30 @@ export interface AlertsClient {
   claim(id: string): Promise<boolean>;
 }
 
-/** The plain sentence for a status the backend answered with that is not a success. */
-function refusal(status: number): Error {
-  if (status === 501) return new Error("This backend does not keep alerts yet.");
-  if (status === 403) return new Error("This key may not read the family's alerts.");
-  return new Error(`The backend could not answer (${status}).`);
+/** A status the backend answered with that is not a success, in a plain sentence. */
+export class AlertsRefusal extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "AlertsRefusal";
+    this.status = status;
+  }
+}
+
+function refusal(status: number): AlertsRefusal {
+  if (status === 501) return new AlertsRefusal(status, "This backend does not keep alerts yet.");
+  if (status === 403) return new AlertsRefusal(status, "This key may not read the family's alerts.");
+  return new AlertsRefusal(status, `The backend could not answer (${status}).`);
+}
+
+/**
+ * Whether a failed call was answered with a status, so the backend did not do what was asked. Anything else is no answer at all
+ * (a dropped connection, no network), and a claim may still have landed. The door's BackendUnreachableError carries a cause when
+ * fetch itself failed, and none when the sign-in code was answered with a status (and then nothing more was sent).
+ */
+export function isRefusal(err: unknown): boolean {
+  if (err instanceof AlertsRefusal || err instanceof door.RefusedError) return true;
+  return err instanceof door.BackendUnreachableError && err.cause === undefined;
 }
 
 function isAlert(value: unknown): value is FamilyAlert {

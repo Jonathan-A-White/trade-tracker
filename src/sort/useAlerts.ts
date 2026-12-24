@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openWithin, LaunchTimeout } from "pwa-kit/launch-gate";
 import type { LaunchPhase, LaunchTiming } from "pwa-kit/launch-gate";
-import type { AlertsClient, FamilyAlert } from "@/family/alerts-client";
+import { isRefusal, type AlertsClient, type FamilyAlert } from "@/family/alerts-client";
 
 /** How often an open screen reads the feed again. A push, coming back to the app or the network wakes it sooner. */
 export const SORT_POLL_MS = 30_000;
@@ -32,11 +32,13 @@ export interface AlertsFeed {
   claim: (id: string) => Promise<void>;
   /**
    * Asks the backend for the alert before it is sorted, with a short deadline: 'claimed' (this phone has it), 'gone'
-   * (another phone claimed it first; the feed is read again), 'unreached' (the claim failed: nothing changed; sort it anyway) or
-   * 'unanswered' (no answer by the deadline: the claim may still have taken it; sort it anyway). An answer that comes after that
-   * is told to `late`: true when this claim took the alert.
+   * (another phone claimed it first; the feed is read again), 'unreached' (the backend refused the claim: nothing changed; sort it
+   * anyway) or 'unanswered' (no answer by the deadline, or none at all, as when the connection drops: the claim may still have
+   * taken it; sort it anyway). An answer that comes after the deadline is told to `late`: true when this claim took the alert.
+   * `over` is told when an unanswered claim has failed: it is no longer on its way, so a feed that still lists the alert shows
+   * it was not taken.
    */
-  take: (id: string, late?: (claimed: boolean) => void) => Promise<TakeResult>;
+  take: (id: string, late?: (claimed: boolean) => void, over?: () => void) => Promise<TakeResult>;
   /** drops an alert from this phone's list (and its notification), asking the backend nothing */
   forget: (id: string) => void;
 }
@@ -218,16 +220,17 @@ export function useAlerts(client: AlertsClient | null, options: UseAlertsOptions
   );
 
   const take = useCallback(
-    async (id: string, late?: (claimed: boolean) => void): Promise<TakeResult> => {
+    async (id: string, late?: (claimed: boolean) => void, over?: () => void): Promise<TakeResult> => {
       if (!client) return "unreached";
       const answer = client.claim(id);
       let claimed: boolean;
       try {
         claimed = await openWithin(() => answer, { slowAfterMs: TAKE_TIMEOUT_MS, tryAgainAfterMs: TAKE_TIMEOUT_MS, timeoutMs: TAKE_TIMEOUT_MS });
       } catch (err) {
-        if (!(err instanceof LaunchTimeout)) return "unreached";
-        // a claim that fails after the deadline still says nothing of whether it landed
-        void answer.then(late, () => {});
+        if (isRefusal(err)) return "unreached";
+        // a claim that fails after the deadline, or with no response, says nothing of whether it landed
+        if (err instanceof LaunchTimeout) void answer.then(late, () => over?.());
+        else over?.();
         return "unanswered";
       }
       if (claimed) return "claimed";

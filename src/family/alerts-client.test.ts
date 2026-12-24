@@ -1,6 +1,6 @@
 import { vault } from "bsv-kit/bsv";
 import { fakeAlerts } from "./fake-alerts";
-import { makeAlertsClient } from "./alerts-client";
+import { isRefusal, makeAlertsClient } from "./alerts-client";
 
 const BACKEND = "https://backend.example.test";
 const key = new Uint8Array(32).fill(7);
@@ -67,5 +67,22 @@ describe("makeAlertsClient", () => {
       return new Response(JSON.stringify({ address: 5 }));
     };
     await expect(makeAlertsClient(BACKEND, key, odd).address()).rejects.toThrow("The backend sent an address this app cannot read.");
+  });
+
+  it("tells a claim the backend refused with a status from one that got no response (mw-mr4xgrw.124)", async () => {
+    const backend = fakeAlerts();
+    const alert = backend.receive({ kind: "amazon", merchant: "Amazon" });
+    const failureOf = (fetchImpl: typeof fetch) => makeAlertsClient(BACKEND, key, fetchImpl).claim(alert.id).then(() => null, (err: unknown) => err);
+    for (const refused of [{ status: 503 }, { status: 401, reason: "no_licence" }]) {
+      backend.refuse = refused;
+      expect(isRefusal(await failureOf(backend.fetch))).toBe(true);
+    }
+    backend.refuse = null;
+    // the sign-in code is answered with a status
+    expect(isRefusal(await failureOf(async () => new Response(null, { status: 502 })))).toBe(true);
+    // the connection drops, at the sign-in code or after the claim has gone
+    expect(isRefusal(await failureOf(() => Promise.reject(new TypeError("Failed to fetch"))))).toBe(false);
+    const dropped: typeof fetch = (input, init) => (init?.method === "DELETE" ? Promise.reject(new TypeError("Failed to fetch")) : backend.fetch(input, init));
+    expect(isRefusal(await failureOf(dropped))).toBe(false);
   });
 });
