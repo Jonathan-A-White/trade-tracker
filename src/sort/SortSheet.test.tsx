@@ -2294,4 +2294,44 @@ describe("the Sort sheet: a write that fails after the take is said where he is 
     expect(within(await sortedToday()).getByText("Sarah")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
   }, LONG.timeout);
+
+  it("offline Done looks first: with the claim refused, the write looks for another phone's entry before it makes one (mw-mr4xgrw.126)", async () => {
+    const user = userEvent.setup();
+    const { alert } = await doneOnDunkin(user, () => (backend.refuse = { status: 503 }));
+
+    expect(create.mock.calls[0]![1]).toEqual({ localId: `alert-${alert.id}`, lookFirst: true });
+  });
+
+  it("slow Done looks first: with the claim unanswered past the deadline, the write looks before it makes one (mw-mr4xgrw.126)", async () => {
+    const user = userEvent.setup();
+    heldClaimAnswer();
+    const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: JUST_NOW });
+    renderPhone(`/sort/${alert.id}`);
+    const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+    await user.click(await within(sheet).findByRole("radio", { name: /Eating Out/ }));
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    await createCalled(1);
+
+    expect(create.mock.calls[0]![1]).toEqual({ localId: `alert-${alert.id}`, lookFirst: true });
+    await waitFor(() => expect(where()).toBe("/"));
+  }, LONG.timeout);
+
+  it("offline Try again looks first too (mw-mr4xgrw.126)", async () => {
+    const user = userEvent.setup();
+    const { alert, line } = await unclaimedLine(user);
+    backend.refuse = { status: 503 };
+    await user.click(within(line).getByRole("button", { name: "Try again" }));
+    await createCalled(2);
+
+    expect(create.mock.calls[1]![1]).toEqual({ localId: `alert-${alert.id}`, lookFirst: true });
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument());
+  });
+
+  it("a Done whose claim is answered in time writes at once, looking for nothing first (mw-mr4xgrw.126)", async () => {
+    const user = userEvent.setup();
+    const { alert } = await doneOnDunkin(user);
+
+    expect(create.mock.calls[0]![1]).toEqual({ localId: `alert-${alert.id}` });
+    await waitFor(() => expect(where()).toBe("/"));
+  });
 });

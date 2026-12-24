@@ -237,9 +237,9 @@ export interface FamilyFeed {
   /**
    * Takes the charge before it is written (the feed's `take`; not asked for one this phone is known to have taken). `write` is kept
    * on the phone before the claim goes out. Call `release` when the write has ended, made or kept as failed: until then the charge
-   * is in hand, and a feed read that finds a charge this phone may have taken gone names nobody. `lookFirst`: an earlier claim of
-   * this phone's went unanswered and this one did not take the charge, so another phone may have written it: the write must look in
-   * YNAB before it makes one.
+   * is in hand, and a feed read that finds a charge this phone may have taken gone names nobody. `lookFirst`: the claim did not
+   * come back 'claimed' (refused, unanswered), or it is this phone's earlier unanswered one that took the charge, so another phone
+   * may have written it: the write must look in YNAB for its marker before it makes one.
    */
   takeCharge: (alert: FamilyAlert, write?: KeptWrite) => Promise<{ taken: "claimed" | "gone" | "unreached"; lookFirst: boolean; release: () => void }>;
   /** whether this run of the app is taking or writing the charge now: 'theirs' when the claim failed, so another phone may take it */
@@ -527,8 +527,8 @@ export function useFamilyFeed(): FamilyFeed {
         patchUnsaved(id, { claimed: true, asked: false });
         return { taken, lookFirst: false, release };
       }
-      // after an earlier unanswered claim of this phone's, only a claim that takes it now says no one else has
-      if (taken === "unanswered") return { taken: "unreached" as const, lookFirst: !!before?.asked, release };
+      // only a claim that takes it now says no one else has: without one, look in YNAB first
+      if (taken === "unanswered") return { taken: "unreached" as const, lookFirst: true, release };
       if (taken === "gone") {
         // this phone's own earlier claim, which it never heard of, is what took it
         if (before?.asked) {
@@ -545,7 +545,7 @@ export function useFamilyFeed(): FamilyFeed {
       patchUnsaved(id, { asked: !!before?.asked });
       if (held.foundGone) onGone([alert]);
       handsChanged();
-      return { taken, lookFirst: !!before?.asked, release };
+      return { taken, lookFirst: true, release };
     },
     [take, onGone, hands],
   );
