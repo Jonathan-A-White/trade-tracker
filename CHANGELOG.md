@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.175
+_2026-12-24_
+- Fixed: When the app cannot reach its server, or the server is slow, Done now checks YNAB for your other phone's entry before adding the charge.
+
 ## 0.1.174
 _2026-12-24_
 - Fixed: A charge you are saving is no longer said to be sorted on the other phone, and if the app closes before it is saved you now see it under Not saved.
