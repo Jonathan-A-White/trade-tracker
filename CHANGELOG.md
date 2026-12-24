@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.181
+_2026-12-24_
+- Fixed: a trip budget or receipt total that is not a number now asks you for one, instead of being silently dropped.
+
 ## 0.1.180
 _2026-12-24_
 - Fixed: Saving an item with a barcode another item already has now names that item, instead of asking you to try again.
