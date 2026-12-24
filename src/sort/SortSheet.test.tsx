@@ -2076,6 +2076,115 @@ describe("the Sort sheet: a write that fails after the take is said where he is 
     expect(create).toHaveBeenCalledTimes(2);
   });
 
+  // mw-mr4xgrw.123: what is sent is read at the tap, so a change made while it goes would be lost without a word
+  describe("while Done is being sent, what it writes cannot be changed (mw-mr4xgrw.123)", () => {
+    const openCharge = async (user: ReturnType<typeof userEvent.setup>, last4 = "1234") => {
+      const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4, when: JUST_NOW });
+      renderPhone(`/sort/${alert.id}`);
+      const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+      await user.click(await within(sheet).findByRole("radio", { name: /Eating Out/ }));
+      return { alert, sheet };
+    };
+
+    it("while Done is being sent, a category pick, Split and the memo are refused", async () => {
+      const user = userEvent.setup();
+      const claim = heldClaimAnswer();
+      const { alert, sheet } = await openCharge(user);
+      await user.type(await within(sheet).findByLabelText("Memo"), "Coffee");
+      await user.click(within(sheet).getByRole("button", { name: "Done" }));
+
+      const groceries = within(sheet).getByRole("radio", { name: /Groceries/ });
+      await user.click(groceries);
+      expect(groceries).toHaveAttribute("aria-checked", "false");
+      expect(within(sheet).getByRole("radio", { name: /Eating Out/ })).toHaveAttribute("aria-checked", "true");
+      expect(groceries).toBeDisabled();
+      expect(within(sheet).getByRole("button", { name: "Split" })).toBeDisabled();
+      await user.type(within(sheet).getByLabelText("Memo"), " and a bagel");
+      expect(within(sheet).getByLabelText("Memo")).toHaveValue("Coffee");
+
+      await act(async () => claim.answer());
+      await waitFor(() => expect(where()).toBe("/"));
+      expect(create.mock.calls).toEqual([[expect.objectContaining({ categoryId: "c2", memo: "Coffee" }), { localId: `alert-${alert.id}` }]]);
+    });
+
+    it("while Done is being sent, words still coming from the mic are not added to the memo", async () => {
+      const mic = installMic(window, { openMs: 10 });
+      try {
+        const user = userEvent.setup();
+        const claim = heldClaimAnswer();
+        const { sheet } = await openCharge(user);
+        const memo = await within(sheet).findByLabelText<HTMLInputElement>("Memo");
+        const button = within(sheet).getByRole("button", { name: "Hold to talk: Memo" });
+        fireEvent.pointerDown(button);
+        await waitFor(() => expect(memo.value).toContain("Please"), { timeout: ASYNC_WAIT_MS });
+        fireEvent.click(within(sheet).getByRole("button", { name: "Done" }));
+        const sent = memo.value;
+        // the mic is still held: the fake says the rest of its sentence over the next moments
+        await act(() => new Promise<void>((resolve) => setTimeout(resolve, 500)));
+        expect(memo).toHaveValue(sent);
+
+        await act(async () => claim.answer());
+        await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+        expect(create.mock.calls[0]![0]).toMatchObject({ memo: sent });
+      } finally {
+        mic.uninstall();
+      }
+    });
+
+    it("while Done is being sent, the split parts are refused, and a write that fails gives them back", async () => {
+      const user = userEvent.setup();
+      const held = heldCreate();
+      const { sheet } = await openCharge(user);
+      await user.click(within(sheet).getByRole("button", { name: "Split" }));
+      await user.selectOptions(within(sheet).getByLabelText("Category for part 1"), "c1");
+      await user.type(within(sheet).getByLabelText("Amount for part 1"), "5");
+      await user.selectOptions(within(sheet).getByLabelText("Category for part 2"), "c3");
+      await user.type(within(sheet).getByLabelText("Amount for part 2"), "3.50");
+      await user.click(within(sheet).getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+      // the claim is in, so the charge is still on this sheet only until the feed is read again
+      expect(within(sheet).getByLabelText("Category for part 1")).toBeDisabled();
+      expect(within(sheet).getByLabelText("Amount for part 1")).toBeDisabled();
+      expect(within(sheet).getByRole("button", { name: "Add a part" })).toBeDisabled();
+      expect(within(sheet).getByRole("button", { name: "One category" })).toBeDisabled();
+
+      await act(async () => held.reject());
+      expect(await within(sheet).findByText(WORDS)).toBeInTheDocument();
+      expect(within(sheet).getByLabelText("Category for part 1")).toBeEnabled();
+      expect(within(sheet).getByLabelText("Memo")).toBeEnabled();
+    });
+
+    it("while Done is being sent, the account of a card not yet known cannot be changed", async () => {
+      const user = userEvent.setup();
+      const claim = heldClaimAnswer();
+      const { sheet } = await openCharge(user, "9999");
+      await user.selectOptions(within(sheet).getByLabelText("YNAB account"), "a1");
+      await user.click(within(sheet).getByRole("button", { name: "Done" }));
+
+      expect(within(sheet).getByLabelText("YNAB account")).toBeDisabled();
+
+      await act(async () => claim.answer());
+      await waitFor(() => expect(where()).toBe("/"));
+      expect(create.mock.calls[0]![0]).toMatchObject({ accountId: "a1" });
+    });
+
+    it("while Done is being sent, a sheet opened again after Later is off too", async () => {
+      const user = userEvent.setup();
+      const claim = heldClaimAnswer();
+      const { sheet } = await openCharge(user);
+      await user.click(within(sheet).getByRole("button", { name: "Done" }));
+      await user.click(within(sheet).getByRole("button", { name: "Later" }));
+      await user.click(await screen.findByRole("link", { name: /Dunkin'/ }));
+      const again = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+
+      expect(await within(again).findByRole("radio", { name: /Groceries/ })).toBeDisabled();
+      expect(within(again).getByLabelText("Memo")).toBeDisabled();
+
+      await act(async () => claim.answer());
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    });
+  });
+
   // a claim the phone stops waiting for takes TAKE_TIMEOUT_MS of real time
   const PAST_TAKE = TAKE_TIMEOUT_MS + 2_000;
   const LONG = { timeout: TAKE_TIMEOUT_MS * 5 };
