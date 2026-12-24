@@ -56,7 +56,7 @@ const tripItemRepo = new TripItemRepository();
 
 const grind = { app: "trade-tracker", kind: "receipt-reconcile", v: "1.0" };
 
-function fakeClient(record: () => GristAnswer) {
+function fakeClient(record: () => GristAnswer | Promise<GristAnswer>) {
   const sent: { input: ReceiptReconcileRequest; photos: Photo[] }[] = [];
   const client: ReceiptClient = {
     send: vi.fn(async (call) => {
@@ -222,12 +222,21 @@ describe("A completed trip: Photograph receipt", () => {
       return update(key, changes);
     });
     const { trip, lines } = await seedCompletedTrip();
-    factory.client = fakeClient(() => answered(receipt([{ tripItemId: lines.Milk, price: 3.99, text: "MILK" }], 6.49))).client;
+    // the card gives the total only when it has seen the receipt waiting, so the answer is held until it has
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    factory.client = fakeClient(async () => {
+      await held;
+      return answered(receipt([{ tripItemId: lines.Milk, price: 3.99, text: "MILK" }], 6.49));
+    }).client;
     const user = userEvent.setup();
     await renderPage(trip.id);
 
     await takeOnePhoto(user);
     await user.click(screen.getByRole("button", { name: "Send receipt" }));
+    // "Sent at" comes from the trip's pending mark; the waiting words alone show while the send is still going
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Sent at"));
+    answer();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("The receipt's total was not saved.");
     const again = screen.getByRole("button", { name: "Save the total" });
