@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { Fragment, useState, useCallback } from "react";
 import { useParams, useNavigate, Outlet } from "react-router";
 import { TripRepository } from "@/db/repositories/trip-repository";
 import { TripItemRepository } from "@/db/repositories/trip-item-repository";
@@ -12,7 +12,7 @@ import { InlineEditor } from "@/components/forms/inline-editor";
 import { UndoNotice } from "@/components/undo-notice";
 import { useUndo } from "@/hooks/use-undo";
 import { SaveError } from "@/components/feedback/save-error";
-import { REMOVE_FAILED, useSave } from "@/hooks/use-save";
+import { PUT_BACK_FAILED, REMOVE_FAILED, useSave } from "@/hooks/use-save";
 
 const tripRepo = new TripRepository();
 const tripItemRepo = new TripItemRepository();
@@ -29,6 +29,10 @@ export default function TripEditPage() {
   const [saving, setSaving] = useState(false);
   const { save: tryRemove, error: removeError, clearError: clearRemoveError } = useSave();
   const { save: trySave, error: saveError } = useSave();
+  // the pending line whose tap was refused, so the error is drawn beside what he tapped
+  const { save: tryLine, error: lineError } = useSave();
+  const [failedLineId, setFailedLineId] = useState<string | null>(null);
+  const { save: tryPutBack, error: putBackError, clearError: clearPutBackError } = useSave();
 
   const {
     trip,
@@ -40,23 +44,41 @@ export default function TripEditPage() {
   const { kept: keptDiscarded, keep: keepDiscarded, drop: dropDiscarded } = useUndo<DiscardedLookup>(id);
   const lastDiscarded = keptDiscarded[DISCARDED];
 
-  const handleRetryPending = useCallback(async (lookupId: string) => {
-    await pendingLookupRepo.retry(lookupId);
-  }, []);
+  const writeLine = useCallback(
+    async (lineId: string, write: () => unknown, failed?: string) => {
+      setFailedLineId(null);
+      if (!(await tryLine(write, failed))) setFailedLineId(lineId);
+    },
+    [tryLine],
+  );
+
+  const handleRetryPending = useCallback(
+    (lineId: string, lookupId: string) => writeLine(lineId, () => pendingLookupRepo.retry(lookupId)),
+    [writeLine],
+  );
 
   const handleDiscardPending = useCallback(
-    async (lookupId: string) => {
-      const discarded = await pendingLookupRepo.discard(lookupId);
-      if (discarded) keepDiscarded(DISCARDED, discarded);
-    },
-    [keepDiscarded],
+    (lineId: string, lookupId: string) =>
+      writeLine(
+        lineId,
+        async () => {
+          const discarded = await pendingLookupRepo.discard(lookupId);
+          if (!discarded) return;
+          clearPutBackError();
+          keepDiscarded(DISCARDED, discarded);
+        },
+        REMOVE_FAILED,
+      ),
+    [writeLine, keepDiscarded, clearPutBackError],
   );
 
   const handleUndoDiscard = useCallback(async () => {
     if (!lastDiscarded) return;
-    dropDiscarded(DISCARDED);
-    await pendingLookupRepo.restoreDiscarded(lastDiscarded);
-  }, [lastDiscarded, dropDiscarded]);
+    // what is kept for Undo goes only once the line is back
+    if (await tryPutBack(() => pendingLookupRepo.restoreDiscarded(lastDiscarded), PUT_BACK_FAILED)) {
+      dropDiscarded(DISCARDED);
+    }
+  }, [lastDiscarded, dropDiscarded, tryPutBack]);
 
   const handleEditPrice = useCallback((itemId: string) => {
     setEditingId(itemId);
@@ -139,6 +161,7 @@ export default function TripEditPage() {
             >
               Discarded the photo of {lastDiscarded.lookup.barcode}.
             </UndoNotice>
+            <SaveError error={putBackError} className="pt-1" />
           </div>
         )}
         {/* Items list */}
@@ -151,13 +174,15 @@ export default function TripEditPage() {
             {items.map((ti) => {
               if (ti.pending && lookups[ti.itemId]) {
                 return (
-                  <PendingLineRow
-                    key={ti.id}
-                    lookup={lookups[ti.itemId]}
-                    onDiscard={handleDiscardPending}
-                    onRetry={handleRetryPending}
-                    quantity={ti.quantity}
-                  />
+                  <Fragment key={ti.id}>
+                    <PendingLineRow
+                      lookup={lookups[ti.itemId]}
+                      onDiscard={(lookupId) => void handleDiscardPending(ti.id, lookupId)}
+                      onRetry={(lookupId) => void handleRetryPending(ti.id, lookupId)}
+                      quantity={ti.quantity}
+                    />
+                    <SaveError error={failedLineId === ti.id ? lineError : null} className="px-4 py-2" />
+                  </Fragment>
                 );
               }
               const item = map[ti.itemId];
