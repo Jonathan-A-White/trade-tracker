@@ -68,7 +68,7 @@ export const OWNED_KEYS: readonly OwnedKey[] = [
   { key: DROPPED_KEY, data: true, note: "The alerts this phone dropped: not a real charge, nothing was written to YNAB." },
   { key: NOT_DUPLICATE_KEY, data: true, note: "The alerts marked a possible duplicate hold that this phone kept." },
   { key: SORTED_KEY, data: true, note: "What was sorted lately, by this phone or seen gone from the feed." },
-  { key: UNSAVED_KEY, data: true, note: "The charges Done took whose write to the YNAB outbox failed, until Try again or Dismiss." },
+  { key: UNSAVED_KEY, data: true, note: "The charges Done took and has not written to the YNAB outbox (being written, failed, or closed first), until written or dismissed." },
   { key: HISTORY_KEY, data: true, note: "The categories chosen for a sort, newest last." },
   { key: LEARNED_KEY, data: true, note: "The category the Governor taught the suggestion for a merchant." },
   { key: KEPT_FEED_KEY, data: true, note: "The last read of the family's alert feed." },

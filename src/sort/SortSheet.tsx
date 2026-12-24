@@ -39,7 +39,7 @@ import { judgeTransfer, missingPayeeLine, transferPayee, transferTitle } from ".
 import type { FamilyFeed } from "./sort-context";
 import type { FeedPhase } from "./useAlerts";
 import { UnsavedList } from "./UnsavedCharges";
-import { forgetUnsaved, keepUnsaved, noteWritten, readUnsaved } from "./unsaved";
+import { findUnsaved, forgetUnsaved, keepUnsaved, noteWritten } from "./unsaved";
 import { chargeDate, dropCharge, handOff, keepCharge, money, readSorted, shortBy, takeBack, whenLine, type WaitingCharge } from "./waiting";
 
 const ynab = new YnabRepository();
@@ -539,8 +539,12 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
   const strict = shortMode === "strict";
   const shortReason = strict && shortNames.length > 0 ? shortNames.map((n) => `${n.name} is short by ${n.lack}`).join("; ") : null;
   const shortLines = strict ? [] : shortNames.map((n) => `${n.name} will be short by ${n.lack}`);
+  // Done or Try again elsewhere (this sheet closed and opened again meanwhile) is writing this charge
+  const savingElsewhere = !saving && family.holding(alert.id) !== null;
   const reason = !ynabOn
     ? null
+    : savingElsewhere
+      ? SAVING_LINE
     : heldMode
       ? null
       : !family.writer
@@ -568,7 +572,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
             : shortReason;
   // a card the book does not map is asked its account in the footer, beside the line that says why Done is off, where no scrolling hides it
   const askAccount = ynabOn && !cardAccount && !heldMode;
-  const canDone = ynabOn && (heldMode || (!!family.writer && !!account)) && ready && !shortReason && !saving;
+  const canDone = ynabOn && (heldMode || (!!family.writer && !!account)) && ready && !shortReason && !saving && !savingElsewhere;
 
   function inputFor(accountId: string): YnabTransactionInput {
     return {
@@ -589,22 +593,11 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
   }
 
   async function done() {
-    if (!canDone || (!heldMode && (!family.writer || !account))) return;
+    if (!canDone || family.holding(alert.id) !== null || (!heldMode && (!family.writer || !account))) return;
     setSaving(true);
     setSaveError(null);
     // the transfer YNAB already holds is not written again: Done only takes the alert off the list
     const write = heldMode || !family.writer || !account ? null : { writer: family.writer, input: inputFor(account) };
-    // the first Done of the family takes it: one another phone already took is not written twice. One this phone took and could
-    // not write is already its own
-    const { taken, release } = readUnsaved().some((u) => u.claimed && u.charge.alert.id === alert.id)
-      ? { taken: "claimed" as const, release: () => {} }
-      : await family.takeCharge(alert);
-    if (taken === "gone") {
-      // the feed is read again, and the sheet says it was sorted on another phone
-      forgetUnsaved(alert.id);
-      setSaving(false);
-      return;
-    }
     const nameOf = (id: string) => categories?.find((c) => c.id === id)?.name;
     // a transfer is not a charge sorted into a category: nothing is recorded to suggest from, nothing taught
     const sortedInto = transferMode
@@ -612,20 +605,28 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
       : (splitting ? parts.map((p) => ({ id: p.categoryId, amount: (partCents(p.amount) ?? 0) / 100 })) : [{ id: categoryId ?? "", amount }])
           .map((p) => ({ category: nameOf(p.id), amount: p.amount }))
           .filter((p): p is { category: string; amount: number } => p.category !== undefined);
-    const after = {
+    const toNote = {
       charge,
-      claimed: taken === "claimed",
       sortedInto,
       teach: !transferMode && changedTo && !justOnce ? { id: changedTo.id, name: changedTo.name } : null,
       account: !cardAccount && chosenAccount && alert.last4 ? { lastFour: alert.last4, accountId: chosenAccount } : null,
     };
+    // the first Done of the family takes it: one another phone already took is not written twice
+    const { taken, lookFirst, release } = await family.takeCharge(alert, write ? { ...toNote, input: write.input } : undefined);
+    if (taken === "gone") {
+      // the feed is read again, and the sheet says it was sorted on another phone
+      setSaving(false);
+      return;
+    }
+    const after = { ...toNote, claimed: taken === "claimed" };
     try {
       try {
-        if (write) await write.writer.create(write.input, { localId: `alert-${alert.id}` });
+        if (write) await write.writer.create(write.input, { localId: `alert-${alert.id}`, ...(lookFirst ? { lookFirst } : {}) });
       } catch (err) {
         const why = err instanceof Error && err.message ? err.message : "This phone could not keep the transaction. Try again.";
-        // the charge has been taken, and this sheet may be gone by now: the write is kept, and Home says so
-        if (write) keepUnsaved({ ...after, input: write.input, reason: why });
+        // the charge has been taken, and this sheet may be gone by now: the write is kept, and Home says so. What the claim's
+        // answer, however late, has said of it since stands
+        if (write) keepUnsaved({ ...after, ...findUnsaved(alert.id), ...toNote, input: write.input, reason: why });
         setSaveError(why);
         setSaving(false);
         return;
@@ -728,7 +729,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
             Keep
           </button>
         )}
-        <button type="button" onClick={guard(() => setDropping(true))} className={SECONDARY}>
+        <button type="button" disabled={saving || savingElsewhere} onClick={guard(() => setDropping(true))} className={`${SECONDARY} disabled:opacity-50`}>
           Drop
         </button>
       </div>
@@ -988,6 +989,9 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
   );
 }
 
+/** Said while this phone is still taking or writing the charge. */
+const SAVING_LINE = "This phone is saving this charge now.";
+
 /** The sheet for an alert id: the charge when it is waiting, the wait for the feed while it is read, or what became of it. */
 export function SortSheet({ family, alertId, onClose }: { family: FamilyFeed; alertId: string; onClose: () => void }) {
   const charge = family.waiting.find((c) => c.alert.id === alertId);
@@ -1016,6 +1020,12 @@ export function SortSheet({ family, alertId, onClose }: { family: FamilyFeed; al
       <div className="mt-4">
         <UnsavedList entries={unsaved} family={family} onDismissed={onClose} />
       </div>
+    );
+  } else if (family.holding(alertId) === "ours") {
+    body = (
+      <p role="status" className="mt-4 text-base text-gray-700 dark:text-gray-300">
+        {SAVING_LINE}
+      </p>
     );
   } else if (!family.on) {
     body = <p className="mt-4 text-base text-gray-700 dark:text-gray-300">Family is Off on this phone. Turn it on under Settings to sort the family's charges.</p>;

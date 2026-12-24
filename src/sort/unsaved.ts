@@ -1,20 +1,24 @@
-// The charges Done took but could not write (the phone would not keep the transaction). The charge is off the family's list and not in
-// YNAB, so this phone keeps the write itself until it is made (Home's "Not saved", with Try again) or dismissed.
+// The charges Done takes and has not written yet. The write is kept here before the claim goes out and forgotten once it is made, so
+// an app closed in between still has it; one that failed (the phone would not keep the transaction) stays too. Either way the charge
+// may be off the family's list and not in YNAB, so this phone keeps the write itself until it is made (Home's "Not saved", with Try
+// again) or dismissed. While this run of the app is still writing one that has not failed, it is not shown (sort-context.tsx).
 import { rememberAccount } from "@/family/cards";
 import type { YnabTransactionInput } from "@/contracts/types";
 import { learnChoice, recordCharge } from "./suggest";
 import { SORT_CHANGED, type WaitingCharge } from "./waiting";
 
-/** The writes not made, newest last. Device-only. */
+/** The writes not made, oldest first. Device-only. */
 export const UNSAVED_KEY = "tradetracker-sort-unsaved";
 
-/** One write that failed, with all that Done would have done once it was made. */
+/** One write not made, with all that Done would have done once it was made. */
 export interface UnsavedCharge {
   charge: WaitingCharge;
   input: YnabTransactionInput;
   /** the family's feed gave the charge to this phone; false: it was out of reach, and the charge is still everybody's */
   claimed: boolean;
-  /** why the last try failed */
+  /** this phone sent a claim and never heard the answer, so a charge gone from the feed may be its own claim's doing */
+  asked?: boolean;
+  /** why the last try failed; empty when none has (it is being written, or the app was closed before it was) */
   reason: string;
   /** what the sort records to suggest from; null for a transfer, which is no charge sorted into a category */
   sortedInto: { category: string; amount: number }[] | null;
@@ -63,9 +67,21 @@ function write(list: UnsavedCharge[]): void {
   window.dispatchEvent(new Event(SORT_CHANGED));
 }
 
-/** Keeps a write that failed, in place of any kept for the same charge. */
+/** Keeps a write not made, in place of any kept for the same charge. */
 export function keepUnsaved(entry: UnsavedCharge): void {
-  write([...readUnsaved().filter((u) => u.charge.alert.id !== entry.charge.alert.id), entry]);
+  const list = readUnsaved();
+  const at = list.findIndex((u) => u.charge.alert.id === entry.charge.alert.id);
+  write(at < 0 ? [...list, entry] : list.map((u, i) => (i === at ? entry : u)));
+}
+
+export function findUnsaved(alertId: string): UnsavedCharge | undefined {
+  return readUnsaved().find((u) => u.charge.alert.id === alertId);
+}
+
+/** Changes what is kept of a charge's write; nothing when none is kept. */
+export function patchUnsaved(alertId: string, patch: Partial<Pick<UnsavedCharge, "claimed" | "asked">>): void {
+  const entry = findUnsaved(alertId);
+  if (entry) keepUnsaved({ ...entry, ...patch });
 }
 
 /** Forgets the write kept for a charge: it was made, or he dismissed it. */
@@ -76,7 +92,7 @@ export function forgetUnsaved(alertId: string): void {
 }
 
 /** What Done does once the write is made: keeps the card's account, the sort, and what the sort teaches. */
-export async function noteWritten(entry: Omit<UnsavedCharge, "reason" | "input">, sortedHere: (charge: WaitingCharge, claimed: boolean) => void): Promise<void> {
+export async function noteWritten(entry: Omit<UnsavedCharge, "asked" | "reason" | "input">, sortedHere: (charge: WaitingCharge, claimed: boolean) => void): Promise<void> {
   const { charge, account, sortedInto, teach, claimed } = entry;
   // the account he chose is kept for the card's next charge; failing to keep it loses nothing sent
   if (account) await rememberAccount(account.lastFour, account.accountId).catch((err: unknown) => console.warn(`The account for the card ending ${account.lastFour} was not kept, so the next charge on it asks again.`, err));
