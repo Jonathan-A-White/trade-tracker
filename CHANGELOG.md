@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.180
+_2026-12-24_
+- Fixed: Saving an item with a barcode another item already has now names that item, instead of asking you to try again.
+
 ## 0.1.179
 _2026-12-24_
 - Fixed: If you leave a page while it is still saving, the app now keeps you on the page you went to instead of pulling you back.
