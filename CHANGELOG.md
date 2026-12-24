@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.173
+_2026-12-24_
+- Fixed: On Clean up, the cards no longer take changes while a write is being sent, so a late change is not silently lost.
+
 ## 0.1.172
 _2026-12-23_
 - Fixed: Saving a price, quantity or weight on a trip with the box empty no longer stores zero; it asks you to type a number.
