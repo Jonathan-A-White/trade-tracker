@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { PendingLineRow } from "@/components/data-display/pending-line-row";
 import { ReceiptReconcileCard } from "@/components/data-display/receipt-reconcile-card";
 import { useTripLines } from "@/trips/use-trip-lines";
+import { useUnreadableNumber } from "@/hooks/use-unreadable-number";
 import { formatCurrency } from "@/core/pricing";
 import { countsTowardTotal, tripTotals } from "@/core/trip-totals";
 import { getTaxModule } from "@/core/tax";
@@ -21,6 +22,13 @@ export default function EndTripPage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const savingRef = useRef(false);
+  const {
+    boxRef: totalRef,
+    lineId: totalLineId,
+    refused: totalRefused,
+    refuses: refusesTotal,
+    clear: clearTotalLine,
+  } = useUnreadableNumber();
 
   const trip = useLiveQuery(() => tripRepo.getActive(), []);
   const {
@@ -82,7 +90,7 @@ export default function EndTripPage() {
   }, [receiptTotal, absDifference]);
 
   const handleSaveTrip = useCallback(async () => {
-    if (!trip || savingRef.current) return;
+    if (!trip || savingRef.current || refusesTotal()) return;
     savingRef.current = true;
     setSaving(true);
     setSaveError(null);
@@ -98,7 +106,7 @@ export default function EndTripPage() {
       savingRef.current = false;
       setSaving(false);
     }
-  }, [trip, receiptTotal, receiptValue, navigate, alive]);
+  }, [trip, receiptTotal, receiptValue, navigate, alive, refusesTotal]);
 
   if (!trip) {
     return (
@@ -202,7 +210,10 @@ export default function EndTripPage() {
         {/* Photograph the receipt: the factory updates the lines' prices and the total */}
         <ReceiptReconcileCard
           tripId={trip.id}
-          onTotal={(total) => setReceiptTotal(total.toFixed(2))}
+          onTotal={(total) => {
+            clearTotalLine();
+            setReceiptTotal(total.toFixed(2));
+          }}
         />
 
         {/* Receipt total input */}
@@ -218,6 +229,10 @@ export default function EndTripPage() {
               $
             </span>
             <input
+              ref={totalRef}
+              onInput={clearTotalLine}
+              aria-invalid={totalRefused || undefined}
+              aria-describedby={totalRefused ? totalLineId : undefined}
               type="number"
               step="0.01"
               min="0"
@@ -228,6 +243,11 @@ export default function EndTripPage() {
               autoFocus
             />
           </div>
+          {totalRefused && (
+            <p id={totalLineId} role="alert" className="text-sm text-red-600 dark:text-red-400">
+              Type a total
+            </p>
+          )}
         </div>
 
         {/* Live difference */}

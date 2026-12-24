@@ -8,6 +8,7 @@ import { StoreRepository } from "@/db/repositories/store-repository";
 import { PageHeader } from "@/components/layout/page-header";
 import { StoreSelector } from "@/components/forms/store-selector";
 import { StoreForm } from "@/components/forms/store-form";
+import { useUnreadableNumber } from "@/hooks/use-unreadable-number";
 
 const tripRepo = new TripRepository();
 const storeRepo = new StoreRepository();
@@ -22,6 +23,13 @@ export default function NewTripPage() {
   const [error, setError] = useState<string | null>(null);
   const [budgetStep, setBudgetStep] = useState<{ storeId: string; storeName: string } | null>(null);
   const [budgetInput, setBudgetInput] = useState("");
+  const {
+    boxRef: budgetRef,
+    lineId: budgetLineId,
+    refused: budgetRefused,
+    refuses: refusesBudget,
+    clear: clearBudgetLine,
+  } = useUnreadableNumber();
 
   const stores = useLiveQuery(() => db.stores.orderBy("name").toArray(), []);
   const activeTrip = useLiveQuery(() => tripRepo.getActive(), []);
@@ -50,7 +58,7 @@ export default function NewTripPage() {
   );
 
   const handleStartWithBudget = useCallback(async () => {
-    if (!budgetStep || loadingStoreId) return;
+    if (!budgetStep || loadingStoreId || refusesBudget()) return;
     setLoadingStoreId(budgetStep.storeId);
     const budget = budgetInput.trim() ? parseFloat(budgetInput) : undefined;
     try {
@@ -59,7 +67,7 @@ export default function NewTripPage() {
       setError("Failed to start trip. Please try again.");
       setLoadingStoreId(null);
     }
-  }, [budgetStep, budgetInput, startTrip, loadingStoreId]);
+  }, [budgetStep, budgetInput, startTrip, loadingStoreId, refusesBudget]);
 
   const handleConfirmEnd = useCallback(async () => {
     if (!activeTrip || !pendingStoreId) return;
@@ -111,6 +119,10 @@ export default function NewTripPage() {
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span>
                 <input
                   id="budget"
+                  ref={budgetRef}
+                  onInput={clearBudgetLine}
+                  aria-invalid={budgetRefused || undefined}
+                  aria-describedby={budgetRefused ? budgetLineId : undefined}
                   type="number"
                   inputMode="decimal"
                   min="0"
@@ -121,11 +133,19 @@ export default function NewTripPage() {
                   className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 pl-7 pr-3 py-2.5 text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none"
                 />
               </div>
+              {budgetRefused && (
+                <p id={budgetLineId} role="alert" className="text-sm text-red-600 dark:text-red-400">
+                  Type a budget
+                </p>
+              )}
             </div>
             <div className="flex gap-3">
               <button
                 type="button"
-                onClick={() => setBudgetStep(null)}
+                onClick={() => {
+                  clearBudgetLine();
+                  setBudgetStep(null);
+                }}
                 className="flex-1 rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-3 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors cursor-pointer"
               >
                 Back

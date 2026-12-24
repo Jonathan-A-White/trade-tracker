@@ -1,0 +1,23 @@
+import { useCallback, useId, useRef, useState } from "react";
+
+/**
+ * A number box outside a form. Text the browser cannot read (1e) reaches the app as "", like an emptied box:
+ * ask refuses() before acting on the value, and say your own line (with lineId) while refused.
+ */
+export function useUnreadableNumber() {
+  const boxRef = useRef<HTMLInputElement>(null);
+  const lineId = useId();
+  const [refused, setRefused] = useState(false);
+
+  const clear = useCallback(() => setRefused(false), []);
+
+  const refuses = useCallback(() => {
+    const box = boxRef.current;
+    if (!box?.validity.badInput) return false;
+    setRefused(true);
+    box.focus();
+    return true;
+  }, []);
+
+  return { boxRef, lineId, refused, refuses, clear };
+}

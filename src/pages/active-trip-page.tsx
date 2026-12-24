@@ -22,6 +22,7 @@ import { UndoNotice } from "@/components/undo-notice";
 import { useUndo } from "@/hooks/use-undo";
 import { SaveError } from "@/components/feedback/save-error";
 import { PUT_BACK_FAILED, REMOVE_FAILED, useSave } from "@/hooks/use-save";
+import { useUnreadableNumber } from "@/hooks/use-unreadable-number";
 
 
 const tripRepo = new TripRepository();
@@ -89,6 +90,13 @@ export default function ActiveTripPage() {
   // the pending line he last discarded, with its photos, kept for Undo until he leaves the page
   const { kept: keptDiscarded, keep: keepDiscarded, drop: dropDiscarded } = useUndo<DiscardedLookup>(trip?.id);
   const lastDiscarded = keptDiscarded[DISCARDED];
+  const {
+    boxRef: budgetRef,
+    lineId: budgetLineId,
+    refused: budgetRefused,
+    refuses: refusesBudget,
+    clear: clearBudgetLine,
+  } = useUnreadableNumber();
   const sendHold = useSendHold();
   const notSent = sendHold ? sendHoldText(sendHold) : null;
   const storeName = store?.name ?? (trip && !loading ? "Unknown Store" : undefined);
@@ -219,16 +227,17 @@ export default function ActiveTripPage() {
   const handleOpenBudgetEdit = useCallback(() => {
     setBudgetInput(trip?.budget?.toFixed(2) ?? "");
     clearBudgetError();
+    clearBudgetLine();
     setEditingBudget(true);
-  }, [trip?.budget, clearBudgetError]);
+  }, [trip?.budget, clearBudgetError, clearBudgetLine]);
 
   const handleSaveBudget = useCallback(async () => {
-    if (!trip) return;
+    if (!trip || refusesBudget()) return;
     const value = budgetInput.trim() ? parseFloat(budgetInput) : undefined;
     if (await tryBudget(() => tripRepo.updateBudget(trip.id, value && value > 0 ? value : undefined))) {
       setEditingBudget(false);
     }
-  }, [trip, budgetInput, tryBudget]);
+  }, [trip, budgetInput, tryBudget, refusesBudget]);
 
   const handleCancelEdit = useCallback(() => {
     setEditingId(null);
@@ -473,6 +482,10 @@ export default function ActiveTripPage() {
             <div className="relative mb-4">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">$</span>
               <input
+                ref={budgetRef}
+                onInput={clearBudgetLine}
+                aria-invalid={budgetRefused || undefined}
+                aria-describedby={budgetRefused ? budgetLineId : undefined}
                 type="number"
                 inputMode="decimal"
                 min="0"
@@ -484,6 +497,11 @@ export default function ActiveTripPage() {
                 className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 pl-7 pr-3 py-2.5 text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none"
               />
             </div>
+            {budgetRefused && (
+              <p id={budgetLineId} role="alert" className="mb-2 text-sm text-red-600 dark:text-red-400">
+                Type a budget
+              </p>
+            )}
             <p className="text-xs text-gray-500 dark:text-gray-400 mb-4">
               Leave empty to remove budget.
             </p>
