@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.188
+_2026-12-24_
+- Fixed: Importing items no longer fails altogether when one has a barcode you already use; the rest are added and the one left out is named.
+
 ## 0.1.187
 _2026-12-24_
 - Fixed: You can now save more than one item that has no barcode.
