@@ -200,7 +200,7 @@ export default function ActiveTripPage() {
     }) => {
       if (!fillingLookupId) return;
       // a refused write is the form's to say (ItemForm), and the next press finds the item already made
-      const existing = await itemRepo.findByBarcode(values.barcode);
+      const existing = await itemRepo.holderOfBarcode(values.barcode);
       const item =
         existing ??
         (await itemRepo.create({

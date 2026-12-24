@@ -5,7 +5,7 @@ import { MicRow } from "./mic-row";
 import { CategoryAutocomplete } from "./category-autocomplete";
 import { ScannerViewfinder } from "../scanner/scanner-viewfinder";
 import { isManualBarcode } from "@/services/trip-exchange-service";
-import { ItemRepository } from "@/db/repositories/item-repository";
+import { barcodeUsedMessage, ItemRepository } from "@/db/repositories/item-repository";
 import { FormDoor } from "@/tutor/form-door";
 import {
   IDENTIFY_FORM,
@@ -77,23 +77,14 @@ export function FixUnknownItemModal({
 
     setSubmitting(true);
     try {
-      // Pre-check: when a real (non-manual) barcode is supplied and it
-      // differs from what's already on this item, make sure it isn't
-      // already owned by a different item. The items table has a
-      // unique `&barcode` index, so otherwise the update would throw
-      // a ConstraintError and the modal would appear to hang.
-      if (
-        trimmedBarcode &&
-        trimmedBarcode !== existingBarcode &&
-        !isManualBarcode(trimmedBarcode)
-      ) {
-        const conflict = await itemRepo.findByBarcode(trimmedBarcode);
-        if (conflict && conflict.id !== itemId) {
-          const message = `Barcode already used by "${conflict.name}". Remove it from that item first or enter a different barcode.`;
-          setError(message);
-          setSubmitting(false);
-          return message;
-        }
+      // Asked here as well as by the repository: an unknown item is put straight into the table by
+      // the caller, where the unique `&barcode` index would refuse it without naming anyone.
+      const conflict = await itemRepo.holderOfBarcode(trimmedBarcode, itemId);
+      if (conflict) {
+        const message = barcodeUsedMessage(conflict.name);
+        setError(message);
+        setSubmitting(false);
+        return message;
       }
 
       await onSave({

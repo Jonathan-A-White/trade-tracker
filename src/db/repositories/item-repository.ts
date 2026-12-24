@@ -1,8 +1,22 @@
 import { db } from "../database";
 import type { Item, CreateItemInput } from "../../contracts/types";
 
+/** A barcode is one item's only; the message is what the forms say of it. */
+export function barcodeUsedMessage(holderName: string): string {
+  return `Barcode already used by "${holderName}". Remove it from that item first or enter a different barcode.`;
+}
+
+/** A save refused because another item holds the barcode: pressing again cannot mend it. */
+export class BarcodeUsedError extends Error {
+  constructor(holderName: string) {
+    super(barcodeUsedMessage(holderName));
+    this.name = "BarcodeUsedError";
+  }
+}
+
 export class ItemRepository {
   async create(input: CreateItemInput): Promise<Item> {
+    await this.refuseTakenBarcode(input.barcode);
     const now = Date.now();
     const item: Item = {
       id: crypto.randomUUID(),
@@ -22,6 +36,7 @@ export class ItemRepository {
     id: string,
     changes: Partial<Omit<Item, "id" | "createdAt">>
   ): Promise<void> {
+    if (changes.barcode !== undefined) await this.refuseTakenBarcode(changes.barcode, id);
     await db.items.update(id, {
       ...changes,
       updatedAt: Date.now(),
@@ -41,6 +56,18 @@ export class ItemRepository {
 
   async findByBarcode(barcode: string): Promise<Item | undefined> {
     return db.items.where("barcode").equals(barcode).first();
+  }
+
+  /** The item holding this barcode, other than `exceptId`; an empty barcode is nobody's. */
+  async holderOfBarcode(barcode: string, exceptId?: string): Promise<Item | undefined> {
+    if (!barcode) return undefined;
+    const holder = await this.findByBarcode(barcode);
+    return holder?.id === exceptId ? undefined : holder;
+  }
+
+  private async refuseTakenBarcode(barcode: string, exceptId?: string): Promise<void> {
+    const holder = await this.holderOfBarcode(barcode, exceptId);
+    if (holder) throw new BarcodeUsedError(holder.name);
   }
 
   async listByCategory(category: string): Promise<Item[]> {
