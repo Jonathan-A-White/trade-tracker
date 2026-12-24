@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.174
+_2026-12-24_
+- Fixed: A charge you are saving is no longer said to be sorted on the other phone, and if the app closes before it is saved you now see it under Not saved.
+
 ## 0.1.173
 _2026-12-24_
 - Fixed: On Clean up, the cards no longer take changes while a write is being sent, so a late change is not silently lost.
