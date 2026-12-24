@@ -13,6 +13,8 @@ import type { UnitType } from "@/contracts/types";
 import { sendHoldText, useSendHold } from "@/factory/send-hold";
 import { UndoNotice } from "@/components/undo-notice";
 import { useUndo } from "@/hooks/use-undo";
+import { SaveError } from "@/components/feedback/save-error";
+import { PUT_BACK_FAILED, REMOVE_FAILED, useSave } from "@/hooks/use-save";
 
 const pendingLookupRepo = new PendingLookupRepository();
 const DISMISSED = "photo";
@@ -55,15 +57,29 @@ export function ItemDetailPage() {
   const { kept: keptDismissed, keep: keepDismissed, drop: dropDismissed } = useUndo<DiscardedLookup>(id);
   const lastDismissed = keptDismissed[DISMISSED];
 
+  // one for the price photo's Retry and Dismiss, one for Undo: each is said beside its own button
+  const { save: tryLookup, error: lookupError } = useSave();
+  const { save: tryPutBack, error: putBackError, clearError: clearPutBackError } = useSave();
+
+  async function handleRetry(lookupId: string) {
+    await tryLookup(() => pendingLookupRepo.retry(lookupId));
+  }
+
   async function handleDismiss(lookupId: string) {
-    const discarded = await pendingLookupRepo.discard(lookupId);
-    if (discarded) keepDismissed(DISMISSED, discarded);
+    await tryLookup(async () => {
+      const discarded = await pendingLookupRepo.discard(lookupId);
+      if (!discarded) return;
+      clearPutBackError();
+      keepDismissed(DISMISSED, discarded);
+    }, REMOVE_FAILED);
   }
 
   async function handleUndoDismiss() {
     if (!lastDismissed) return;
-    dropDismissed(DISMISSED);
-    await pendingLookupRepo.restoreDiscarded(lastDismissed);
+    // what is kept for Undo goes only once the price photo is back
+    if (await tryPutBack(() => pendingLookupRepo.restoreDiscarded(lastDismissed), PUT_BACK_FAILED)) {
+      dropDismissed(DISMISSED);
+    }
   }
 
   const storeMap = new Map(stores?.map((s) => [s.id, s.name]) ?? []);
@@ -188,7 +204,7 @@ export function ItemDetailPage() {
                   {(note?.kind === "failed" || note?.kind === "not-back") && priceLookup && (
                     <button
                       type="button"
-                      onClick={() => pendingLookupRepo.retry(priceLookup.id)}
+                      onClick={() => void handleRetry(priceLookup.id)}
                       className="font-medium text-blue-600 dark:text-blue-400 cursor-pointer"
                     >
                       {note.kind === "not-back" ? "Try again" : "Retry"}
@@ -215,10 +231,14 @@ export function ItemDetailPage() {
                   )}
                 </div>
               )}
+              {activeTripId && <SaveError error={lookupError} />}
               {activeTripId && lastDismissed && (
-                <UndoNotice onUndo={() => void handleUndoDismiss()}>
-                  Dismissed the price photo.
-                </UndoNotice>
+                <div>
+                  <UndoNotice onUndo={() => void handleUndoDismiss()}>
+                    Dismissed the price photo.
+                  </UndoNotice>
+                  <SaveError error={putBackError} />
+                </div>
               )}
 
               <div className="grid grid-cols-2 gap-3 text-sm">

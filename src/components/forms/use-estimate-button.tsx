@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { PendingLookupRepository } from "@/db/repositories/pending-lookup-repository";
 import { estimateHoldText, useSendHold } from "@/factory/send-hold";
+import { SaveError } from "@/components/feedback/save-error";
+import { useSave } from "@/hooks/use-save";
 
 const pendingLookupRepo = new PendingLookupRepository();
 
@@ -19,21 +21,21 @@ export function UseEstimateButton({ tripItemId, onAsked }: UseEstimateButtonProp
   const hold = useSendHold();
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const { save, error, clearError } = useSave();
 
   async function ask() {
     if (hold) {
+      clearError();
       setProblem(`${estimateHoldText(hold)} The price is unchanged.`);
       return;
     }
     setProblem(null);
     setAsking(true);
-    try {
-      const lookup = await pendingLookupRepo.askForEstimate(tripItemId);
-      if (lookup) onAsked();
+    await save(async () => {
+      if (await pendingLookupRepo.askForEstimate(tripItemId)) onAsked();
       else setProblem("Could not find this line. The price is unchanged.");
-    } finally {
-      setAsking(false);
-    }
+    });
+    setAsking(false);
   }
 
   return (
@@ -46,6 +48,7 @@ export function UseEstimateButton({ tripItemId, onAsked }: UseEstimateButtonProp
       >
         Use an estimate
       </button>
+      <SaveError error={error} className="mt-1" />
       {problem && (
         <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">
           {problem}

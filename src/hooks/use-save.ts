@@ -3,6 +3,7 @@ import { useCallback, useState } from "react";
 export const SAVE_FAILED = "Not saved. Please try again.";
 export const DELETE_FAILED = "Not deleted. Please try again.";
 export const REMOVE_FAILED = "Not removed. Please try again.";
+export const PUT_BACK_FAILED = "Not put back. Please try again.";
 
 /**
  * A write to the phone's database that can be refused (storage full, the database closed by the phone). `save` runs it and resolves

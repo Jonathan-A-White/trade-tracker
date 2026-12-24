@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { Fragment, useState, useEffect, useCallback } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useNavigate, Link, Outlet } from "react-router";
 import type { Item, TripItem } from "@/contracts/types";
@@ -21,7 +21,7 @@ import { ItemForm } from "@/components/forms/item-form";
 import { UndoNotice } from "@/components/undo-notice";
 import { useUndo } from "@/hooks/use-undo";
 import { SaveError } from "@/components/feedback/save-error";
-import { REMOVE_FAILED, useSave } from "@/hooks/use-save";
+import { PUT_BACK_FAILED, REMOVE_FAILED, useSave } from "@/hooks/use-save";
 
 
 const tripRepo = new TripRepository();
@@ -67,6 +67,11 @@ export default function ActiveTripPage() {
   const [fillingLookupId, setFillingLookupId] = useState<string | null>(null);
   const { save: tryRemove, error: removeError } = useSave();
   const { save: tryBudget, error: budgetError, clearError: clearBudgetError } = useSave();
+  // the line whose tap was refused, so the error is drawn beside what he tapped
+  const { save: tryLine, error: lineError } = useSave();
+  const [failedLineId, setFailedLineId] = useState<string | null>(null);
+  const { save: tryPutLineBack, error: putLineBackError, clearError: clearPutLineBackError } = useSave();
+  const { save: tryPutPhotoBack, error: putPhotoBackError, clearError: clearPutPhotoBackError } = useSave();
 
   // The page is keyed by the active trip; useTripLines reads the rest by its id.
   const trip = useLiveQuery(() => tripRepo.getActive(), []);
@@ -121,46 +126,65 @@ export default function ActiveTripPage() {
     async (id: string) => {
       await tryRemove(async () => {
         const line = await tripItemRepo.remove(id);
-        if (line) keepRemoved(REMOVED, { line, name: map[line.itemId]?.name ?? "Unknown Item" });
+        if (!line) return;
+        clearPutLineBackError();
+        keepRemoved(REMOVED, { line, name: map[line.itemId]?.name ?? "Unknown Item" });
       }, REMOVE_FAILED);
     },
-    [keepRemoved, map, tryRemove],
+    [keepRemoved, map, tryRemove, clearPutLineBackError],
   );
 
   const handleUndoRemove = useCallback(async () => {
     if (!lastRemoved) return;
-    dropRemoved(REMOVED);
-    await tripItemRepo.restore(lastRemoved.line);
-  }, [lastRemoved, dropRemoved]);
+    // what is kept for Undo goes only once the line is back
+    if (await tryPutLineBack(() => tripItemRepo.restore(lastRemoved.line), PUT_BACK_FAILED)) dropRemoved(REMOVED);
+  }, [lastRemoved, dropRemoved, tryPutLineBack]);
 
-  const handleRetryPending = useCallback(async (lookupId: string) => {
-    await pendingLookupRepo.retry(lookupId);
-  }, []);
+  const writeLine = useCallback(
+    async (lineId: string, write: () => unknown, failed?: string) => {
+      setFailedLineId(null);
+      if (!(await tryLine(write, failed))) setFailedLineId(lineId);
+    },
+    [tryLine],
+  );
 
-  const handleClearPriceFlag = useCallback(async (id: string) => {
-    await tripItemRepo.clearPriceFlag(id);
-  }, []);
+  const handleRetryPending = useCallback(
+    (lineId: string, lookupId: string) => writeLine(lineId, () => pendingLookupRepo.retry(lookupId)),
+    [writeLine],
+  );
+
+  const handleClearPriceFlag = useCallback(
+    (lineId: string) => writeLine(lineId, () => tripItemRepo.clearPriceFlag(lineId)),
+    [writeLine],
+  );
 
   const handleChangePendingQuantity = useCallback(
-    async (lookupId: string, quantity: number) => {
-      await pendingLookupRepo.setQuantity(lookupId, quantity);
-    },
-    [],
+    (lineId: string, lookupId: string, quantity: number) =>
+      writeLine(lineId, () => pendingLookupRepo.setQuantity(lookupId, quantity)),
+    [writeLine],
   );
 
   const handleDiscardPending = useCallback(
-    async (lookupId: string) => {
-      const discarded = await pendingLookupRepo.discard(lookupId);
-      if (discarded) keepDiscarded(DISCARDED, discarded);
-    },
-    [keepDiscarded],
+    (lineId: string, lookupId: string) =>
+      writeLine(
+        lineId,
+        async () => {
+          const discarded = await pendingLookupRepo.discard(lookupId);
+          if (!discarded) return;
+          clearPutPhotoBackError();
+          keepDiscarded(DISCARDED, discarded);
+        },
+        REMOVE_FAILED,
+      ),
+    [writeLine, keepDiscarded, clearPutPhotoBackError],
   );
 
   const handleUndoDiscard = useCallback(async () => {
     if (!lastDiscarded) return;
-    dropDiscarded(DISCARDED);
-    await pendingLookupRepo.restoreDiscarded(lastDiscarded);
-  }, [lastDiscarded, dropDiscarded]);
+    if (await tryPutPhotoBack(() => pendingLookupRepo.restoreDiscarded(lastDiscarded), PUT_BACK_FAILED)) {
+      dropDiscarded(DISCARDED);
+    }
+  }, [lastDiscarded, dropDiscarded, tryPutPhotoBack]);
 
   const handleFillByHand = useCallback((lookupId: string) => {
     setFillingLookupId(lookupId);
@@ -287,6 +311,7 @@ export default function ActiveTripPage() {
             >
               Removed {lastRemoved.name}.
             </UndoNotice>
+            <SaveError error={putLineBackError} className="pt-1" />
           </div>
         )}
         {lastDiscarded && (
@@ -297,6 +322,7 @@ export default function ActiveTripPage() {
             >
               Discarded the photo of {lastDiscarded.lookup.barcode}.
             </UndoNotice>
+            <SaveError error={putPhotoBackError} className="pt-1" />
           </div>
         )}
         {items.length > 0 && (
@@ -352,17 +378,24 @@ export default function ActiveTripPage() {
               </div>
             ) : filteredItems.map((ti) => {
               const item = map[ti.itemId];
+              const lineFailed = (
+                <SaveError error={failedLineId === ti.id ? lineError : null} className="px-4 py-2" />
+              );
               if (ti.pending && lookups[ti.itemId]) {
                 return (
-                  <PendingLineRow
-                    key={ti.id}
-                    lookup={lookups[ti.itemId]}
-                    onFillByHand={handleFillByHand}
-                    onDiscard={handleDiscardPending}
-                    onRetry={handleRetryPending}
-                    quantity={ti.quantity}
-                    onQuantityChange={handleChangePendingQuantity}
-                  />
+                  <Fragment key={ti.id}>
+                    <PendingLineRow
+                      lookup={lookups[ti.itemId]}
+                      onFillByHand={handleFillByHand}
+                      onDiscard={(lookupId) => void handleDiscardPending(ti.id, lookupId)}
+                      onRetry={(lookupId) => void handleRetryPending(ti.id, lookupId)}
+                      quantity={ti.quantity}
+                      onQuantityChange={(lookupId, quantity) =>
+                        void handleChangePendingQuantity(ti.id, lookupId, quantity)
+                      }
+                    />
+                    {lineFailed}
+                  </Fragment>
                 );
               }
               if (editingId === ti.id && editField) {
@@ -395,25 +428,27 @@ export default function ActiveTripPage() {
                 );
               }
               return (
-                <TripItemRow
-                  key={ti.id}
-                  tripItem={ti}
-                  itemName={item?.name ?? "Unknown Item"}
-                  unitType={item?.unitType ?? "each"}
-                  editable
-                  onEditPrice={handleEditPrice}
-                  onEditQuantity={handleEditQuantity}
-                  onRemove={handleRemove}
-                  onClearPriceFlag={handleClearPriceFlag}
-                  priceLookupNote={priceLookupNote(priceLookups[ti.itemId], notSent)}
-                  onPhotoPrice={
-                    item ? () => navigate(photoPricePath(item)) : undefined
-                  }
-                  onRetryPriceLookup={() => handleRetryPending(priceLookups[ti.itemId].id)}
-                  onDismissPriceLookup={() =>
-                    handleDiscardPending(priceLookups[ti.itemId].id)
-                  }
-                />
+                <Fragment key={ti.id}>
+                  <TripItemRow
+                    tripItem={ti}
+                    itemName={item?.name ?? "Unknown Item"}
+                    unitType={item?.unitType ?? "each"}
+                    editable
+                    onEditPrice={handleEditPrice}
+                    onEditQuantity={handleEditQuantity}
+                    onRemove={handleRemove}
+                    onClearPriceFlag={(lineId) => void handleClearPriceFlag(lineId)}
+                    priceLookupNote={priceLookupNote(priceLookups[ti.itemId], notSent)}
+                    onPhotoPrice={
+                      item ? () => navigate(photoPricePath(item)) : undefined
+                    }
+                    onRetryPriceLookup={() => void handleRetryPending(ti.id, priceLookups[ti.itemId].id)}
+                    onDismissPriceLookup={() =>
+                      void handleDiscardPending(ti.id, priceLookups[ti.itemId].id)
+                    }
+                  />
+                  {lineFailed}
+                </Fragment>
               );
             })}
           </div>
