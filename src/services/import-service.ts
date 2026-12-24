@@ -1,4 +1,6 @@
 import { db } from "@/db/database";
+import { ItemRepository } from "@/db/repositories/item-repository";
+import { newManualBarcode } from "@/services/trip-exchange-service";
 import type {
   Store,
   Item,
@@ -153,7 +155,20 @@ export function validateTripsImportData(data: unknown): {
   return { valid: errors.length === 0, errors };
 }
 
-export async function importItemsData(jsonString: string): Promise<{ added: number; skipped: number }> {
+/** An item of the file that was not added, and the item that already has its barcode. */
+export interface LeftOutItem {
+  name: string;
+  holderName: string;
+}
+
+export interface ItemsImportResult {
+  added: number;
+  skipped: number;
+  leftOut: LeftOutItem[];
+}
+
+/** Adds the items the phone does not have; one whose barcode another item holds is left out, never written over it. */
+export async function importItemsData(jsonString: string): Promise<ItemsImportResult> {
   const parsed: unknown = JSON.parse(jsonString);
   const validation = validateItemsImportData(parsed);
 
@@ -162,22 +177,31 @@ export async function importItemsData(jsonString: string): Promise<{ added: numb
   }
 
   const data = parsed as ImportItemsData;
+  const items = new ItemRepository();
   let added = 0;
   let skipped = 0;
+  const leftOut: LeftOutItem[] = [];
 
   await db.transaction("rw", [db.items], async () => {
     for (const item of data.items) {
       const existing = await db.items.get(item.id);
       if (existing) {
         skipped++;
+        continue;
+      }
+      // String(): a hand-edited file may hold a number, or no barcode at all
+      const barcode = String(item.barcode ?? "").trim() ? item.barcode : newManualBarcode();
+      const holder = await items.holderOfBarcode(barcode);
+      if (holder) {
+        leftOut.push({ name: item.name, holderName: holder.name });
       } else {
-        await db.items.add(item);
+        await db.items.add({ ...item, barcode });
         added++;
       }
     }
   });
 
-  return { added, skipped };
+  return { added, skipped, leftOut };
 }
 
 export async function importTripsData(jsonString: string): Promise<{ added: number; skipped: number }> {

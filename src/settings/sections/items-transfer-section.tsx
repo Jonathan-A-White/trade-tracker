@@ -1,6 +1,6 @@
 import { useState, useRef } from "react";
 import { exportItemsData, downloadAsFile } from "@/services/export-service";
-import { validateItemsImportData, importItemsData } from "@/services/import-service";
+import { validateItemsImportData, importItemsData, type ItemsImportResult } from "@/services/import-service";
 import {
   AddedSummary,
   ConfirmModal,
@@ -13,7 +13,7 @@ import {
 
 export function ItemsTransferSection() {
   const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<{ added: number; skipped: number } | null>(null);
+  const [result, setResult] = useState<ItemsImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingData, setPendingData] = useState<string | null>(null);
@@ -59,7 +59,9 @@ export function ItemsTransferSection() {
       setResult(imported);
       setPendingData(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Import failed");
+      console.error(err);
+      // the import is one transaction, so a refusal leaves the phone as it was
+      setError("Not imported. Nothing on this phone was changed.");
     } finally {
       setImporting(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -108,6 +110,11 @@ export function ItemsTransferSection() {
               noun="item"
               skippedTail="already in library"
             />
+            {result.leftOut.map((item, index) => (
+              <p key={index}>
+                Left out "{item.name}": "{item.holderName}" already has its barcode.
+              </p>
+            ))}
           </SuccessNote>
         )}
       </SectionCard>

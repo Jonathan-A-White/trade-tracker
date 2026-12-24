@@ -85,7 +85,9 @@ export default function ExportPage() {
       setImportSuccess(true);
       setPendingImportData(null);
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : "Import failed");
+      console.error(err);
+      // the restore is one transaction, so a refusal leaves the phone as it was
+      setImportError("Not restored. Nothing on this phone was changed.");
     } finally {
       setImporting(false);
       if (fileInputRef.current) {
