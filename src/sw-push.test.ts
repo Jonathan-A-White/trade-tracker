@@ -182,6 +182,69 @@ describe("the service worker's push", () => {
   });
 });
 
+// The open window may be one this worker does not control (matchAll is asked for those too): the browser refuses to move it
+// (mw-mr4xgrw.111).
+describe("a tap with a window open that will not do as asked", () => {
+  const TARGET = `${SCOPE}sort/a1`;
+  const refusal = () => new DOMException("Not allowed", "InvalidAccessError");
+
+  /** As Chrome has it: a tap allows one focus() or openWindow() and refuses the next; navigate() takes none. */
+  function tap(window: { navigate?: () => Promise<undefined>; focus?: () => Promise<undefined> } = {}) {
+    let allowed = 1;
+    const interact = async () => {
+      if (allowed-- < 1) throw refusal();
+    };
+    const open = {
+      url: SCOPE,
+      focus: vi.fn(async () => {
+        await interact();
+        await window.focus?.();
+      }),
+      navigate: vi.fn<NonNullable<WindowClientLike["navigate"]>>(async () => window.navigate?.()),
+      postMessage: vi.fn(),
+    };
+    const worker = fakeWorker([open]);
+    const openWindow = vi.fn<PushScope["clients"]["openWindow"]>(async () => interact());
+    worker.scope.clients.openWindow = openWindow;
+    const click = clickEvent({ url: "sort/a1" });
+    handleNotificationClick(worker.scope, click.event);
+    return { open, openWindow, settled: click.settled };
+  }
+
+  it("a window this worker does not control: the tap opens one at the target", async () => {
+    const { openWindow, settled } = tap({ navigate: async () => Promise.reject(new TypeError("This service worker is not the client's active service worker.")) });
+    await settled();
+    expect(openWindow).toHaveBeenCalledTimes(1);
+    expect(openWindow).toHaveBeenCalledWith(TARGET);
+  });
+
+  it("a window that will not take the focus is still moved to the target", async () => {
+    const { open, openWindow, settled } = tap({ focus: async () => Promise.reject(refusal()) });
+    await settled();
+    expect(open.navigate).toHaveBeenCalledWith(TARGET);
+    expect(openWindow).not.toHaveBeenCalled();
+  });
+
+  it("a window that moves is brought to the front and no other is opened", async () => {
+    const { open, openWindow, settled } = tap();
+    await settled();
+    expect(open.navigate).toHaveBeenCalledWith(TARGET);
+    expect(open.focus).toHaveBeenCalledTimes(1);
+    expect(openWindow).not.toHaveBeenCalled();
+  });
+
+  it("the focus goes to the client the move answers with, the old one being gone", async () => {
+    const moved = { focus: vi.fn(async () => {}) };
+    const open: WindowClientLike = { url: SCOPE, focus: vi.fn(async () => {}), navigate: vi.fn(async () => moved), postMessage: vi.fn() };
+    const worker = fakeWorker([open]);
+    const click = clickEvent({ url: "sort/a1" });
+    handleNotificationClick(worker.scope, click.event);
+    await click.settled();
+    expect(moved.focus).toHaveBeenCalledTimes(1);
+    expect(open.focus).not.toHaveBeenCalled();
+  });
+});
+
 // While an event is open the browser holds a new build's worker back, so his update tap cannot take (mw-mr4xgrw.101).
 describe("an event of the service worker's that never finishes", () => {
   const never = () => new Promise<never>(() => {});

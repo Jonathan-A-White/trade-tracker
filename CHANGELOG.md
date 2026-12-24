@@ -3,6 +3,7 @@
 ## 0.1.175
 _2026-12-24_
 - Fixed: When the app cannot reach its server, or the server is slow, Done now checks YNAB for your other phone's entry before adding the charge.
+- Fixed: Tapping a charge's notification now opens it even when the app already open would not move there.
 
 ## 0.1.174
 _2026-12-24_

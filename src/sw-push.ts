@@ -90,7 +90,8 @@ function readPush(data: { json(): unknown; text(): string } | null | undefined):
 export interface WindowClientLike {
   url: string;
   focus(): Promise<unknown>;
-  navigate?(url: string): Promise<unknown>;
+  /** Refused for a window this worker does not control; answers with the client that now shows the URL. */
+  navigate?(url: string): Promise<Pick<WindowClientLike, "focus"> | null | void>;
   postMessage(message: unknown): void;
 }
 
@@ -140,7 +141,7 @@ export function handlePush(scope: PushScope, event: PushEventLike): void {
   );
 }
 
-/** A tap on the notification: the app opens at the charge's sheet, in its open window when there is one. */
+/** A tap on the notification: the app opens at the charge's sheet, in its open window when there is one that will move. */
 export function handleNotificationClick(scope: PushScope, event: NotificationClickLike): void {
   event.notification.close();
   const data = event.notification.data as { url?: unknown } | undefined;
@@ -150,9 +151,15 @@ export function handleNotificationClick(scope: PushScope, event: NotificationCli
       scope.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (open) => {
         const window = open.find((client) => client.url.startsWith(scope.registration.scope));
         if (window?.navigate) {
-          await window.focus();
-          await window.navigate(target);
-          return;
+          // Moved first, focused after: a tap allows one focus() or openWindow() and navigate() takes none, so the
+          // openWindow below is still allowed when the move is refused (mw-mr4xgrw.111).
+          try {
+            const moved = await window.navigate(target);
+            await (moved ?? window).focus().catch(() => {});
+            return;
+          } catch {
+            // not a window this worker may move: open one
+          }
         }
         await scope.clients.openWindow(target);
       }),
