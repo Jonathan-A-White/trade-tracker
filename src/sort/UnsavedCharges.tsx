@@ -3,7 +3,7 @@
 // sheet of a charge that has gone from the feed draws its own.
 import { useState } from "react";
 import type { FamilyFeed } from "./sort-context";
-import { findUnsaved, forgetUnsaved, keepUnsaved, noteWritten, type UnsavedCharge } from "./unsaved";
+import { findUnsaved, forgetUnsaved, keepUnsaved, noteWritten, type UnsavedWrite } from "./unsaved";
 import { money } from "./waiting";
 
 const ROW = "flex flex-col gap-1 rounded-lg bg-white dark:bg-gray-800 border border-red-200 dark:border-red-900 px-3 py-2";
@@ -12,7 +12,7 @@ const SMALL_BUTTON = "min-h-12 rounded-lg border border-gray-300 dark:border-gra
 /** Said of a write that never failed: the app was closed while it was being made. */
 const CLOSED_REASON = "The app was closed before this was saved.";
 
-async function tryAgain(entry: UnsavedCharge, family: FamilyFeed): Promise<void> {
+async function tryAgain(entry: UnsavedWrite, family: FamilyFeed): Promise<void> {
   const { charge, input } = entry;
   const id = charge.alert.id;
   // Home's line and the sheet's are the same write
@@ -39,17 +39,17 @@ async function tryAgain(entry: UnsavedCharge, family: FamilyFeed): Promise<void>
   }
 }
 
-export function UnsavedList({ entries, family, onDismissed }: { entries: readonly UnsavedCharge[]; family: FamilyFeed; onDismissed?: () => void }) {
+export function UnsavedList({ entries, family, onDismissed }: { entries: readonly UnsavedWrite[]; family: FamilyFeed; onDismissed?: () => void }) {
   const [busy, setBusy] = useState(false);
 
-  function dismiss({ charge, claimed, asked }: UnsavedCharge) {
+  function dismiss({ charge, claimed, asked }: UnsavedWrite) {
     // a taken charge leaves this phone's list with its line: the next feed read must not put it down to another phone
     if (claimed || asked) family.feed.forget(charge.alert.id);
     forgetUnsaved(charge.alert.id);
     onDismissed?.();
   }
 
-  async function retry(entry: UnsavedCharge) {
+  async function retry(entry: UnsavedWrite) {
     setBusy(true);
     try {
       await tryAgain(entry, family);

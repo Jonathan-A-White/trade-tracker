@@ -25,7 +25,7 @@ import { reconcileReceipt } from "@/services/receipt-reconcile";
 import { RECEIPT_DEADLINE_MS, type ReceiptReader } from "./receipt-read";
 import { SUGGEST_DEADLINE_MS, makeSortChargeAsk, type SortChargeAsk } from "./suggest";
 import { useAlerts, type AlertsFeed } from "./useAlerts";
-import { UNSAVED_KEY, findUnsaved, forgetUnsaved, keepUnsaved, parseUnsaved, patchUnsaved, readUnsaved, unsavedSnapshot, type UnsavedCharge } from "./unsaved";
+import { UNSAVED_KEY, findUnsaved, forgetUnsaved, keepUnsaved, parseUnsaved, patchUnsaved, readUnsaved, unsavedSnapshot, type UnsavedCharge, type UnsavedWrite } from "./unsaved";
 import {
   DROPPED_KEY,
   HANDED_KEY,
@@ -103,9 +103,11 @@ interface Hands {
   /** `ours`: this phone's claim may be what took the charge off the feed, so a read that finds it gone says nothing of who sorted it */
   holds: Map<string, { holders: number; ours: boolean; foundGone: boolean }>;
   asked: Set<string>;
+  /** charges this phone took with nothing to write, forgotten since the feed stopped listing them: the sheet still knows them */
+  tookUnwritten: Set<string>;
 }
 
-const newHands = (): Hands => ({ holds: new Map(), asked: new Set() });
+const newHands = (): Hands => ({ holds: new Map(), asked: new Set(), tookUnwritten: new Set() });
 
 const HandsContext = createContext<Hands>(newHands());
 
@@ -216,7 +218,7 @@ export interface FamilyFeed {
   /** today's sorted charges, newest first */
   sorted: SortedRecord[];
   /** the charges Done took and did not write: the write failed, or the app was closed first (src/sort/unsaved.ts), oldest first */
-  unsaved: UnsavedCharge[];
+  unsaved: UnsavedWrite[];
   me: string | null;
   /** the other person of a family of two; null when the cards do not say */
   other: string | null;
@@ -236,14 +238,16 @@ export interface FamilyFeed {
   receiptTimeoutMs: number;
   /**
    * Takes the charge before it is written (the feed's `take`; not asked for one this phone is known to have taken). `write` is kept
-   * on the phone before the claim goes out. Call `release` when the write has ended, made or kept as failed: until then the charge
+   * on the phone before the claim goes out, also when there is nothing to write (its `input` null). Call `release` when the write has ended, made or kept as failed: until then the charge
    * is in hand, and a feed read that finds a charge this phone may have taken gone names nobody. `lookFirst`: the claim did not
    * come back 'claimed' (refused, unanswered), or it is this phone's earlier unanswered one that took the charge, so another phone
    * may have written it: the write must look in YNAB for its marker before it makes one.
    */
-  takeCharge: (alert: FamilyAlert, write?: KeptWrite) => Promise<{ taken: "claimed" | "gone" | "unreached"; lookFirst: boolean; release: () => void }>;
+  takeCharge: (alert: FamilyAlert, write: KeptWrite) => Promise<{ taken: "claimed" | "gone" | "unreached"; lookFirst: boolean; release: () => void }>;
   /** whether this run of the app is taking or writing the charge now: 'theirs' when the claim failed, so another phone may take it */
   holding: (alertId: string) => "ours" | "theirs" | null;
+  /** whether this phone took the charge with nothing to write and was closed before it could say so */
+  tookUnwritten: (alertId: string) => boolean;
   /** keeps that this phone sorted the charge; `claimed` false claims it for every phone now (or later, when unreached) */
   sortedHere: (charge: WaitingCharge, claimed: boolean) => void;
 }
@@ -423,7 +427,7 @@ export function useFamilyFeed(): FamilyFeed {
   const unsaved = useMemo(() => {
     void inHand;
     // a write this run is still making and that has not failed is not one to show
-    return parseUnsaved(unsavedRaw).filter((u) => u.reason !== "" || !hands.holds.has(u.charge.alert.id));
+    return parseUnsaved(unsavedRaw).filter((u): u is UnsavedWrite => u.input !== null && (u.reason !== "" || !hands.holds.has(u.charge.alert.id)));
   }, [unsavedRaw, inHand, hands]);
 
   const meRef = useRef({ book, me, other });
@@ -459,12 +463,18 @@ export function useFamilyFeed(): FamilyFeed {
     },
     [hands],
   );
-  // a charge an earlier run asked for and the backend still lists was never taken by that claim
+  // a charge an earlier run asked for and the backend still lists was never taken by that claim; one with nothing to write that it
+  // no longer lists has nothing left to remember
   const onRead = useCallback(
     (listed: FamilyAlert[]) => {
-      for (const { charge, claimed, asked } of readUnsaved()) {
+      for (const { charge, claimed, asked, input } of readUnsaved()) {
         const id = charge.alert.id;
-        if (asked && !claimed && !hands.asked.has(id) && listed.some((alert) => alert.id === id)) patchUnsaved(id, { asked: false });
+        const still = listed.some((alert) => alert.id === id);
+        if (asked && !claimed && !hands.asked.has(id) && still) patchUnsaved(id, { asked: false });
+        if (input === null && !still && !hands.holds.has(id)) {
+          if (claimed || asked) hands.tookUnwritten.add(id);
+          forgetUnsaved(id);
+        }
       }
     },
     [hands],
@@ -491,8 +501,9 @@ export function useFamilyFeed(): FamilyFeed {
     },
     [hands],
   );
+  const tookUnwritten = useCallback((alertId: string) => hands.tookUnwritten.has(alertId), [hands]);
   const takeCharge = useCallback(
-    async (alert: FamilyAlert, write?: KeptWrite) => {
+    async (alert: FamilyAlert, write: KeptWrite) => {
       const { id } = alert;
       const before = findUnsaved(id);
       // held before anything is awaited, so a second Done or Try again finds it in hand
@@ -506,8 +517,8 @@ export function useFamilyFeed(): FamilyFeed {
         handsChanged();
       };
       handsChanged();
-      // kept before the claim goes out: an app closed from here on still has the write
-      if (write) keepUnsaved({ ...write, claimed: !!before?.claimed, asked: !before?.claimed, reason: before?.reason ?? "" });
+      // kept before the claim goes out: an app closed from here on still has the write, or knows the claim was this phone's
+      keepUnsaved({ ...write, claimed: !!before?.claimed, asked: !before?.claimed, reason: before?.reason ?? "" });
       // one this phone took and could not write is already its own
       if (before?.claimed) return { taken: "claimed" as const, lookFirst: false, release };
 
@@ -600,6 +611,7 @@ export function useFamilyFeed(): FamilyFeed {
     receiptTimeoutMs: seams.receiptTimeoutMs ?? RECEIPT_DEADLINE_MS,
     takeCharge,
     holding,
+    tookUnwritten,
     sortedHere,
   };
 }

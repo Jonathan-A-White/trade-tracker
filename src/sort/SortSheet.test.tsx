@@ -24,9 +24,10 @@ import { NotAllowed } from "@/factory/mill";
 import { keepReceiptShots, type ReceiptReader } from "./receipt-read";
 import type { ReceiptReconcileAnswer } from "@/contracts/types";
 import { LEARNED_KEY, readHistory, recordCharge, type SortChargeAnswer, type SortChargeAsk } from "./suggest";
-import { PENDING_CLAIMS_KEY, TAKE_TIMEOUT_MS } from "./useAlerts";
+import { KEPT_FEED_KEY, PENDING_CLAIMS_KEY, TAKE_TIMEOUT_MS } from "./useAlerts";
 import { cardBook } from "@/family/cards";
-import { waitingCharges } from "./waiting";
+import { chargeDate, waitingCharges } from "./waiting";
+import { UNSAVED_KEY } from "./unsaved";
 
 vi.mock("@/scanner/capture-still", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/scanner/capture-still")>()),
@@ -2236,6 +2237,112 @@ describe("the Sort sheet: a write that fails after the take is said where he is 
     expect(await screen.findByRole("list", { name: "Sorted today" })).toHaveTextContent("Jonathan");
     expect(create.mock.calls).toEqual([[expect.objectContaining({ amount: 8.5, categoryId: "c2" }), { localId: `alert-${alert.id}`, lookFirst: true }]]);
     expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
+  });
+
+  describe("a transfer YNAB already holds, which Done does not write (mw-mr4xgrw.125)", () => {
+    beforeEach(async () => {
+      await new YnabRepository().applyAccounts([accountOf("pnc", "PNC Checking"), accountOf("awf", "Amazon & Whole Foods", "creditCard")], 2);
+      await new YnabRepository().applyPayees([{ id: "tp-awf", name: "Transfer : Amazon & Whole Foods", deleted: false, transfer_account_id: "awf" }], 1);
+    });
+    /** Done on a payment YNAB holds as a transfer, then the app is closed with the claim unanswered. */
+    const closedDuringDone = async (user: ReturnType<typeof userEvent.setup>, claim: AlertsClient["claim"]) => {
+      const held = fakeYnab("good", [{ id: "b1", name: "Our Budget", categoryGroups: [], accounts: [], payees: [] }]);
+      const date = chargeDate(JUST_NOW);
+      held.transactions.push(
+        { id: "h1", account_id: "pnc", date, amount: -684_730, payee_name: "Transfer : Amazon & Whole Foods", category_id: null, transfer_account_id: "awf" },
+        { id: "h2", account_id: "awf", date, amount: 684_730, payee_name: "Transfer : PNC Checking", category_id: null, transfer_account_id: "pnc" },
+      );
+      const real = client;
+      client = { ...real, claim };
+      const alert = backend.receive({ kind: "charge", amount: "684.73", last4: "4944", when: JUST_NOW });
+      const phone = renderPhone(`/sort/${alert.id}`, { refreshTally: () => refreshTally(createYnabClient("good", held.fetch)) });
+      const sheet = await screen.findByRole("dialog", { name: "$684.73 at A charge" });
+      expect(await within(sheet).findByText("Transfer from PNC Checking to Amazon & Whole Foods")).toBeInTheDocument();
+      const done = within(sheet).getByRole("button", { name: "Done" });
+      await waitFor(() => expect(done).toBeEnabled());
+      await user.click(done);
+      return { alert, phone, real };
+    };
+    const reads = () => backend.requests.filter((r) => r.method === "GET" && r.path.startsWith("/api/alerts?")).length;
+
+    it("closed during a held transfer: the next open names no other phone and shows no line (mw-mr4xgrw.125)", async () => {
+      const user = userEvent.setup();
+      const claim = client.claim;
+      const { phone, real } = await closedDuringDone(user, async (id) => {
+        await claim(id);
+        return new Promise<boolean>(() => {});
+      });
+      await waitFor(() => expect(backend.feed).toEqual([]));
+
+      client = real;
+      const before = reads();
+      restart(phone);
+
+      await waitFor(() => expect(reads()).toBeGreaterThan(before));
+      expect(await screen.findByRole("heading", { name: "Waiting · 0" })).toBeInTheDocument();
+      await settle();
+      expect(screen.queryByRole("list", { name: "Sorted today" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
+      expect(localStorage.getItem(UNSAVED_KEY)).toBeNull();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("closed during a held transfer and opened again on its sheet: it is not said to be sorted on another phone (mw-mr4xgrw.125)", async () => {
+      const user = userEvent.setup();
+      const claim = client.claim;
+      const { alert, phone, real } = await closedDuringDone(user, async (id) => {
+        await claim(id);
+        return new Promise<boolean>(() => {});
+      });
+      await waitFor(() => expect(backend.feed).toEqual([]));
+
+      client = real;
+      phone.unmount();
+      renderPhone(`/sort/${alert.id}`);
+
+      // the screen, not one dialog: the sheet's dialog is replaced while the phone's settings and the feed are read
+      expect(await screen.findByText("You sorted this charge already.")).toBeInTheDocument();
+      expect(screen.queryByText(/sorted on another phone/)).not.toBeInTheDocument();
+    });
+
+    it("closed during a held transfer after a read that no longer listed it: nothing is left kept, and nobody is named (mw-mr4xgrw.125)", async () => {
+      const user = userEvent.setup();
+      const claim = client.claim;
+      const { phone, real } = await closedDuringDone(user, async (id) => {
+        await claim(id);
+        return new Promise<boolean>(() => {});
+      });
+      await waitFor(() => expect(backend.feed).toEqual([]));
+      readFeedAgain();
+      await waitFor(() => expect(localStorage.getItem(KEPT_FEED_KEY)).toBe("[]"));
+      // still in hand: what was kept of the claim stands
+      expect(localStorage.getItem(UNSAVED_KEY)).not.toBeNull();
+
+      client = real;
+      restart(phone);
+
+      await waitFor(() => expect(localStorage.getItem(UNSAVED_KEY)).toBeNull());
+      expect(screen.queryByRole("list", { name: "Sorted today" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
+    });
+
+    it("closed during a held transfer whose claim never reached the backend: a charge the other phone takes after is theirs (mw-mr4xgrw.125)", async () => {
+      const user = userEvent.setup();
+      const { alert, phone, real } = await closedDuringDone(user, () => new Promise<boolean>(() => {}));
+
+      client = real;
+      const before = reads();
+      restart(phone);
+      await waitFor(() => expect(reads()).toBeGreaterThan(before));
+      expect(await screen.findByRole("heading", { name: "Waiting · 1" })).toBeInTheDocument();
+      await settle();
+      expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
+      await otherClaims(alert.id);
+      readFeedAgain();
+
+      expect(within(await sortedToday()).getByText("Sarah")).toBeInTheDocument();
+      expect(localStorage.getItem(UNSAVED_KEY)).toBeNull();
+    });
   });
 
   it("claim answered late: the backend claims at once and answers after the deadline; Sorted today names this phone (mw-mr4xgrw.104)", async () => {

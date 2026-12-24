@@ -150,13 +150,14 @@ export function useAlerts(client: AlertsClient | null, options: UseAlertsOptions
         if (!current) return;
         const stillPending = new Set(pendingClaims());
         const fresh = page.alerts.filter((a) => !stillPending.has(a.id)).sort((a, b) => a.seq - b.seq);
-        onRead.current?.(fresh);
         const before = last.current;
         if (before) {
           const now = new Set(fresh.map((a) => a.id));
           const gone = before.filter((a) => !now.has(a.id) && !stillPending.has(a.id));
           if (gone.length > 0) onGone.current?.(gone);
         }
+        // after onGone, which reads what the phone kept of the charges now missing
+        onRead.current?.(fresh);
         last.current = fresh;
         localStorage.setItem(KEPT_FEED_KEY, JSON.stringify(fresh));
         setAlerts(fresh);

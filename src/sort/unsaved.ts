@@ -2,6 +2,8 @@
 // an app closed in between still has it; one that failed (the phone would not keep the transaction) stays too. Either way the charge
 // may be off the family's list and not in YNAB, so this phone keeps the write itself until it is made (Home's "Not saved", with Try
 // again) or dismissed. While this run of the app is still writing one that has not failed, it is not shown (sort-context.tsx).
+// A transfer YNAB already holds has nothing to write (`input` null): only its claim is kept, so that an app closed during it names
+// no other phone. It is never shown, and is forgotten once the feed no longer lists the charge.
 import { rememberAccount } from "@/family/cards";
 import type { YnabTransactionInput } from "@/contracts/types";
 import { learnChoice, recordCharge } from "./suggest";
@@ -13,7 +15,8 @@ export const UNSAVED_KEY = "tradetracker-sort-unsaved";
 /** One write not made, with all that Done would have done once it was made. */
 export interface UnsavedCharge {
   charge: WaitingCharge;
-  input: YnabTransactionInput;
+  /** null: there is nothing to write */
+  input: YnabTransactionInput | null;
   /** the family's feed gave the charge to this phone; false: it was out of reach, and the charge is still everybody's */
   claimed: boolean;
   /** this phone sent a claim and never heard the answer, so a charge gone from the feed may be its own claim's doing */
@@ -27,6 +30,9 @@ export interface UnsavedCharge {
   /** the account he chose for a card the book did not map */
   account: { lastFour: string; accountId: string } | null;
 }
+
+/** A write not made: what "Not saved" shows. */
+export type UnsavedWrite = UnsavedCharge & { input: YnabTransactionInput };
 
 /** Held here when the phone's storage would not take the list either: it then lasts as long as the app is open. */
 let held: string | null = null;

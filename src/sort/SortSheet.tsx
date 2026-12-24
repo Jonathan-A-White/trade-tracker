@@ -614,7 +614,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
       account: !cardAccount && chosenAccount && alert.last4 ? { lastFour: alert.last4, accountId: chosenAccount } : null,
     };
     // the first Done of the family takes it: one another phone already took is not written twice
-    const { taken, lookFirst, release } = await family.takeCharge(alert, write ? { ...toNote, input: write.input } : undefined);
+    const { taken, lookFirst, release } = await family.takeCharge(alert, { ...toNote, input: write?.input ?? null });
     if (taken === "gone") {
       // the feed is read again, and the sheet says it was sorted on another phone
       setSaving(false);
@@ -1039,7 +1039,7 @@ export function SortSheet({ family, alertId, onClose }: { family: FamilyFeed; al
     const record = readSorted().find((r) => r.id === alertId);
     body = (
       <p className="mt-4 text-base text-gray-700 dark:text-gray-300">
-        {record && record.by === (family.me ?? "This phone")
+        {(record && record.by === (family.me ?? "This phone")) || family.tookUnwritten(alertId)
           ? "You sorted this charge already."
           : "This charge is not waiting any more: it was sorted on another phone."}
       </p>
