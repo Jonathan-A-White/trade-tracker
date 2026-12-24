@@ -79,3 +79,10 @@ test.describe("with the service worker", () => {
     await scanIntoNewItem(page);
   });
 });
+
+// The reader's .wasm is answered by the precache, so a runtime route for .wasm files would never serve (mw-mr4xgrw.130).
+test("the built worker precaches the reader's .wasm and has no other cache for it", async ({ request }) => {
+  const worker = await (await request.get("sw.js")).text();
+  expect(worker).toMatch(/url:"assets\/zxing_reader-[\w-]+\.wasm"/);
+  expect(worker).not.toContain("wasm-cache");
+});

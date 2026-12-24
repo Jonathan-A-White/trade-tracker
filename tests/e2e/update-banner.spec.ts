@@ -1,7 +1,7 @@
 // The update tap with real service workers (mw-mr4xgrw.101: "I keep tapping update ready tap to reload on it does it but then
 // the banner keeps staying up top"). The spec serves dist/ itself, so it can put up a second build: the same files with another
 // sw.js (index.html at a new revision, marked with a meta tag) and a changelog with news. A request the old worker never
-// finishes is a same-origin .wasm (the generated worker answers those itself) that this server leaves open.
+// finishes is /hang, which the served sw.js is given a handler for (HOLD) and this server leaves open.
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
@@ -26,6 +26,9 @@ const TYPES: Record<string, string> = {
   ".md": "text/markdown",
 };
 
+// The app's own worker answers only from its precache, so the spec adds the one request it never finishes.
+const HOLD = `\nself.addEventListener("fetch", (e) => { if (new URL(e.request.url).pathname === "/hang") e.respondWith(fetch(e.request)); });\n`;
+
 function newWorker(): string {
   const old = readFileSync(join(DIST, "sw.js"), "utf-8");
   const changed = old.replace(/(url:"index\.html",revision:)"[^"]*"/, '$1"new-build"');
@@ -48,14 +51,14 @@ async function serveDist(): Promise<Site> {
   const open: ServerResponse[] = [];
   const server: Server = createServer((request, response) => {
     const path = decodeURIComponent((request.url ?? "/").split("?")[0]!);
-    if (path.startsWith("/hang")) {
+    if (path === "/hang") {
       open.push(response);
       return;
     }
     let file = join(DIST, path);
     if (!existsSync(file) || statSync(file).isDirectory()) file = join(DIST, "index.html");
     let body: string | Buffer = readFileSync(file);
-    if (isNew && path === "/sw.js") body = newWorker();
+    if (path === "/sw.js") body = (isNew ? newWorker() : body.toString()) + HOLD;
     if (isNew && path === "/changelog.md") body = "# What's new\n\n## 999999.0.0\n- New: Something to reload for.\n";
     if (isNew && file === join(DIST, "index.html")) body = body.toString().replace("<head>", '<head><meta name="build" content="new">');
     response.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream", "cache-control": "no-cache" });
@@ -119,7 +122,7 @@ test("nothing in flight: one tap takes the new build", async ({ page }) => {
 
 test("a request the old worker never finishes: one tap, one reload, no banner to tap again, then the new build by itself", async ({ page }) => {
   const loads = await oldBuildOffered(page);
-  await page.evaluate(() => void fetch("/hang.wasm").catch(() => undefined));
+  await page.evaluate(() => void fetch("/hang").catch(() => undefined));
   await expect.poll(site.hung).toBe(1);
 
   await page.getByRole("button", { name: "Update ready, tap to reload" }).click();

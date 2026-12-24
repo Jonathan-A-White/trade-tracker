@@ -61,16 +61,6 @@ export default defineConfig({
         navigateFallbackAllowlist: [/^(?!\/__).*/],
         // the push of a charge and the tap on its notification (src/sw-push.ts)
         importScripts: ["sw-push.js"],
-        runtimeCaching: [
-          {
-            urlPattern: /\.wasm$/,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "wasm-cache",
-              expiration: { maxEntries: 5, maxAgeSeconds: 30 * 24 * 60 * 60 },
-            },
-          },
-        ],
       },
       manifest: {
         name: "TradeTracker",
