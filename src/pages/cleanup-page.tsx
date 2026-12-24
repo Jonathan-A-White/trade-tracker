@@ -14,9 +14,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent 
 import { Link } from "react-router";
 import type { CheckImage, YnabCategory, YnabPayeeRule, YnabRestore } from "@/contracts/types";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
+import { SaveError } from "@/components/feedback/save-error";
 import { PageHeader } from "@/components/layout/page-header";
 import { UndoNotice } from "@/components/undo-notice";
 import { useAskInTurn, type AskOne } from "@/hooks/use-ask-in-turn";
+import { PUT_BACK_FAILED, SAVE_FAILED, useSave } from "@/hooks/use-save";
 import { useUndo } from "@/hooks/use-undo";
 import { db } from "@/db/database";
 import { CheckImageRepository } from "@/db/repositories/check-image-repository";
@@ -283,6 +285,7 @@ function CheckCard({
   onImage,
   canUndo,
   onUndo,
+  error,
   onKeep,
   onDrop,
   busy,
@@ -298,6 +301,8 @@ function CheckCard({
   /** an image he replaced is still kept, until he leaves the card */
   canUndo: boolean;
   onUndo: (item: CleanupItem) => void;
+  /** the phone refused to keep or put back its image */
+  error: string | null;
   onKeep: (id: string) => void;
   onDrop: ((item: CleanupItem) => void) | null;
   busy: boolean;
@@ -362,6 +367,7 @@ function CheckCard({
       {canUndo && (
         <UndoNotice disabled={busy} onUndo={() => onUndo(item)}>The earlier image was replaced.</UndoNotice>
       )}
+      <SaveError error={error} />
       {note && (
         <p role="status" className="text-sm text-gray-800 dark:text-gray-200">
           {note}
@@ -378,6 +384,8 @@ function PayeeRules({ restore }: { restore: ((restores: readonly YnabRestore[]) 
   // the rule he removed last, kept until he leaves the panel (the shared Undo, as for the check images)
   const removed = useUndo<YnabPayeeRule>("payee-rules");
   const removedRule = Object.values(removed.kept)[0];
+  // the phone refusing to put a removed rule back
+  const { save: tryPutBack, error: putBackError, clearError: clearPutBackError } = useSave();
 
   // the rule he is removing, with what it approved, waiting for his answer to "Also put back the N it approved?"
   const [asking, setAsking] = useState<{ rule: YnabPayeeRule; count: number } | null>(null);
@@ -391,6 +399,7 @@ function PayeeRules({ restore }: { restore: ((restores: readonly YnabRestore[]) 
       await removeRule(rule, putBack ? (restore ?? null) : null);
       removed.drop();
       removed.keep(rule.key, rule);
+      clearPutBackError();
       setAsking(null);
     } catch (err) {
       setAsking(null);
@@ -406,14 +415,14 @@ function PayeeRules({ restore }: { restore: ((restores: readonly YnabRestore[]) 
     else setAsking({ rule, count });
   };
   const undo = async (rule: YnabPayeeRule) => {
-    await new PayeeRuleRepository().put(rule);
-    removed.drop(rule.key);
+    if (await tryPutBack(() => new PayeeRuleRepository().put(rule), PUT_BACK_FAILED)) removed.drop(rule.key);
   };
 
   if (!rules) return null;
   return (
     <div className="space-y-2">
       {removedRule && <UndoNotice onUndo={() => void undo(removedRule)}>The rule for {removedRule.payee} was removed.</UndoNotice>}
+      <SaveError error={putBackError} />
       {error && (
         <p role="alert" className="text-base text-red-700 dark:text-red-400">
           {error}
@@ -521,6 +530,9 @@ export default function CleanupPage() {
   const [pendingImage, setPendingImage] = useState<{ item: CleanupItem; file: Blob; since: number } | null>(null);
   // the item he tapped Drop on, waiting for his answer to "Drop this charge?"
   const [dropping, setDropping] = useState<CleanupItem | null>(null);
+  // the phone refusing to keep or put back a check image, said on the card it was for
+  const { save: trySaveImage, error: imageError, clearError: clearImageError } = useSave();
+  const [imageFailedId, setImageFailedId] = useState<string | null>(null);
   const asked = useRef(new Set<string>());
   // how often he has picked a category or set a tick, by item: a check image's read compares it with the count when he gave the image
   const choices = useRef(new Map<string, number>());
@@ -531,6 +543,7 @@ export default function CleanupPage() {
     let cancelled = false;
     void (async () => {
       setPhase({ state: "loading" });
+      clearImageError();
       try {
         const connection = await new YnabRepository().getConnection();
         if (!connection) throw new Error("No budget is connected.");
@@ -557,7 +570,7 @@ export default function CleanupPage() {
     return () => {
       cancelled = true;
     };
-  }, [on, getClient, approve, round]);
+  }, [on, getClient, approve, round, clearImageError]);
 
   const page = useMemo(() => pageAfter(items, start), [items, start]);
   const groups = useMemo(() => groupPage(page), [page]);
@@ -625,6 +638,13 @@ export default function CleanupPage() {
       return text === null ? rest : { ...rest, [id]: text };
     });
 
+  /** Runs a read or write of the check images for one card, which says so when the phone refuses it. */
+  async function writeImage(id: string, write: () => Promise<unknown>, failed: string): Promise<boolean> {
+    const ok = await trySaveImage(write, failed);
+    if (!ok) setImageFailedId(id);
+    return ok;
+  }
+
   // an image he adds is kept on the device first, then read by the mill (when allowed) for the payee and memo; a failed read leaves
   // the image kept and the card as it was. `since` is choicesOf(item.id) as he gave the image: what he chose after it outlasts the read
   async function addImage(item: CleanupItem, file: Blob, since: number, previous?: CheckImage) {
@@ -636,8 +656,13 @@ export default function CleanupPage() {
       return;
     }
     const repo = new CheckImageRepository();
+    let added: CheckImage | undefined;
+    const stored = await writeImage(item.id, async () => {
+      added = await repo.put(item.id, image);
+    }, SAVE_FAILED);
+    if (!stored || !added) return;
+    const kept = added;
     if (previous) replacedImages.keep(item.id, previous);
-    const kept = await repo.put(item.id, image);
     if (!readCheck) return note(item.id, null);
     note(item.id, READING);
     // a read that ends after another image took this one's place (replaced, or put back by Undo) writes nothing: the card's note is that one's
@@ -665,7 +690,9 @@ export default function CleanupPage() {
   // a second image on a check that has one is asked about first; the first image of a check is just kept
   async function offerImage(item: CleanupItem, file: Blob) {
     const since = choicesOf(item.id);
-    if (await new CheckImageRepository().get(item.id)) setPendingImage({ item, file, since });
+    let had: CheckImage | undefined;
+    if (!(await writeImage(item.id, async () => (had = await new CheckImageRepository().get(item.id)), SAVE_FAILED))) return;
+    if (had) setPendingImage({ item, file, since });
     else await addImage(item, file, since);
   }
 
@@ -673,7 +700,8 @@ export default function CleanupPage() {
     const pending = pendingImage;
     if (!pending) return;
     setPendingImage(null);
-    const previous = await new CheckImageRepository().get(pending.item.id);
+    let previous: CheckImage | undefined;
+    if (!(await writeImage(pending.item.id, async () => (previous = await new CheckImageRepository().get(pending.item.id)), SAVE_FAILED))) return;
     await addImage(pending.item, pending.file, pending.since, previous);
   }
 
@@ -681,7 +709,7 @@ export default function CleanupPage() {
   async function undoImage(item: CleanupItem) {
     const previous = replaced[item.id];
     if (!previous) return;
-    await new CheckImageRepository().restore(previous);
+    if (!(await writeImage(item.id, () => new CheckImageRepository().restore(previous), PUT_BACK_FAILED))) return;
     replacedImages.drop(item.id);
     note(item.id, null);
     const read = previous.read ? resolveCheckRead(previous.read, categories) : null;
@@ -915,6 +943,7 @@ export default function CleanupPage() {
                     onImage={(item, file) => void offerImage(item, file)}
                     canUndo={replaced[group.items[0].id] !== undefined}
                     onUndo={(item) => void undoImage(item)}
+                    error={imageFailedId === group.items[0].id ? imageError : null}
                     onKeep={onKeep}
                     onDrop={drop ? setDropping : null}
                     busy={saving}
