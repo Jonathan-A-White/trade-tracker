@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.177
+_2026-12-24_
+- Fixed: If the phone cannot save an Undo or a tap on a trip or item line, the app now says so, and Undo is still there to try again.
+
 ## 0.1.176
 _2026-12-24_
 - Fixed: The first barcode scan now works with no signal; the part that reads barcodes comes with the app.
