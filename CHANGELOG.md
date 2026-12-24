@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.182
+_2026-12-24_
+- Fixed: If your connection drops while you are sorting a charge, Trade Tracker no longer says the other person sorted it.
+
 ## 0.1.181
 _2026-12-24_
 - Fixed: a trip budget or receipt total that is not a number now asks you for one, instead of being silently dropped.
