@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.178
+_2026-12-24_
+- Fixed: Tapping a charge's notification now opens it even when the app already open would not move there.
+
 ## 0.1.177
 _2026-12-24_
 - Fixed: If the phone cannot save an Undo or a tap on a trip or item line, the app now says so, and Undo is still there to try again.
