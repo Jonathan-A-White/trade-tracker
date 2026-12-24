@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.185
+_2026-12-24_
+- Fixed: When two phones sort the same charge into different YNAB accounts, it is now entered only once.
+
 ## 0.1.184
 _2026-12-24_
 - Fixed: Closing the app just as you tap Done on a card payment already entered as a transfer no longer credits someone else with sorting it.
