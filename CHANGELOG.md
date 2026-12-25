@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.199
+_2026-12-25_
+- Fixed: checking an old receipt no longer replaces an item's newer price with the old one.
+
 ## 0.1.198
 _2026-12-25_
 - Fixed: when your phone cannot save during a receipt check, the app no longer says the receipt was not sent, and finishes late matches the next chance it gets.
