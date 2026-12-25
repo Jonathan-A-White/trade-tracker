@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.189
+_2026-12-25_
+- Fixed: Trade Tracker now tells you when your phone could not save a check image, undo something on Clean up, or save a finished trip's receipt total.
+
 ## 0.1.188
 _2026-12-24_
 - Fixed: Importing items no longer fails altogether when one has a barcode you already use; the rest are added and the one left out is named.
