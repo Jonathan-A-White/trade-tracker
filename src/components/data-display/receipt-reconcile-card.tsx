@@ -173,14 +173,24 @@ export function ReceiptReconcileCard({ tripId, onTotal }: ReceiptReconcileCardPr
     }
   }
 
-  /** Sends the same photos again when the app still has them; otherwise asks for the photos again. */
+  /**
+   * Sends the same photos again when the app still has them; otherwise asks for the photos again.
+   * With photos kept the pending mark stays until a new send replaces it, so a send that fails
+   * leaves 'Send again' on the card.
+   */
   async function handleSendAgain() {
-    const photosKept = lastSentReceiptPhotos(tripId);
-    await clearReceiptPending(tripId);
-    if (photosKept.length > 0) {
-      await send(photosKept);
-    } else {
-      setNotice("Photograph the receipt again, then send it.");
+    setError(null);
+    try {
+      const photosKept = lastSentReceiptPhotos(tripId);
+      if (photosKept.length > 0) {
+        await send(photosKept);
+      } else {
+        await clearReceiptPending(tripId);
+        setNotice("Photograph the receipt again, then send it.");
+      }
+    } catch (err) {
+      console.error("Failed to send the receipt:", err);
+      setError("The receipt could not be sent. Please try again.");
     }
   }
 
@@ -305,7 +315,7 @@ export function ReceiptReconcileCard({ tripId, onTotal }: ReceiptReconcileCardPr
       {waiting && (
         <p role="status" className="text-sm text-gray-600 dark:text-gray-300">
           Waiting for the factory to read your receipt…
-          {pending ? ` Sent at ${formatSentTime(pending.sentAt)}.` : ""} This can take a minute or two.
+          {pending && !sending ? ` Sent at ${formatSentTime(pending.sentAt)}.` : ""} This can take a minute or two.
         </p>
       )}
 
@@ -315,13 +325,13 @@ export function ReceiptReconcileCard({ tripId, onTotal }: ReceiptReconcileCardPr
         </p>
       )}
 
-      {pending && (timedOut || pending.error) && (
+      {pending && !sending && (timedOut || pending.error) && (
         <div className="space-y-2">
           <p role="alert" className="text-sm text-red-700 dark:text-red-300">
             {pending.error ??
               `The factory has not answered since ${formatSentTime(pending.sentAt)}. Your trip is as it was.`}
           </p>
-          <button type="button" onClick={handleSendAgain} disabled={sending || !ready} className={primary}>
+          <button type="button" onClick={handleSendAgain} disabled={!ready} className={primary}>
             Send again
           </button>
         </div>

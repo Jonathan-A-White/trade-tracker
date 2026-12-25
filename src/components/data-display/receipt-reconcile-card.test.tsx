@@ -2,6 +2,7 @@
 // locked or without a licence, and a locked key is unlocked right on the card.
 import { endTheDay } from "@/test/end-the-day";
 import { render, screen, waitFor } from "@testing-library/react";
+import Dexie from "dexie";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import type { licence } from "bsv-kit/bsv";
@@ -9,7 +10,20 @@ import { ReceiptReconcileCard } from "./receipt-reconcile-card";
 import { FactoryProvider, useFactory } from "@/contexts/factory-context";
 import { db } from "@/db/database";
 import type { PasskeyPort } from "@/services/passkey";
+import { sendReceipt, type ReceiptClient } from "@/services/receipt-reconcile";
 import type { TripItem } from "@/contracts/types";
+
+// a test that sends puts a stand-in here; left null, the card has the real factory's door
+const door = vi.hoisted(() => ({ getClient: null as null | (() => unknown) }));
+vi.mock("@/hooks/use-receipt-client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/use-receipt-client")>();
+  return {
+    useReceiptClient: () => {
+      const real = actual.useReceiptClient();
+      return door.getClient ? { ...real, ready: true, getClient: door.getClient } : real;
+    },
+  };
+});
 
 const PRF_SECRET = new Uint8Array(32).fill(7);
 const checkedAt = "2026-10-05T00:00:00.000Z";
@@ -237,5 +251,110 @@ describe("Check against the receipt: lines still at the factory", () => {
 
     expect(await screen.findByText("Not matched: 1")).toBeInTheDocument();
     expect(screen.queryByText(/still at the factory/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Check against the receipt: a refused Send again", () => {
+  const COULD_NOT = "The receipt could not be sent. Please try again.";
+
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    door.getClient = null;
+    vi.restoreAllMocks();
+  });
+
+  function fakeClient() {
+    const client: ReceiptClient = {
+      send: vi.fn(async () => "direct:tx1"),
+      awaitAnswer: vi.fn(() => new Promise<never>(() => {})),
+    };
+    return client;
+  }
+
+  async function seedTrip(id: string) {
+    await db.trips.put({ id, storeId: "s1", status: "active", startedAt: 1, scannedSubtotal: 0, createdAt: 1, updatedAt: 1 });
+  }
+
+  /** The factory could not read the receipt that was sent, so the card offers Send again. */
+  async function markFailed(id: string) {
+    const pending = (await db.trips.get(id))?.receiptPending ?? {
+      txid: "direct:tx0",
+      sentAt: Date.now(),
+      request: { store: "Shop", lines: [] },
+    };
+    await db.trips.update(id, { receiptPending: { ...pending, error: "Too dark." } });
+  }
+
+  /** A receipt sent while the app stayed open: its photo is kept for Send again. */
+  async function seedSentWithPhoto(id: string) {
+    await seedTrip(id);
+    await sendReceipt(fakeClient(), id, [{ bytes: new Uint8Array([1]), mime: "image/jpeg" }]);
+    await markFailed(id);
+  }
+
+  function renderTrip(id: string) {
+    render(
+      <MemoryRouter>
+        <FactoryProvider checkLicence={async () => held} passkeyPort={fakePort()}>
+          <ReceiptReconcileCard tripId={id} onTotal={() => {}} />
+        </FactoryProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  it("send again is refused when the mark cannot be cleared: says so, and can be tapped again", async () => {
+    await seedTrip("t-clear");
+    await markFailed("t-clear");
+    door.getClient = () => fakeClient();
+    vi.spyOn(db.trips, "update").mockImplementationOnce(() =>
+      Dexie.Promise.reject(new Error("QuotaExceededError")),
+    );
+    const user = userEvent.setup();
+    renderTrip("t-clear");
+
+    await user.click(await screen.findByRole("button", { name: "Send again" }));
+
+    expect(await screen.findByText(COULD_NOT)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send again" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Send again" }));
+    expect(await screen.findByText("Photograph the receipt again, then send it.")).toBeInTheDocument();
+    expect(screen.queryByText(COULD_NOT)).not.toBeInTheDocument();
+  });
+
+  it("send again is refused when the send throws: says so, and can be tapped again", async () => {
+    await seedSentWithPhoto("t-throws");
+    door.getClient = () => {
+      throw new Error("boom");
+    };
+    const user = userEvent.setup();
+    renderTrip("t-throws");
+
+    await user.click(await screen.findByRole("button", { name: "Send again" }));
+
+    expect(await screen.findByText(COULD_NOT)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send again" })).toBeEnabled();
+  });
+
+  it("send again is refused by the post to the factory: says so, and the same photo goes on the next tap", async () => {
+    await seedSentWithPhoto("t-post");
+    const client = fakeClient();
+    vi.mocked(client.send).mockRejectedValueOnce(new Error("offline"));
+    door.getClient = () => client;
+    const user = userEvent.setup();
+    renderTrip("t-post");
+
+    await user.click(await screen.findByRole("button", { name: "Send again" }));
+
+    expect(await screen.findByText("The receipt could not be sent: offline")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Send again" }));
+    expect(await screen.findByText(/Sent at/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send again" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(vi.mocked(client.send).mock.calls.map((call) => call[0].photos.length)).toEqual([1, 1]);
+    expect((await db.trips.get("t-post"))?.receiptPending?.error).toBeUndefined();
   });
 });
