@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.191
+_2026-12-25_
+- Fixed: a save or delete that fails after you leave its screen now tells you what was not saved and lets you try again.
+
 ## 0.1.190
 _2026-12-25_
 - Fixed: when a Budget ideas number in Settings is empty or 0, the app now says which number it is still using.
