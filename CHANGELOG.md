@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.195
+_2026-12-25_
+- Fixed: If your phone cannot save a receipt's answer or send the receipt again, it now tells you and lets you try again.
+
 ## 0.1.194
 _2026-12-25_
 - Fixed: While a charge is being saved, it can no longer be handed to the other person, and a late receipt or suggestion no longer changes what you chose.
