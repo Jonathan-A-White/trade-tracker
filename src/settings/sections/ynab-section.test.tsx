@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { FactoryProvider } from "@/contexts/factory-context";
@@ -79,6 +79,7 @@ describe("Settings > YNAB", () => {
     await user.type(spend, "200");
     await user.clear(charges);
     await user.type(charges, "5");
+    await user.tab();
     expect(JSON.parse(localStorage.getItem("tradetracker-budget-ideas-settings")!)).toEqual({ minSpend: 200, minCharges: 5 });
   });
 
@@ -107,11 +108,65 @@ describe("Settings > YNAB", () => {
     await user.clear(spend);
     await user.type(spend, "2");
     expect(screen.queryByText(/^Still /)).not.toBeInTheDocument();
+    await user.tab();
     // text the browser cannot read reaches the app as an empty box: the 2 already kept stays in use
     await user.type(spend, "e");
     expect(spend).toHaveValue(null);
     expect(screen.getByText("Still 2: type more than 0")).toBeInTheDocument();
   });
+
+  const keptIdeas = () => JSON.parse(localStorage.getItem("tradetracker-budget-ideas-settings") ?? "null");
+
+  it.each([
+    { label: "Budget ideas: dollars a year", stored: 150, line: "Still 150: type more than 0" },
+    { label: "Budget ideas: charges", stored: 12, line: "Still 12: type 1 or more" },
+  ])("saves nothing while $label is deleted one digit at a time, and names the stored number", async ({ label, stored, line }) => {
+    const user = userEvent.setup();
+    localStorage.setItem("tradetracker-budget-ideas-settings", JSON.stringify({ minSpend: 150, minCharges: 12 }));
+    renderSettings();
+    const box = await screen.findByLabelText(label);
+    expect(box).toHaveValue(stored);
+    await user.type(box, "{Backspace}".repeat(String(stored).length));
+    expect(box).toHaveValue(null);
+    expect(screen.getByText(line)).toBeInTheDocument();
+    await user.tab();
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(keptIdeas()).toEqual({ minSpend: 150, minCharges: 12 });
+  });
+
+  const leavings = [
+    { way: "on leaving the box", leave: async (user: ReturnType<typeof userEvent.setup>) => user.tab() },
+    { way: "on Enter", leave: async (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Enter}") },
+    { way: "when the section is taken away", leave: async (_: unknown, unmount: () => void) => unmount() },
+    {
+      way: "when the page is hidden",
+      leave: async () => {
+        vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        fireEvent(document, new Event("visibilitychange"));
+      },
+    },
+    { way: "when the page is closed", leave: async () => void fireEvent(window, new Event("pagehide")) },
+  ];
+  const boxes = [
+    { label: "Budget ideas: dollars a year", typed: "200", kept: { minSpend: 200, minCharges: 3 } },
+    { label: "Budget ideas: charges", typed: "5", kept: { minSpend: 150, minCharges: 5 } },
+  ];
+
+  it.each(boxes.flatMap((box) => leavings.map((leaving) => ({ ...box, ...leaving }))))(
+    "stores what is typed in $label $way, and nothing before",
+    async ({ label, typed, kept, leave }) => {
+      const user = userEvent.setup();
+      const { unmount } = renderSettings();
+      const box = await screen.findByLabelText(label);
+      await user.clear(box);
+      await user.type(box, typed);
+      expect(box).toHaveFocus();
+      expect(keptIdeas()).toBeNull();
+      await leave(user, unmount);
+      expect(keptIdeas()).toEqual(kept);
+      vi.restoreAllMocks();
+    },
+  );
 
   it("lists the reasons he gave to Budget ideas, and Remove forgets one", async () => {
     const user = userEvent.setup();
