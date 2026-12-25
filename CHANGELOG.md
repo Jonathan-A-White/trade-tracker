@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.197
+_2026-12-25_
+- Fixed: A price, quantity or weight below zero is no longer saved when you edit a line on a trip.
+
 ## 0.1.196
 _2026-12-25_
 - Fixed: The Budget ideas numbers and the Backend address are now saved when you finish typing, so a half-typed one is no longer used.
