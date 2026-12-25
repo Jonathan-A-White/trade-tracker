@@ -13,7 +13,7 @@ interface InlineEditorProps {
   inputType?: "currency" | "decimal" | "integer";
 }
 
-/** What is wanted of a box that holds no number. */
+/** What is wanted of a box that holds no number, or one below 0. */
 const WANTED = {
   currency: "Type a price",
   decimal: "Type a weight",
@@ -59,7 +59,8 @@ export function InlineEditor({
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const parsed = parseValue(localValue);
-    if (Number.isNaN(parsed)) {
+    // Checked here, not with min="0" on the input, which would speak in the browser's bubble.
+    if (Number.isNaN(parsed) || parsed < 0) {
       refuse();
       return;
     }

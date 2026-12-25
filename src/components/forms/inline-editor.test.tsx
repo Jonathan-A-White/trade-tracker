@@ -103,4 +103,40 @@ describe("InlineEditor", () => {
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onSave).toHaveBeenCalledWith(0);
   });
+
+  it.each([
+    ["currency", "Price", "Type a price"],
+    ["integer", "Qty", "Type a quantity"],
+    ["decimal", "Weight (lb)", "Type a weight"],
+  ] as const)("stores nothing from -5 in a %s box and says what to type", async (inputType, label, line) => {
+    const onSave = vi.fn();
+    const user = userEvent.setup();
+    render(<InlineEditor label={label} value={4} onSave={onSave} onCancel={() => {}} inputType={inputType} />);
+
+    const input = screen.getByRole("spinbutton");
+    await user.clear(input);
+    await user.type(input, "-5");
+    expect(input).toHaveValue(-5);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect(input).toHaveFocus();
+    expect(screen.getByRole("alert")).toHaveTextContent(line);
+    expect(input).toHaveAccessibleDescription(line);
+    expect(input).toBeInvalid();
+  });
+
+  it("saves a 0 he types for a weight, which the trip reads as no weight", async () => {
+    const onSave = vi.fn();
+    const user = userEvent.setup();
+    render(<InlineEditor label="Weight (lb)" value={4} onSave={onSave} onCancel={() => {}} inputType="decimal" />);
+
+    const input = screen.getByRole("spinbutton");
+    await user.clear(input);
+    await user.type(input, "0");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave).toHaveBeenCalledWith(0);
+  });
 });
