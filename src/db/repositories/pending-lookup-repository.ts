@@ -9,6 +9,7 @@ import type {
 import { lookupNotBack } from "../../core/lookup-wait";
 import { TripItemRepository } from "./trip-item-repository";
 import { pastPriceGuess } from "./price-guess";
+import { datePaid, recordPaid } from "./price-history-repository";
 
 const tripItemRepo = new TripItemRepository();
 
@@ -194,7 +195,7 @@ export class PendingLookupRepository {
 
     await db.transaction(
       "rw",
-      [db.pendingLookups, db.tripItems, db.priceHistory, db.trips],
+      [db.pendingLookups, db.tripItems, db.priceHistory, db.trips, db.items],
       async () => {
         const pendingLine = await db.tripItems
           .where("[tripId+itemId]")
@@ -394,13 +395,13 @@ export class PendingLookupRepository {
             ...weightChange(item.unitType, answer),
           });
           if (price !== null && trip) {
-            await db.priceHistory.put({
+            await recordPaid({
               id: crypto.randomUUID(),
               itemId: item.id,
               storeId: trip.storeId,
               tripItemId: line.id,
               price,
-              recordedAt: now,
+              recordedAt: (await datePaid(item.id, trip, now, line.id)).paidAt,
             });
           }
         }
@@ -416,8 +417,9 @@ export class PendingLookupRepository {
 
   /**
    * Fills a price-only lookup from a checked answer. Only the price fields
-   * move: with a price, the item's currentPrice, the trip line for the item (if
-   * any, flagged 'check') and one priceHistory entry for the trip's store; the
+   * move: with a price, the item's currentPrice (unless priced since the trip,
+   * datePaid), the trip line for the item (if any, flagged 'check') and one
+   * priceHistory entry for the trip's store, dated when it was paid; the
    * answer's name, category and unit are ignored. Without a price nothing
    * changes but the lookup, which remembers that no price was read.
    */
@@ -434,11 +436,12 @@ export class PendingLookupRepository {
         const trip = await db.trips.get(lookup.tripId);
         if (price !== null && item) {
           const now = Date.now();
-          await db.items.update(item.id, { currentPrice: price, updatedAt: now });
           const line = await db.tripItems
             .where("[tripId+itemId]")
             .equals([lookup.tripId, item.id])
             .first();
+          const { paidAt, isCurrent } = await datePaid(item.id, trip, now, line?.id);
+          if (isCurrent) await db.items.update(item.id, { currentPrice: price, updatedAt: now });
           if (line) {
             await tripItemRepo.update(line.id, {
               price,
@@ -447,13 +450,13 @@ export class PendingLookupRepository {
             });
           }
           if (trip) {
-            await db.priceHistory.put({
+            await recordPaid({
               id: crypto.randomUUID(),
               itemId: item.id,
               storeId: trip.storeId,
               tripItemId: line?.id ?? "",
               price,
-              recordedAt: now,
+              recordedAt: paidAt,
             });
           }
         }

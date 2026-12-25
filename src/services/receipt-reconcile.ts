@@ -2,6 +2,7 @@ import type { GristAnswer, Photo } from "@/factory/mill";
 import { db } from "@/db/database";
 import { TripItemRepository } from "@/db/repositories/trip-item-repository";
 import { ItemRepository } from "@/db/repositories/item-repository";
+import { datePaid, recordPaid } from "@/db/repositories/price-history-repository";
 import { newManualBarcode } from "@/services/trip-exchange-service";
 import type {
   Item,
@@ -278,26 +279,6 @@ export async function settleReceipt(
 }
 
 /**
- * When the price on a trip's line was paid, and whether it is the item's current price: a completed
- * trip's price was paid at its end, and is not current when another trip line priced the item since.
- */
-async function datePaid(
-  itemId: string,
-  tripItemId: string,
-  trip: Trip | undefined,
-  now: number,
-): Promise<{ paidAt: number; isCurrent: boolean }> {
-  const endedAt = trip?.status === "completed" ? trip.endedAt : undefined;
-  if (endedAt === undefined) return { paidAt: now, isCurrent: true };
-  const newer = await db.priceHistory
-    .where("itemId")
-    .equals(itemId)
-    .filter((e) => e.price > 0 && e.tripItemId !== tripItemId && e.recordedAt > endedAt)
-    .count();
-  return { paidAt: endedAt, isCurrent: newer === 0 };
-}
-
-/**
  * Gives one trip line the receipt's figures for it, when they differ: the line's
  * price (and count, or per-pound weight), then one priceHistory entry when the
  * unit price moved and the item's currentPrice with it, unless the item has been
@@ -331,7 +312,7 @@ async function applyToLine(
   const quantityChanged = newQuantity !== line.quantity;
   const weightChanged = receiptWeight !== null && receiptWeight !== line.weightLbs;
   const wasGuess = line.guess !== undefined;
-  const { paidAt, isCurrent } = await datePaid(item.id, line.id, trip, now);
+  const { paidAt, isCurrent } = await datePaid(item.id, trip, now, line.id);
   if (!priceChanged && !quantityChanged && !weightChanged) {
     // the receipt agrees with a guess: the price is real now, though nothing changed
     if (wasGuess) {
@@ -352,7 +333,7 @@ async function applyToLine(
   if (priceChanged || (wasGuess && item.currentPrice !== newPrice)) {
     if (isCurrent) await db.items.update(item.id, { currentPrice: newPrice, updatedAt: now });
     if (trip) {
-      await db.priceHistory.put({
+      await recordPaid({
         id: crypto.randomUUID(),
         itemId: item.id,
         storeId: trip.storeId,

@@ -559,3 +559,104 @@ describe("PendingLookupRepository", () => {
     });
   });
 });
+
+describe("a lookup answered after its trip ended", () => {
+  const DAY = 24 * 60 * 60_000;
+  const tag = {
+    name: "Oat Bars",
+    price: 2.5,
+    unitType: "each" as const,
+    category: "snacks" as const,
+    confidence: "high" as const,
+  };
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await Promise.all(db.tables.map((table) => table.clear()));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function entries(itemId: string, price: number) {
+    const all = await db.priceHistory.where("itemId").equals(itemId).toArray();
+    return all.filter((e) => e.price === price).map((e) => e.recordedAt);
+  }
+
+  it("price only: the item keeps a newer price, and the entry is dated at the trip's end", async () => {
+    const today = Date.now();
+    vi.setSystemTime(today - 7 * DAY);
+    const trip = await startTrip();
+    const item = await itemRepo.create({ barcode: "0044", name: "Oat Bars", currentPrice: 2, unitType: "each" });
+    await tripItemRepo.addToTrip({ tripId: trip.id, itemId: item.id, price: 2, quantity: 1, onSale: false });
+    const lookup = await lookups.create({
+      barcode: "0044",
+      tripId: trip.id,
+      itemId: item.id,
+      mode: "price-only",
+      photos: [],
+    });
+    await tripRepo.complete(trip.id);
+    const endedAt = Date.now();
+    vi.setSystemTime(today);
+    await db.priceHistory.add({
+      id: "newer",
+      itemId: item.id,
+      storeId: "s1",
+      tripItemId: "other",
+      price: 4,
+      recordedAt: endedAt + DAY,
+    });
+    await itemRepo.update(item.id, { currentPrice: 4 });
+
+    await lookups.applyAnswer(lookup.id, tag);
+
+    expect((await db.items.get(item.id))?.currentPrice).toBe(4);
+    expect((await tripItemRepo.getByTrip(trip.id))[0].price).toBe(2.5);
+    expect(await entries(item.id, 2.5)).toEqual([endedAt]);
+  });
+
+  it("price only: the item takes the price when nothing priced it since", async () => {
+    const trip = await startTrip();
+    const item = await itemRepo.create({ barcode: "0044", name: "Oat Bars", currentPrice: 2, unitType: "each" });
+    const lookup = await lookups.create({
+      barcode: "0044",
+      tripId: trip.id,
+      itemId: item.id,
+      mode: "price-only",
+      photos: [],
+    });
+    await tripRepo.complete(trip.id);
+    vi.setSystemTime(Date.now() + DAY);
+
+    await lookups.applyAnswer(lookup.id, tag);
+
+    expect((await db.items.get(item.id))?.currentPrice).toBe(2.5);
+  });
+
+  it("full lookup: the entry is dated at the trip's end", async () => {
+    const trip = await startTrip();
+    const lookup = await lookups.create({ barcode: "0044", tripId: trip.id, photos: [] });
+    await tripRepo.complete(trip.id);
+    const endedAt = Date.now();
+    vi.setSystemTime(endedAt + DAY);
+
+    await lookups.applyAnswer(lookup.id, tag);
+
+    const item = (await db.items.where("barcode").equals("0044").first())!;
+    expect(await entries(item.id, 2.5)).toEqual([endedAt]);
+  });
+
+  it("filled by hand: the entry is dated at the trip's end", async () => {
+    const trip = await startTrip();
+    const lookup = await lookups.create({ barcode: "0044", tripId: trip.id, photos: [] });
+    await tripRepo.complete(trip.id);
+    const endedAt = Date.now();
+    vi.setSystemTime(endedAt + DAY);
+    const item = await itemRepo.create({ barcode: "0044", name: "Oat Bars", currentPrice: 4, unitType: "each" });
+
+    await lookups.fillByHand(lookup.id, item);
+
+    expect(await entries(item.id, 4)).toEqual([endedAt]);
+  });
+});
