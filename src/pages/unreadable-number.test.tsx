@@ -148,3 +148,72 @@ describe("a number box holding text the browser cannot read", () => {
     await waitFor(async () => expect((await tripRepo.getById(trip.id))?.actualTotal).toBe(12.5));
   });
 });
+
+describe("a number box holding a number below 0", () => {
+  it("Trip Budget on the active trip: Save keeps the budget and asks for a number", async () => {
+    const trip = await seedTrip(50);
+    const update = vi.spyOn(TripRepository.prototype, "updateBudget");
+    const user = userEvent.setup();
+    renderPage(<ActiveTripPage />);
+
+    await user.click(await screen.findByRole("button", { name: "$50.00 budget" }));
+    const box = screen.getByRole("spinbutton");
+    await typeNumber(box, "-5");
+    expect(box).toHaveValue(-5);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(update).not.toHaveBeenCalled();
+    expect(box).toBeInTheDocument();
+    expectRefused(box, "Type a budget");
+    expect((await tripRepo.getById(trip.id))?.budget).toBe(50);
+
+    await typeNumber(box, "40");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(async () => expect((await tripRepo.getById(trip.id))?.budget).toBe(40));
+  });
+
+  it("Trip Budget on the active trip: 0 still removes the budget", async () => {
+    const trip = await seedTrip(50);
+    const user = userEvent.setup();
+    renderPage(<ActiveTripPage />);
+
+    await user.click(await screen.findByRole("button", { name: "$50.00 budget" }));
+    await typeNumber(screen.getByRole("spinbutton"), "0");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(async () => expect((await tripRepo.getById(trip.id))?.budget).toBeUndefined());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("Trip Budget on Start Trip: no trip is started and it asks for a number", async () => {
+    await seedStore();
+    const create = vi.spyOn(TripRepository.prototype, "create");
+    const user = userEvent.setup();
+    renderPage(<NewTripPage />);
+
+    await user.click(await screen.findByRole("button", { name: /Corner Shop/ }));
+    const box = screen.getByLabelText("Trip Budget");
+    await typeNumber(box, "-5");
+    expect(box).toHaveValue(-5);
+    await user.click(screen.getByRole("button", { name: "Start Trip" }));
+
+    expect(create).not.toHaveBeenCalled();
+    expectRefused(box, "Type a budget");
+  });
+
+  it("Receipt Total on End Trip: the trip is not saved and it asks for a number", async () => {
+    await seedTrip();
+    const complete = vi.spyOn(TripRepository.prototype, "complete");
+    const user = userEvent.setup();
+    renderPage(<EndTripPage />);
+
+    const box = await screen.findByRole("spinbutton");
+    await typeNumber(box, "-5");
+    expect(box).toHaveValue(-5);
+    await user.click(screen.getByRole("button", { name: "Save Trip" }));
+
+    expect(complete).not.toHaveBeenCalled();
+    expectRefused(box, "Type a total");
+  });
+});
