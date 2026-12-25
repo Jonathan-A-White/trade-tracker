@@ -1,5 +1,5 @@
 import { Blob } from "node:buffer";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import type { GristAnswer, Photo } from "@/factory/mill";
@@ -644,5 +644,62 @@ describe("End Trip: Photograph receipt", () => {
     expect(screen.getByText("Set up the factory in Settings")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Photograph receipt" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Choose a photo" })).toBeDisabled();
+  });
+});
+
+describe("End Trip: a receipt's total while Save Trip is running", () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+    factory.ready = true;
+    HTMLMediaElement.prototype.play = vi.fn(async () => {});
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [] })) },
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ["an empty box", ""],
+    ["a typed total", "9.00"],
+  ])("the receipt total box refuses typing while Save Trip is running, and keeps %s when the save fails", async (_, typed) => {
+    const { trip, lines } = await seedTrip();
+    let answer!: (record: GristAnswer) => void;
+    const { client, sent } = fakeClient(() => answered(receipt([], null)));
+    vi.mocked(client.awaitAnswer).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    factory.client = client;
+    let refuse!: (err: Error) => void;
+    vi.spyOn(TripRepository.prototype, "complete").mockImplementation(
+      () => new Promise((_resolve, reject) => (refuse = reject)),
+    );
+    const user = userEvent.setup();
+    await renderPage();
+    const box = screen.getByPlaceholderText("0.00");
+    if (typed) await user.type(box, typed);
+    const held = typed ? Number(typed) : null;
+    await takeOnePhoto(user);
+    await user.click(screen.getByRole("button", { name: "Send receipt" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await waitFor(() => expect(answer).toBeDefined());
+
+    await user.click(screen.getByRole("button", { name: "Save Trip" }));
+    await user.type(box, "5");
+    expect(box).toHaveValue(held);
+    expect(box).toBeDisabled();
+    expect(box).toHaveClass("disabled:opacity-50");
+
+    // the receipt's answer comes while the save is still held
+    answer(answered(receipt([{ tripItemId: lines.Milk, price: 4.29 }], 14.78)));
+    await screen.findByRole("heading", { name: "What changed" });
+    await waitFor(async () => expect((await db.trips.get(trip.id))?.receiptPending ?? null).toBeNull());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(box).toHaveValue(held);
+
+    await act(async () => refuse(new Error("QuotaExceededError")));
+    expect(await screen.findByText("Failed to save trip. Please try again.")).toBeInTheDocument();
+    expect(box).toBeEnabled();
+    expect(box).toHaveValue(held);
   });
 });

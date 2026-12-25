@@ -310,6 +310,84 @@ describe("a write the phone refuses is said on the page, and pressing again work
   });
 });
 
+describe("a box whose value is being written is closed until the write ends", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("alert", vi.fn());
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Holds the next call of `method` until the returned refuse() is called. */
+  function hold<T extends object>(target: T, method: keyof T) {
+    let refuse!: () => void;
+    vi.spyOn(target, method as never).mockImplementation(
+      (() => new Promise((_, reject) => (refuse = () => reject(full())))) as never,
+    );
+    return () => act(async () => refuse());
+  }
+
+  it("the quantity prompt's weight box refuses typing while Add to Trip is running", async () => {
+    await seedStore();
+    await tripRepo.create({ storeId: "s1", startedAt: Date.now() });
+    await itemRepo.create({ barcode: "4011", name: "Bananas", currentPrice: 1, unitType: "per_lb" });
+    const refuse = hold(TripItemRepository.prototype, "addToTrip");
+    const user = userEvent.setup();
+    renderAt("/trips/active/add", "/trips/active/add", <AddItemPage />);
+    await user.type(await screen.findByPlaceholderText(/Search/), "Banan");
+    await user.click(await screen.findByText("Bananas"));
+    const box = screen.getByLabelText(/Weight/);
+    await user.type(box, "2");
+    await user.click(screen.getByRole("button", { name: "Add to Trip" }));
+
+    await user.type(box, "5");
+    expect(box).toHaveValue(2);
+    expect(box).toBeDisabled();
+
+    await refuse();
+    expect(box).toBeEnabled();
+    expect(box).toHaveValue(2);
+  });
+
+  it("the quantity buttons refuse a tap while Add to Trip is running", async () => {
+    await seedStore();
+    await tripRepo.create({ storeId: "s1", startedAt: Date.now() });
+    await itemRepo.create({ barcode: "1", name: "Milk", currentPrice: 3, unitType: "each" });
+    const refuse = hold(TripItemRepository.prototype, "addToTrip");
+    const user = userEvent.setup();
+    renderAt("/trips/active/add", "/trips/active/add", <AddItemPage />);
+    await user.type(await screen.findByPlaceholderText(/Search/), "Milk");
+    await user.click(await screen.findByText("Milk"));
+    await user.click(screen.getByRole("button", { name: "+" }));
+    await user.click(screen.getByRole("button", { name: "Add to Trip" }));
+
+    expect(screen.getByRole("button", { name: "+" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "-" })).toBeDisabled();
+
+    await refuse();
+    expect(screen.getByRole("button", { name: "+" })).toBeEnabled();
+  });
+
+  it("the trip budget box refuses typing while Start Trip is running", async () => {
+    await seedStore();
+    const refuse = hold(TripRepository.prototype, "create");
+    const user = userEvent.setup();
+    renderAt("/trips/new", "/trips/new", <NewTripPage />);
+    await user.click(await screen.findByRole("button", { name: /Corner Shop/ }));
+    const box = screen.getByPlaceholderText("0.00");
+    await user.type(box, "40");
+    await user.click(screen.getByRole("button", { name: "Start Trip" }));
+
+    await user.type(box, "5");
+    expect(box).toHaveValue(40);
+    expect(box).toBeDisabled();
+
+    await refuse();
+    expect(await screen.findByText("Failed to start trip. Please try again.")).toBeInTheDocument();
+    expect(box).toBeEnabled();
+    expect(box).toHaveValue(40);
+  });
+});
+
 describe("photos whose save fails after leaving the camera page", () => {
   beforeEach(async () => {
     // the 10 s the notice must outlast is on the fake clock; it also runs by itself for the waits

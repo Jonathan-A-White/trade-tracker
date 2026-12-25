@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { create } from "qrcode";
 import { MemoryRouter } from "react-router";
@@ -6,6 +6,7 @@ import { FactoryProvider } from "@/contexts/factory-context";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { FactorySettings } from "@/components/factory/factory-settings";
 import type { PasskeyPort } from "@/services/passkey";
+import * as factoryService from "@/services/factory-service";
 
 const PUBLIC_KEY = "tradetracker-factory-public";
 
@@ -96,5 +97,36 @@ describe("FactorySettings public key", () => {
   it("shows no QR before there is a key", () => {
     renderFactorySettings();
     expect(screen.queryByRole("img", { name: "This phone's key as a QR code" })).toBeNull();
+  });
+});
+
+describe("FactorySettings while Unlock is running", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    // a key is kept and no unlock of today: the door is locked
+    localStorage.setItem(PUBLIC_KEY, "02".padEnd(66, "a"));
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("the 12 words box refuses typing while Unlock is running, and holds its text when the unlock fails", async () => {
+    let refuse!: (err: Error) => void;
+    vi.spyOn(factoryService, "unlockWithWords").mockImplementation(
+      () => new Promise((_, reject) => (refuse = reject)),
+    );
+    const user = userEvent.setup();
+    renderFactorySettings();
+    const box = screen.getByLabelText("12 words");
+    await user.type(box, "one two");
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
+
+    await user.type(box, " three");
+    expect(box).toHaveValue("one two");
+    expect(box).toBeDisabled();
+    expect(box).toHaveClass("disabled:opacity-50");
+
+    refuse(new Error("Those words do not open this key."));
+    await waitFor(() => expect(box).toBeEnabled());
+    expect(box).toHaveValue("one two");
+    expect(screen.getByText("Those words do not open this key.")).toBeInTheDocument();
   });
 });

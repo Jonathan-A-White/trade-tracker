@@ -14,7 +14,7 @@ const LICENCE_TEXT: Record<FactoryLicence, string> = {
 const buttonClass =
   "w-full rounded-lg border border-blue-300 dark:border-blue-600 text-blue-600 dark:text-blue-400 px-4 py-2.5 text-sm font-medium hover:bg-blue-50 dark:hover:bg-blue-900/30 active:bg-blue-100 transition-colors cursor-pointer disabled:opacity-50";
 const inputClass =
-  "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100";
+  "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-50";
 
 export function FactorySettings() {
   const {
@@ -146,6 +146,8 @@ export function FactorySettings() {
               autoCorrect="off"
               spellCheck={false}
               value={words}
+              // what Unlock is reading: success empties the box, so nothing may be typed meanwhile
+              disabled={busy}
               onChange={(e) => setWords(e.target.value)}
               className={`${inputClass} mt-1`}
             />

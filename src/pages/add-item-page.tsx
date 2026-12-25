@@ -145,13 +145,14 @@ export default function AddItemPage() {
                     step="0.01"
                     min="0.01"
                     value={quantityPrompt.weightLbs}
+                    disabled={addingItemId !== null}
                     onChange={(e) =>
                       setQuantityPrompt((prev) =>
                         prev ? { ...prev, weightLbs: e.target.value } : null,
                       )
                     }
                     placeholder="0.00"
-                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:opacity-50"
                     autoFocus
                   />
                 </div>
@@ -170,6 +171,7 @@ export default function AddItemPage() {
                   >
                     <button
                       type="button"
+                      disabled={addingItemId !== null}
                       onClick={() =>
                         setQuantityPrompt((prev) =>
                           prev
@@ -180,7 +182,7 @@ export default function AddItemPage() {
                             : null,
                         )
                       }
-                      className="w-10 h-10 rounded-lg border border-gray-300 dark:border-gray-600 flex items-center justify-center text-lg font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
+                      className="w-10 h-10 rounded-lg border border-gray-300 dark:border-gray-600 flex items-center justify-center text-lg font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer disabled:opacity-50"
                     >
                       -
                     </button>
@@ -189,6 +191,7 @@ export default function AddItemPage() {
                     </span>
                     <button
                       type="button"
+                      disabled={addingItemId !== null}
                       onClick={() =>
                         setQuantityPrompt((prev) =>
                           prev
@@ -196,7 +199,7 @@ export default function AddItemPage() {
                             : null,
                         )
                       }
-                      className="w-10 h-10 rounded-lg border border-gray-300 dark:border-gray-600 flex items-center justify-center text-lg font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer"
+                      className="w-10 h-10 rounded-lg border border-gray-300 dark:border-gray-600 flex items-center justify-center text-lg font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer disabled:opacity-50"
                     >
                       +
                     </button>

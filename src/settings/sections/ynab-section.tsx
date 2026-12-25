@@ -25,7 +25,7 @@ const repo = new YnabRepository();
 const spendKept = (text: string) => Number(text) > 0;
 const chargesKept = (text: string) => Math.floor(Number(text)) >= 1;
 const INPUT_CLASS =
-  "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100";
+  "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-50";
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : "That did not work.";
@@ -184,6 +184,8 @@ export function YnabSection() {
               autoCapitalize="none"
               spellCheck={false}
               value={token}
+              // closed while Check runs, so the token sealed on choosing a budget is the one that was checked
+              disabled={busy}
               onChange={(e) => setToken(e.target.value)}
               className={INPUT_CLASS}
             />

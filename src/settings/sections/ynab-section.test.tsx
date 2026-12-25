@@ -8,6 +8,7 @@ import { YnabRepository } from "@/db/repositories/ynab-repository";
 import SettingsPage from "@/pages/settings-page";
 import type { PasskeyPort } from "@/services/passkey";
 import { TALLY_KEY, readTally } from "@/ynab/tally";
+import * as tokenModule from "@/ynab/token";
 import { YNAB_TOKEN_KEY } from "@/ynab/token";
 import { accountOf, fakeYnab, groupOf, payeeOf } from "@/ynab/fake-ynab";
 
@@ -183,6 +184,59 @@ describe("Settings > YNAB", () => {
     const everything = Object.keys(localStorage).map((k) => localStorage.getItem(k)).join("\n");
     expect(everything).not.toContain(TOKEN);
     expect(JSON.stringify(await db.ynabConnection.toArray())).not.toContain(TOKEN);
+  });
+
+  /** Holds what is asked of YNAB until release(); release(err) fails it as a lost network does. */
+  function holdYnab() {
+    let release!: (err?: Error) => void;
+    const gate = new Promise<void>((resolve, reject) => {
+      release = (err) => (err ? reject(err) : resolve());
+    });
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof ynab.fetch>) => {
+      await gate;
+      return ynab.fetch(...args);
+    });
+    return release;
+  }
+
+  async function typeTokenAndCheck(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole("button", { name: "Make key" }));
+    await screen.findByText(/Key made/);
+    await turnOn(user);
+    await user.type(screen.getByLabelText("Personal Access Token"), TOKEN);
+    const release = holdYnab();
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    return release;
+  }
+
+  it("the token box refuses typing while Check is running, and the token sealed is the one that was checked", async () => {
+    const user = userEvent.setup();
+    renderSettings();
+    const seal = vi.spyOn(tokenModule, "sealToken");
+    const release = await typeTokenAndCheck(user);
+    const box = screen.getByLabelText("Personal Access Token");
+
+    await user.type(box, "-other");
+    expect(box).toHaveValue(TOKEN);
+    expect(box).toBeDisabled();
+    expect(box).toHaveClass("disabled:opacity-50");
+
+    release();
+    await user.click(await screen.findByRole("button", { name: "Our Budget" }));
+    await screen.findByText("Connected as Our Budget");
+    expect(seal.mock.calls.map((call) => call[2])).toEqual([TOKEN]);
+    seal.mockRestore();
+  });
+
+  it("the token box opens with its text when the network fails while Check is running", async () => {
+    const user = userEvent.setup();
+    renderSettings();
+    const release = await typeTokenAndCheck(user);
+
+    release(new TypeError("Failed to fetch"));
+    const box = screen.getByLabelText("Personal Access Token");
+    await waitFor(() => expect(box).toBeEnabled());
+    expect(box).toHaveValue(TOKEN);
   });
 
   it("answers 'YNAB did not accept this token' to a 401, stays Off and keeps no token", async () => {

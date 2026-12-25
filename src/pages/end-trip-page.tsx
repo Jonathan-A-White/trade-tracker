@@ -96,6 +96,8 @@ export default function EndTripPage() {
     savingRef.current = true;
     setSaving(true);
     setSaveError(null);
+    // what is being saved stays in the box, even when the receipt's total lands in the trip meanwhile
+    setReceiptTotal(receiptTotal);
     const write = () => tripRepo.complete(trip.id, receiptTotal ? receiptValue : undefined);
     try {
       await write();
@@ -213,6 +215,7 @@ export default function EndTripPage() {
         <ReceiptReconcileCard
           tripId={trip.id}
           onTotal={(total) => {
+            if (savingRef.current) return;
             clearTotalLine();
             setReceiptTotal(total.toFixed(2));
           }}
@@ -239,9 +242,10 @@ export default function EndTripPage() {
               step="0.01"
               min="0"
               value={receiptTotal}
+              disabled={saving}
               onChange={(e) => setReceiptTotal(e.target.value)}
               placeholder="0.00"
-              className="w-full rounded-lg border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 pl-8 pr-3 py-4 text-3xl font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-right"
+              className="w-full rounded-lg border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 pl-8 pr-3 py-4 text-3xl font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent text-right disabled:opacity-50"
               autoFocus
             />
           </div>
