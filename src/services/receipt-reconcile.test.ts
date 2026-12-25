@@ -9,10 +9,12 @@ import {
   applyReceiptAnswer,
   settleReceipt,
   matchLateReceiptLines,
+  matchReceiptLine,
   buildReceiptRequest,
   reconcileReceipt,
 } from "./receipt-reconcile";
 import type { ReceiptClient } from "./receipt-reconcile";
+import { pastPriceGuess } from "@/db/repositories/price-guess";
 
 const itemRepo = new ItemRepository();
 const tripRepo = new TripRepository();
@@ -715,5 +717,143 @@ describe("a line priced by 'Use an estimate'", () => {
     expect(saved?.price).toBe(3.99);
     expect(saved?.guess).toBeUndefined();
     expect((await db.items.get(item.id))?.currentPrice).toBe(3.99);
+  });
+});
+
+describe("a receipt line placed on an older trip keeps the newer price", () => {
+  const DAY = 24 * 60 * 60_000;
+  const NAME = "Trader Joe's Vanilla Sugar";
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await Promise.all(db.tables.map((table) => table.clear()));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A trip of three weeks ago with the item at 2.99, and one a week ago where he paid 4.99. */
+  async function shoppedTwice() {
+    const today = Date.now();
+    vi.setSystemTime(today - 21 * DAY);
+    const old = await seedTrip();
+    const { item, line } = await addLine(old.id, "0042", NAME, 2.99, 1);
+    await tripRepo.complete(old.id);
+
+    vi.setSystemTime(today - 7 * DAY);
+    const newer = await tripRepo.create({ storeId: "s1", startedAt: Date.now() });
+    await tripItemRepo.addToTrip({
+      tripId: newer.id,
+      itemId: item.id,
+      price: 4.99,
+      quantity: 1,
+      onSale: false,
+    });
+    await itemRepo.update(item.id, { currentPrice: 4.99 });
+    await tripRepo.complete(newer.id);
+
+    vi.setSystemTime(today);
+    const oldEndedAt = (await db.trips.get(old.id))!.endedAt!;
+    return { old, item, line, oldEndedAt, today };
+  }
+
+  /** The old trip's receipt is answered, and its one line is left over. */
+  async function leftOver(tripId: string, lineId: string, price: number) {
+    await db.trips.update(tripId, {
+      receiptReconcile: {
+        changes: [],
+        unmatched: [receiptLine(null, price, { text: "HOL VANILLA SUGAR" })],
+        added: [],
+        matchedTripItemIds: [],
+        stillAtFactoryIds: [lineId],
+        total: null,
+        unreadable: null,
+      },
+    });
+  }
+
+  async function entryAt(itemId: string, price: number) {
+    const history = await db.priceHistory.where("itemId").equals(itemId).toArray();
+    return history.filter((entry) => entry.price === price);
+  }
+
+  const ways = [
+    ["by the late match", (tripId: string) => matchLateReceiptLines(tripId)],
+    ["by hand", (tripId: string, lineId: string) => matchReceiptLine(tripId, 0, lineId)],
+  ] as const;
+
+  it.each(ways)("placed %s: the line takes the receipt's price, dated at the trip's end", async (_way, place) => {
+    const { old, item, line, oldEndedAt } = await shoppedTwice();
+    await leftOver(old.id, line.id, 3.29);
+
+    await place(old.id, line.id);
+
+    expect((await db.items.get(item.id))?.currentPrice).toBe(4.99);
+    expect((await db.tripItems.get(line.id))?.price).toBe(3.29);
+    expect((await entryAt(item.id, 3.29)).map((entry) => entry.recordedAt)).toEqual([oldEndedAt]);
+    expect((await db.trips.get(old.id))?.receiptReconcile?.changes).toMatchObject([
+      { oldPrice: 2.99, newPrice: 3.29 },
+    ]);
+  });
+
+  it("clears a guess the receipt agrees with, and the item keeps the newer price", async () => {
+    const { old, item, line } = await shoppedTwice();
+    await db.tripItems.update(line.id, { guess: { basis: "The factory's estimate." } });
+
+    await applyReceiptAnswer(old.id, answer([receiptLine(line.id, 2.99)]));
+
+    expect((await db.tripItems.get(line.id))?.guess).toBeUndefined();
+    expect((await db.items.get(item.id))?.currentPrice).toBe(4.99);
+  });
+
+  it("leaves the newer trip's price as the guess for the next trip", async () => {
+    const { old, item, line } = await shoppedTwice();
+    await leftOver(old.id, line.id, 3.29);
+
+    await matchLateReceiptLines(old.id);
+
+    const after = (await db.items.get(item.id))!;
+    expect((await pastPriceGuess(after, "s1", "Trader Joe's"))?.price).toBe(4.99);
+  });
+
+  it("takes the receipt's price when a completed trip is the newest that priced the item", async () => {
+    const today = Date.now();
+    vi.setSystemTime(today - 7 * DAY);
+    const trip = await seedTrip();
+    const { item, line } = await addLine(trip.id, "0042", NAME, 2.99, 1);
+    await tripRepo.complete(trip.id);
+    const endedAt = (await db.trips.get(trip.id))!.endedAt!;
+    // neither an earlier price, this line's own later one, nor a later $0.00 is a newer price
+    const entry = { itemId: item.id, storeId: "s1", tripItemId: "other" };
+    await db.priceHistory.bulkAdd([
+      { ...entry, id: "earlier", price: 2.5, recordedAt: endedAt - DAY },
+      { ...entry, id: "own", tripItemId: line.id, price: 2.99, recordedAt: endedAt + DAY },
+      { ...entry, id: "unknown", price: 0, recordedAt: endedAt + DAY },
+    ]);
+    vi.setSystemTime(today);
+
+    await applyReceiptAnswer(trip.id, answer([receiptLine(line.id, 3.29)]));
+
+    expect((await db.items.get(item.id))?.currentPrice).toBe(3.29);
+    expect((await entryAt(item.id, 3.29)).map((e) => e.recordedAt)).toEqual([endedAt]);
+  });
+
+  it("takes the receipt's price for an open trip, dated now", async () => {
+    const today = Date.now();
+    const trip = await seedTrip();
+    const { item, line } = await addLine(trip.id, "0042", NAME, 2.99, 1);
+    await db.priceHistory.add({
+      id: "later",
+      itemId: item.id,
+      storeId: "s1",
+      tripItemId: "other",
+      price: 4.99,
+      recordedAt: today + DAY,
+    });
+
+    await applyReceiptAnswer(trip.id, answer([receiptLine(line.id, 3.29)]));
+
+    expect((await db.items.get(item.id))?.currentPrice).toBe(3.29);
+    expect((await entryAt(item.id, 3.29)).map((e) => e.recordedAt)).toEqual([today]);
   });
 });

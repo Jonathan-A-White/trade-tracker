@@ -278,9 +278,30 @@ export async function settleReceipt(
 }
 
 /**
+ * When the price on a trip's line was paid, and whether it is the item's current price: a completed
+ * trip's price was paid at its end, and is not current when another trip line priced the item since.
+ */
+async function datePaid(
+  itemId: string,
+  tripItemId: string,
+  trip: Trip | undefined,
+  now: number,
+): Promise<{ paidAt: number; isCurrent: boolean }> {
+  const endedAt = trip?.status === "completed" ? trip.endedAt : undefined;
+  if (endedAt === undefined) return { paidAt: now, isCurrent: true };
+  const newer = await db.priceHistory
+    .where("itemId")
+    .equals(itemId)
+    .filter((e) => e.price > 0 && e.tripItemId !== tripItemId && e.recordedAt > endedAt)
+    .count();
+  return { paidAt: endedAt, isCurrent: newer === 0 };
+}
+
+/**
  * Gives one trip line the receipt's figures for it, when they differ: the line's
- * price (and count, or per-pound weight), then the item's currentPrice and one
- * priceHistory entry when the unit price moved. Returns what changed, or null.
+ * price (and count, or per-pound weight), then one priceHistory entry when the
+ * unit price moved and the item's currentPrice with it, unless the item has been
+ * priced since that trip (datePaid). Returns what changed, or null.
  * Must be called inside a read/write transaction over tripItems, trips, items
  * and priceHistory.
  */
@@ -310,11 +331,12 @@ async function applyToLine(
   const quantityChanged = newQuantity !== line.quantity;
   const weightChanged = receiptWeight !== null && receiptWeight !== line.weightLbs;
   const wasGuess = line.guess !== undefined;
+  const { paidAt, isCurrent } = await datePaid(item.id, line.id, trip, now);
   if (!priceChanged && !quantityChanged && !weightChanged) {
     // the receipt agrees with a guess: the price is real now, though nothing changed
     if (wasGuess) {
       await tripItemRepo.update(line.id, { guess: undefined });
-      if (item.currentPrice !== newPrice) {
+      if (isCurrent && item.currentPrice !== newPrice) {
         await db.items.update(item.id, { currentPrice: newPrice, updatedAt: now });
       }
     }
@@ -328,7 +350,7 @@ async function applyToLine(
     ...(weightChanged && receiptWeight !== null ? { weightLbs: receiptWeight } : {}),
   });
   if (priceChanged || (wasGuess && item.currentPrice !== newPrice)) {
-    await db.items.update(item.id, { currentPrice: newPrice, updatedAt: now });
+    if (isCurrent) await db.items.update(item.id, { currentPrice: newPrice, updatedAt: now });
     if (trip) {
       await db.priceHistory.put({
         id: crypto.randomUUID(),
@@ -336,7 +358,7 @@ async function applyToLine(
         storeId: trip.storeId,
         tripItemId: line.id,
         price: newPrice,
-        recordedAt: now,
+        recordedAt: paidAt,
       });
     }
   }
@@ -451,9 +473,10 @@ async function matchLinesNotSent(
  * Applies a checked receipt answer to the trip, in one transaction. For each
  * receipt line matched to one of the trip's lines whose price (or count, or a
  * per-pound weight) differs, the trip line takes the receipt's figures and,
- * when the unit price moved, the item's currentPrice and one priceHistory entry
- * follow. The receipt's line price is for the whole line, so the unit price is
- * the line price over the weight (a per-pound line with a weight) or the count.
+ * when the unit price moved, one priceHistory entry and (unless the item has been
+ * priced since the trip) the item's currentPrice follow. The receipt's line price is for the whole
+ * line, so the unit price is the line price over the weight (a per-pound line with a weight) or the
+ * count.
  * A completed trip's actual total follows the receipt's total, in the same transaction, so the
  * answer is applied whole or not at all.
  * Barcode, name and category are never touched. With `sentLineIds` (the trip lines the request
