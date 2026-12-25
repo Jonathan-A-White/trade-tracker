@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useAlive } from "pwa-kit/alive";
 import { useFactory } from "@/contexts/factory-context";
+import { useSaveOnLeaving } from "@/hooks/use-save-on-leaving";
 import type { FactoryLicence } from "@/contracts/types";
 import { KeyQr } from "@/components/factory/key-qr";
 import { SettingRow } from "@/settings/setting-row";
@@ -39,6 +40,14 @@ export function FactorySettings() {
   const [phrase, setPhrase] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [backendDraft, setBackendDraft] = useState(backendUrl);
+  // typed and not yet kept: a half-typed address must not be where lookups go, so nothing is written while he types
+  const unsavedBackend = useRef<string | null>(null);
+  const saveBackend = useCallback(() => {
+    const url = unsavedBackend.current;
+    unsavedBackend.current = null;
+    if (url !== null) setBackendUrl(url);
+  }, [setBackendUrl]);
+  useSaveOnLeaving(saveBackend);
 
   async function handleMakeKey() {
     setBusy(true);
@@ -230,7 +239,11 @@ export function FactorySettings() {
             value={backendDraft}
             onChange={(e) => {
               setBackendDraft(e.target.value);
-              setBackendUrl(e.target.value);
+              unsavedBackend.current = e.target.value;
+            }}
+            onBlur={saveBackend}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") saveBackend();
             }}
             className={`${inputClass} mt-1`}
           />

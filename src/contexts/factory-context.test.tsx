@@ -1,5 +1,5 @@
 import { endTheDay } from "@/test/end-the-day";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { vault } from "bsv-kit/bsv";
@@ -289,6 +289,31 @@ describe("Settings > Factory", () => {
 
     await user.clear(backend);
     await user.type(backend, "https://example.test");
+    await user.tab();
     expect(localStorage.getItem(BACKEND_KEY)).toBe("https://example.test");
+  });
+
+  it.each([
+    { way: "on leaving the box", leave: async (user: ReturnType<typeof userEvent.setup>) => user.tab() },
+    { way: "on Enter", leave: async (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Enter}") },
+    { way: "when the section is taken away", leave: async (_: unknown, unmount: () => void) => unmount() },
+    {
+      way: "when the page is hidden",
+      leave: async () => {
+        vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        fireEvent(document, new Event("visibilitychange"));
+      },
+    },
+    { way: "when the page is closed", leave: async () => void fireEvent(window, new Event("pagehide")) },
+  ])("keeps a typed Backend address $way, and no half-typed one before", async ({ leave }) => {
+    const user = userEvent.setup();
+    const { unmount } = renderSettings();
+    const backend = screen.getByLabelText("Backend");
+    await user.clear(backend);
+    await user.type(backend, "https://example.test");
+    expect(localStorage.getItem(BACKEND_KEY)).toBeNull();
+    await leave(user, unmount);
+    expect(localStorage.getItem(BACKEND_KEY)).toBe("https://example.test");
+    vi.restoreAllMocks();
   });
 });

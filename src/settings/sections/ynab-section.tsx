@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Link } from "react-router";
 import { link } from "pwa-kit/settings";
 import { useAlive } from "pwa-kit/alive";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useFactory } from "@/factory";
+import { useSaveOnLeaving } from "@/hooks/use-save-on-leaving";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { browserStorage } from "@/services/factory-service";
 import { YnabRefusedError, createYnabClient } from "@/ynab/api";
@@ -60,19 +61,7 @@ export function YnabSection() {
     setIdeas(next);
     writeIdeaSettings(next);
   }, []);
-  // a box taken away while focused gets no blur, and a closed app unmounts nothing
-  useEffect(() => {
-    const saveIfHidden = () => {
-      if (document.visibilityState === "hidden") saveIdeas();
-    };
-    document.addEventListener("visibilitychange", saveIfHidden);
-    window.addEventListener("pagehide", saveIdeas);
-    return () => {
-      document.removeEventListener("visibilitychange", saveIfHidden);
-      window.removeEventListener("pagehide", saveIdeas);
-      saveIdeas();
-    };
-  }, [saveIdeas]);
+  useSaveOnLeaving(saveIdeas);
 
   const [reasons, setReasons] = useState(readReasons);
   const [shortMode, setShortMode] = useState<ShortMode>(readShortMode);
