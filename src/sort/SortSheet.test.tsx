@@ -110,6 +110,41 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const clockSpies: { mockRestore: () => void }[] = [];
+afterEach(() => clockSpies.splice(0).forEach((spy) => spy.mockRestore()));
+/**
+ * The phone's deadline for a claim (TAKE_TIMEOUT_MS) taken off the real clock, so a slow host cannot let it pass between two
+ * steps of a test: it passes only when the test says so. Call before the claim goes out.
+ */
+const heldTakeDeadline = () => {
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const waiting = new Map<unknown, () => void>();
+  const set = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...args: unknown[]) => {
+    if (ms !== TAKE_TIMEOUT_MS) return realSet(run, ms, ...args);
+    // the handle of a timer that does nothing, so that clearing it says the claim was answered
+    const handle = realSet(() => {}, 0);
+    waiting.set(handle, run);
+    return handle;
+  }) as typeof setTimeout);
+  const clear = vi.spyOn(globalThis, "clearTimeout").mockImplementation((handle) => {
+    waiting.delete(handle);
+    realClear(handle);
+  });
+  clockSpies.push(set, clear);
+  return {
+    /** the deadline of the claim now waiting passes */
+    pass: async () => {
+      await waitFor(() => expect(waiting.size).toBeGreaterThan(0));
+      await act(async () => {
+        const due = [...waiting.values()];
+        waiting.clear();
+        due.forEach((run) => run());
+      });
+    },
+  };
+};
+
 describe("the Sort sheet", () => {
   it("his card's charge waits on his Home, opens the sheet with its facts, and Done writes it with the category and claims it", async () => {
     const user = userEvent.setup();
@@ -615,6 +650,7 @@ describe("the Sort sheet: the first Done of the family takes the charge", () => 
     const second = backend.receive({ kind: "charge", amount: "9.99", merchant: "Spotify", last4: "1234", when: WHEN });
     let answerTake: () => void = () => {};
     const slow: AlertsClient = { ...client, claim: (id) => new Promise<boolean>((resolve) => (answerTake = () => resolve(client.claim(id)))) };
+    heldTakeDeadline();
     renderPhone("/", { client: slow });
 
     await user.click(await screen.findByRole("link", { name: /Dunkin'/ }));
@@ -1860,40 +1896,6 @@ describe("the Sort sheet: a write that fails after the take is said where he is 
         }),
     );
     return held;
-  };
-  const clockSpies: { mockRestore: () => void }[] = [];
-  afterEach(() => clockSpies.splice(0).forEach((spy) => spy.mockRestore()));
-  /**
-   * The phone's deadline for a claim (TAKE_TIMEOUT_MS) taken off the real clock, so a slow host cannot let it pass between two
-   * steps of a test: it passes only when the test says so. Call before the claim goes out.
-   */
-  const heldTakeDeadline = () => {
-    const realSet = globalThis.setTimeout;
-    const realClear = globalThis.clearTimeout;
-    const waiting = new Map<unknown, () => void>();
-    const set = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number, ...args: unknown[]) => {
-      if (ms !== TAKE_TIMEOUT_MS) return realSet(run, ms, ...args);
-      // the handle of a timer that does nothing, so that clearing it says the claim was answered
-      const handle = realSet(() => {}, 0);
-      waiting.set(handle, run);
-      return handle;
-    }) as typeof setTimeout);
-    const clear = vi.spyOn(globalThis, "clearTimeout").mockImplementation((handle) => {
-      waiting.delete(handle);
-      realClear(handle);
-    });
-    clockSpies.push(set, clear);
-    return {
-      /** the deadline of the claim now waiting passes */
-      pass: async () => {
-        await waitFor(() => expect(waiting.size).toBeGreaterThan(0));
-        await act(async () => {
-          const due = [...waiting.values()];
-          waiting.clear();
-          due.forEach((run) => run());
-        });
-      },
-    };
   };
   /**
    * The backend does what a claim asks at once; its answer reaches the phone only when the test says so (answer), and the phone
