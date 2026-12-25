@@ -81,6 +81,37 @@ describe("Settings > YNAB", () => {
     expect(JSON.parse(localStorage.getItem("tradetracker-budget-ideas-settings")!)).toEqual({ minSpend: 200, minCharges: 5 });
   });
 
+  it("says the old number of charges is kept while the box is empty or 0, until a good one is typed", async () => {
+    const user = userEvent.setup();
+    renderSettings();
+    const charges = await screen.findByLabelText("Budget ideas: charges");
+    expect(screen.queryByText(/^Still /)).not.toBeInTheDocument();
+    await user.clear(charges);
+    expect(screen.getByText("Still 3: type 1 or more")).toBeInTheDocument();
+    await user.type(charges, "0");
+    expect(screen.getByText("Still 3: type 1 or more")).toBeInTheDocument();
+    await user.clear(charges);
+    await user.type(charges, "5");
+    expect(screen.queryByText(/^Still /)).not.toBeInTheDocument();
+  });
+
+  it("says the old dollar amount is kept while the box is empty, unreadable or 0, until a good one is typed", async () => {
+    const user = userEvent.setup();
+    renderSettings();
+    const spend = await screen.findByLabelText("Budget ideas: dollars a year");
+    await user.clear(spend);
+    expect(screen.getByText("Still 150: type more than 0")).toBeInTheDocument();
+    await user.type(spend, "0");
+    expect(screen.getByText("Still 150: type more than 0")).toBeInTheDocument();
+    await user.clear(spend);
+    await user.type(spend, "2");
+    expect(screen.queryByText(/^Still /)).not.toBeInTheDocument();
+    // text the browser cannot read reaches the app as an empty box: the 2 already kept stays in use
+    await user.type(spend, "e");
+    expect(spend).toHaveValue(null);
+    expect(screen.getByText("Still 2: type more than 0")).toBeInTheDocument();
+  });
+
   it("lists the reasons he gave to Budget ideas, and Remove forgets one", async () => {
     const user = userEvent.setup();
     localStorage.setItem(

@@ -21,6 +21,9 @@ import { SETTINGS_PATH } from "../registry";
 import { OUTLINE_BUTTON_CLASS, ErrorNote, SectionCard, SectionNote } from "../parts";
 
 const repo = new YnabRepository();
+// what a typed Budget ideas threshold must be to be saved: the onChange keeps the old one otherwise, and the line under the box says so
+const spendKept = (text: string) => Number(text) > 0;
+const chargesKept = (text: string) => Math.floor(Number(text)) >= 1;
 const INPUT_CLASS =
   "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100";
 
@@ -233,15 +236,15 @@ export function YnabSection() {
             value={typed.spend}
             onChange={(e) => {
               setTyped({ ...typed, spend: e.target.value });
-              const minSpend = Number(e.target.value);
-              if (!(minSpend > 0)) return;
-              const next = { ...ideas, minSpend };
+              if (!spendKept(e.target.value)) return;
+              const next = { ...ideas, minSpend: Number(e.target.value) };
               setIdeas(next);
               writeIdeaSettings(next);
             }}
             className={INPUT_CLASS}
           />
         </label>
+        {!spendKept(typed.spend) && <SectionNote>Still {ideas.minSpend}: type more than 0</SectionNote>}
       </SettingRow>
       <SettingRow settingKey="ideas-charges">
         <label className="block space-y-1">
@@ -254,15 +257,15 @@ export function YnabSection() {
             value={typed.charges}
             onChange={(e) => {
               setTyped({ ...typed, charges: e.target.value });
-              const minCharges = Math.floor(Number(e.target.value));
-              if (!(minCharges >= 1)) return;
-              const next = { ...ideas, minCharges };
+              if (!chargesKept(e.target.value)) return;
+              const next = { ...ideas, minCharges: Math.floor(Number(e.target.value)) };
               setIdeas(next);
               writeIdeaSettings(next);
             }}
             className={INPUT_CLASS}
           />
         </label>
+        {!chargesKept(typed.charges) && <SectionNote>Still {ideas.minCharges}: type 1 or more</SectionNote>}
       </SettingRow>
       <SettingRow settingKey="ideas-reasons">
         <div className="space-y-1">
