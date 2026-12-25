@@ -185,11 +185,16 @@ export function receiptTimedOut(pending: ReceiptPending, now: number): boolean {
   return now - pending.sentAt >= RECEIPT_TIMEOUT_MS;
 }
 
+const MARK_NOT_SAVED =
+  "The receipt was sent, but this phone could not save that it is waiting for the answer. Send it again.";
+
 /**
  * Sends the request and photos as one receipt-reconcile grist and marks the trip as waiting for
  * its answer (txid and sent time, kept in the database). The answer is fetched and applied by the
  * receipt runner, whether or not any page is open. Never throws: a refusal, a network error or a
- * request too large comes back as a plain sentence, and the trip is not marked.
+ * request too large comes back as a plain sentence, and the trip is not marked. The receipt has
+ * gone once the post resolves, so a refused mark is written once more, and if it is refused again
+ * the sentence says it was sent.
  */
 export async function sendReceipt(
   client: ReceiptClient,
@@ -202,7 +207,14 @@ export async function sendReceipt(
     if (tooLarge) return { ok: false, error: tooLarge };
     const txid = await client.send({ input: request, photos, clientId: crypto.randomUUID() });
     sentPhotos.set(tripId, photos);
-    await db.trips.update(tripId, { receiptPending: { txid, sentAt: Date.now(), request } });
+    const receiptPending: ReceiptPending = { txid, sentAt: Date.now(), request };
+    const mark = () => db.trips.update(tripId, { receiptPending });
+    try {
+      await mark().catch(mark);
+    } catch (err) {
+      console.error("Failed to mark the trip as waiting for its receipt:", err);
+      return { ok: false, error: MARK_NOT_SAVED };
+    }
     return { ok: true };
   } catch (err) {
     return { ok: false, error: describeFailure(err) };
@@ -512,8 +524,9 @@ const RECEIPT_TABLES = [db.tripItems, db.trips, db.items, db.priceHistory];
  * factory: the receipt lines left unmatched are tried against the lines that were pending then and
  * are filled now. The same rule as when the lookup lands first: a receipt line takes a trip line
  * only when its printed name fits exactly that one line and no other receipt line fits it too, and
- * a line already matched (by the factory, by name or by hand) is not touched. Returns how many
- * receipt lines were placed.
+ * a line already matched (by the factory, by name or by hand) is not touched. A filled line stays
+ * in the reckoning after it is matched, so a receipt line that fits two is never given the one left
+ * over: run again, it places nothing more. Returns how many receipt lines were placed.
  */
 export async function matchLateReceiptLines(tripId: string): Promise<number> {
   return db.transaction("rw", RECEIPT_TABLES, async () => {
@@ -523,7 +536,6 @@ export async function matchLateReceiptLines(tripId: string): Promise<number> {
 
     const candidates: Array<{ id: string; name: string }> = [];
     for (const id of record.stillAtFactoryIds) {
-      if (record.matchedTripItemIds.includes(id)) continue;
       const line = await db.tripItems.get(id);
       if (!line || line.tripId !== tripId || line.pending) continue;
       const item = await db.items.get(line.itemId);
@@ -541,6 +553,7 @@ export async function matchLateReceiptLines(tripId: string): Promise<number> {
     for (const [index, pick] of picks.entries()) {
       // two receipt lines picking the same trip line: neither is sure
       if (pick === null || picks.filter((other) => other === pick).length !== 1) continue;
+      if (record.matchedTripItemIds.includes(pick)) continue;
       const line = await db.tripItems.get(pick);
       const item = line ? await db.items.get(line.itemId) : undefined;
       if (!line || !item) continue;

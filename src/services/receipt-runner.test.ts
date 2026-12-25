@@ -83,6 +83,68 @@ describe("ReceiptRunner", () => {
     expect(pending?.request.lines).toHaveLength(1);
   });
 
+  describe("when the waiting mark is refused after the post", () => {
+    /** Refuses the first `times` writes of the waiting mark, as a full phone does. */
+    function refuseMark(times: number) {
+      const update = db.trips.update.bind(db.trips);
+      let left = times;
+      return vi.spyOn(db.trips, "update").mockImplementation((key, changes) => {
+        if (left > 0 && "receiptPending" in (changes as object)) {
+          left -= 1;
+          return Dexie.Promise.reject(new Error("QuotaExceededError"));
+        }
+        return update(key, changes);
+      });
+    }
+
+    it("refused once, the second write marks the trip and the answer is fetched", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { trip, line } = await seed();
+      const { client, waiting } = fakeClient();
+      refuseMark(1);
+
+      expect(await sendReceipt(client, trip.id, [])).toEqual({ ok: true });
+
+      expect((await db.trips.get(trip.id))?.receiptPending?.txid).toBe("direct:tx1");
+      expect(client.send).toHaveBeenCalledTimes(1);
+      makeRunner(client);
+      await waitFor(() => expect(waiting.has("direct:tx1")).toBe(true));
+      waiting.get("direct:tx1")!({
+        re: "direct:tx1",
+        status: "answered",
+        answer: receipt(line.id, 4.29, 4.29),
+        grind,
+      });
+      await waitFor(async () => expect((await db.tripItems.get(line.id))?.price).toBe(4.29));
+    });
+
+    it("refused twice, the sentence says it was sent and not that it was not", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { trip } = await seed();
+      const { client } = fakeClient();
+      refuseMark(2);
+
+      expect(await sendReceipt(client, trip.id, [])).toEqual({
+        ok: false,
+        error:
+          "The receipt was sent, but this phone could not save that it is waiting for the answer. Send it again.",
+      });
+      expect(client.send).toHaveBeenCalledTimes(1);
+      expect((await db.trips.get(trip.id))?.receiptPending).toBeUndefined();
+    });
+
+    it("a post that fails still says the receipt could not be sent", async () => {
+      const { trip } = await seed();
+      const { client } = fakeClient();
+      vi.mocked(client.send).mockRejectedValueOnce(new Error("Failed to fetch"));
+
+      expect(await sendReceipt(client, trip.id, [])).toEqual({
+        ok: false,
+        error: "The receipt could not be sent: Failed to fetch",
+      });
+    });
+  });
+
   it("applies the answer when it arrives and clears the pending mark", async () => {
     const { trip, line } = await seed();
     const { client, waiting } = fakeClient();

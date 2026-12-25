@@ -1,5 +1,5 @@
 import { Blob } from "node:buffer";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import type { GristAnswer, Photo } from "@/factory/mill";
@@ -252,6 +252,66 @@ describe("A completed trip: Photograph receipt", () => {
     expect(screen.queryByText("The receipt's total was not saved.")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save the total" })).not.toBeInTheDocument();
     vi.restoreAllMocks();
+  });
+
+  describe("a refused save of the total that may be already saved", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    /**
+     * Sends a receipt whose total is 6.49 and refuses the page's own setActualTotal. With `runnerSaves`
+     * the runner's write of the total goes through; otherwise it is left out, so the trip keeps what it held.
+     */
+    async function refusedTotal(options: { actualTotal?: number; runnerSaves: boolean }) {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const setTotal = vi
+        .spyOn(TripRepository.prototype, "setActualTotal")
+        .mockRejectedValueOnce(new Error("QuotaExceededError"));
+      if (!options.runnerSaves) {
+        const update = db.trips.update.bind(db.trips);
+        vi.spyOn(db.trips, "update").mockImplementation((key, changes) =>
+          "receiptReconcile" in (changes as object)
+            ? update(key, { ...(changes as object), actualTotal: undefined })
+            : update(key, changes),
+        );
+      }
+      const { trip, lines } = await seedCompletedTrip({ actualTotal: options.actualTotal });
+      // the card gives the total only when it has seen the receipt waiting, so the answer is held until it has
+      let answer = () => {};
+      const held = new Promise<void>((resolve) => (answer = resolve));
+      factory.client = fakeClient(async () => {
+        await held;
+        return answered(receipt([{ tripItemId: lines.Milk, price: 3.99, text: "MILK" }], 6.49));
+      }).client;
+      const user = userEvent.setup();
+      await renderPage(trip.id);
+      await takeOnePhoto(user);
+      await user.click(screen.getByRole("button", { name: "Send receipt" }));
+      await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Sent at"));
+      answer();
+      await waitFor(() => expect(setTotal).toHaveBeenCalled());
+      // the refusal is handled a moment after the write is asked
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    }
+
+    it("says nothing when the trip already holds the receipt's total", async () => {
+      await refusedTotal({ runnerSaves: true });
+
+      expect(actualTotalText()).toHaveTextContent("$6.49");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Save the total" })).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["another total", 9.99],
+      ["no total", undefined],
+    ])("keeps the alert when the trip holds %s", async (_holds, actualTotal) => {
+      await refusedTotal({ actualTotal, runnerSaves: false });
+
+      expect(screen.getByRole("alert")).toHaveTextContent("The receipt's total was not saved.");
+      expect(screen.getByRole("button", { name: "Save the total" })).toBeInTheDocument();
+    });
   });
 
   it("a receipt that shows no total leaves the Actual Total as it was", async () => {

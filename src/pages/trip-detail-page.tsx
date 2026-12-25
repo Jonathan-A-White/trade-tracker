@@ -104,8 +104,17 @@ export default function TripDetailPage() {
   const { save: trySaveTotal, error: totalError } = useSave();
   const [unsavedTotal, setUnsavedTotal] = useState<{ tripId: string; total: number } | null>(null);
 
+  // a refusal is nothing to say when the trip holds that total: the receipt runner writes it with the answer
+  const writeTotal = async (tripId: string, total: number) => {
+    try {
+      await tripRepo.setActualTotal(tripId, total);
+    } catch (err) {
+      if ((await db.trips.get(tripId))?.actualTotal !== total) throw err;
+    }
+  };
+
   const saveTotal = async (tripId: string, total: number) => {
-    if (!(await trySaveTotal(() => tripRepo.setActualTotal(tripId, total), { failed: TOTAL_NOT_SAVED, left: TOTAL_NOT_SAVED }))) setUnsavedTotal({ tripId, total });
+    if (!(await trySaveTotal(() => writeTotal(tripId, total), { failed: TOTAL_NOT_SAVED, left: TOTAL_NOT_SAVED }))) setUnsavedTotal({ tripId, total });
   };
 
   const writeTax = async (tripItemId: string, currentTaxOverride: boolean | undefined, currentlyTaxable: boolean) => {

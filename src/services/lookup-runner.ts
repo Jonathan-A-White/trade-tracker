@@ -122,6 +122,8 @@ export class LookupRunner {
   /** Lookups whose limit is being dealt with (sent again, or marked not come back): not waited on until that is done. */
   private readonly atLimit = new Set<string>();
   private backingOff = false;
+  /** A late receipt match may be owed: one was refused, or none has been looked for since the app opened. */
+  private matchOwed = true;
   private onBackoffChange: ((backingOff: boolean) => void) | null = null;
 
   constructor(options: LookupRunnerOptions = {}) {
@@ -195,6 +197,9 @@ export class LookupRunner {
   }
 
   private async pump(): Promise<void> {
+    // the match is a write on this phone only: it needs no client and no connection
+    if (this.matchOwed) await this.matchOwedReceipts();
+
     const client = this.client;
     if (!client || !this.online) {
       this.abortWaiters();
@@ -346,7 +351,25 @@ export class LookupRunner {
       const lookup = await this.repo.getById(id);
       if (lookup && lookup.mode !== "price-only" && lookup.mode !== "estimate") await matchLateReceiptLines(lookup.tripId);
     } catch (err) {
+      this.matchOwed = true;
       console.error("Failed to match the receipt to a lookup that landed:", err);
+    }
+  }
+
+  /**
+   * Tries the late match on every trip that still has receipt lines left over, so one the phone refused
+   * is not lost. A trip with nothing to place is left as it is, so trying again does no harm.
+   */
+  private async matchOwedReceipts(): Promise<void> {
+    this.matchOwed = false;
+    try {
+      const trips = await db.trips
+        .filter((trip) => !!trip.receiptReconcile?.stillAtFactoryIds && trip.receiptReconcile.unmatched.length > 0)
+        .toArray();
+      for (const trip of trips) await matchLateReceiptLines(trip.id);
+    } catch (err) {
+      this.matchOwed = true;
+      console.error("Failed to match a receipt to the lines that landed after it:", err);
     }
   }
 

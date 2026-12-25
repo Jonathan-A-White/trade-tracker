@@ -1,15 +1,16 @@
 // jsdom's Blob does not survive fake-indexeddb's structured clone; Node's does.
 import { Blob } from "node:buffer";
 import { waitFor } from "@testing-library/react";
+import Dexie from "dexie";
 import type { GristAnswer } from "@/factory/mill";
-import type { PendingLookup } from "@/contracts/types";
+import type { ItemFromPhotosAnswer, PendingLookup } from "@/contracts/types";
 import { db } from "@/db/database";
 import { PendingLookupRepository } from "@/db/repositories/pending-lookup-repository";
 import { TripRepository } from "@/db/repositories/trip-repository";
 import { TripItemRepository } from "@/db/repositories/trip-item-repository";
 import { PriceHistoryRepository } from "@/db/repositories/price-history-repository";
 import { ItemRepository } from "@/db/repositories/item-repository";
-import { matchReceiptLine, settleReceipt } from "./receipt-reconcile";
+import { matchLateReceiptLines, matchReceiptLine, settleReceipt } from "./receipt-reconcile";
 import {
   LookupRunner,
   type LookupClient,
@@ -1021,6 +1022,70 @@ describe("LookupRunner a lookup that lands after the receipt's answer", () => {
     expect(late).toMatchObject({ price: 2.99 });
     expect(late?.guess).toBeDefined();
     expect((await db.trips.get(trip.id))?.receiptReconcile?.matchedTripItemIds).not.toContain(late!.id);
+  });
+
+  describe("when a late receipt match is refused", () => {
+    /** Refuses the writes of the receipt's record while `refusing` says so, as a full phone does. */
+    function refuseMatch(refusing: () => boolean) {
+      const update = db.trips.update.bind(db.trips);
+      return vi.spyOn(db.trips, "update").mockImplementation((key, changes) =>
+        "receiptReconcile" in (changes as object) && refusing()
+          ? Dexie.Promise.reject(new Error("QuotaExceededError"))
+          : update(key, changes),
+      );
+    }
+
+    const unmatched = async (tripId: string) => (await db.trips.get(tripId))?.receiptReconcile?.unmatched;
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("makes the match at the runner's next run", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { trip, lookups: made } = await receiptAnsweredWithLookupsPending(["0044"], ["HOL VANILLA SUGAR"]);
+      let refusals = 1;
+      refuseMatch(() => refusals-- > 0);
+      const fake = fakeClient();
+      const runner = makeRunner(fake.client);
+
+      await landing(fake, made[0].id, "direct:tx1", sugar);
+      await waitFor(() => expect(logged).toHaveBeenCalled());
+      runner.kick();
+
+      await waitFor(async () => expect(await unmatched(trip.id)).toHaveLength(0));
+      expect((await itemRepo.findByBarcode("0044"))?.currentPrice).toBe(3.99);
+    });
+
+    it("makes the match when the app is opened again, even with no client", async () => {
+      const { trip, lookups: made } = await receiptAnsweredWithLookupsPending(["0044"], ["HOL VANILLA SUGAR"]);
+      // as the app was left: the lookup landed and its match was not kept
+      await lookups.applyAnswer(made[0].id, sugar as ItemFromPhotosAnswer);
+      expect(await unmatched(trip.id)).toHaveLength(1);
+
+      makeRunner(null);
+
+      await waitFor(async () => expect(await unmatched(trip.id)).toHaveLength(0));
+    });
+
+    it("changes nothing the second time the match is made", async () => {
+      const { trip, lookups: made } = await receiptAnsweredWithLookupsPending(
+        ["0044", "0055"],
+        // the second fits both lines that land, so it is his to place
+        ["HOL VANILLA SUGAR", "SUGAR"],
+      );
+      await lookups.applyAnswer(made[0].id, sugar as ItemFromPhotosAnswer);
+      await lookups.applyAnswer(made[1].id, { ...sugar, name: "Cane Sugar" } as ItemFromPhotosAnswer);
+
+      expect(await matchLateReceiptLines(trip.id)).toBe(1);
+      const once = await db.trips.get(trip.id);
+      const lines = await tripItemRepo.getByTrip(trip.id);
+
+      expect(await matchLateReceiptLines(trip.id)).toBe(0);
+      expect(await db.trips.get(trip.id)).toEqual(once);
+      expect(await tripItemRepo.getByTrip(trip.id)).toEqual(lines);
+      expect(once?.receiptReconcile?.unmatched.map((line) => line.text)).toEqual(["SUGAR"]);
+    });
   });
 });
 
