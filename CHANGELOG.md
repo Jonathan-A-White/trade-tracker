@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.190
+_2026-12-25_
+- Fixed: when a Budget ideas number in Settings is empty or 0, the app now says which number it is still using.
+
 ## 0.1.189
 _2026-12-25_
 - Fixed: Trade Tracker now tells you when your phone could not save a check image, undo something on Clean up, or save a finished trip's receipt total.
