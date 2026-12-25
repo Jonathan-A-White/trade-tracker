@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.192
+_2026-12-25_
+- Fixed: A trip budget or receipt total below zero is now refused, where before it could remove your budget or be saved.
+
 ## 0.1.191
 _2026-12-25_
 - Fixed: a save or delete that fails after you leave its screen now tells you what was not saved and lets you try again.
