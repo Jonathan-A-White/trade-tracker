@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.201
+_2026-12-25_
+- Fixed: An old receipt, import or added item no longer replaces a newer price or shows up as bought today.
+
 ## 0.1.199
 _2026-12-25_
 - Fixed: checking an old receipt no longer replaces an item's newer price with the old one.
