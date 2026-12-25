@@ -8,6 +8,10 @@ import { db } from "@/db/database";
 import { ItemRepository } from "@/db/repositories/item-repository";
 import { PendingLookupRepository } from "@/db/repositories/pending-lookup-repository";
 import { TripRepository } from "@/db/repositories/trip-repository";
+import { TripItemRepository } from "@/db/repositories/trip-item-repository";
+import { applyReceiptAnswer } from "@/services/receipt-reconcile";
+import { exportAllData, exportItemsData } from "@/services/export-service";
+import { importAllData, importItemsData } from "@/services/import-service";
 
 const itemRepo = new ItemRepository();
 const lookups = new PendingLookupRepository();
@@ -136,5 +140,104 @@ describe("ItemDetailPage Photo price", () => {
     const back = await lookups.getById(lookup.id);
     expect(back?.photos).toHaveLength(1);
     expect(back?.status).toBe("failed");
+  });
+});
+
+describe("ItemDetailPage a typed price", () => {
+  const DAY = 24 * 60 * 60_000;
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+    localStorage.setItem("tradetracker-theme", "light");
+    // the price chart of an item with a history asks for one, and jsdom has none
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** Milk at 3.00 on a trip that ended a week ago. */
+  async function shopped() {
+    const today = Date.now();
+    vi.setSystemTime(today - 7 * DAY);
+    const trip = await startTrip();
+    const milk = await seedItem();
+    const line = await new TripItemRepository().addToTrip({
+      tripId: trip.id,
+      itemId: milk.id,
+      price: 3,
+      quantity: 1,
+      onSale: false,
+    });
+    await tripRepo.complete(trip.id);
+    vi.setSystemTime(today);
+    return { trip, milk, line };
+  }
+
+  async function edit(id: string, label: string, value: string) {
+    const user = userEvent.setup();
+    const { unmount } = renderPage(id);
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const box = screen.getByLabelText(label);
+    await user.clear(box);
+    await user.type(box, value);
+    await user.click(screen.getByRole("button", { name: "Update" }));
+    await screen.findByRole("button", { name: "Edit" });
+    unmount();
+  }
+
+  async function receipt(tripId: string, lineId: string, price: number) {
+    await applyReceiptAnswer(tripId, {
+      store: "Corner Shop",
+      date: null,
+      subtotal: null,
+      tax: null,
+      total: null,
+      unreadable: null,
+      lines: [{ text: "MILK", price, quantity: 1, weightLbs: null, tripItemId: lineId, confidence: "high" }],
+    });
+  }
+
+  it("is kept when an older trip's receipt line is matched, and goes out in an export", async () => {
+    const { trip, milk, line } = await shopped();
+    await edit(milk.id, "Price", "4.5");
+
+    await receipt(trip.id, line.id, 3.29);
+
+    expect((await db.items.get(milk.id))?.currentPrice).toBe(4.5);
+    expect((await db.items.get(milk.id))?.pricedAt).toBe(Date.now());
+
+    const file = await exportItemsData();
+    await db.items.clear();
+    await importItemsData(file);
+    expect((await db.items.get(milk.id))?.pricedAt).toBe(Date.now());
+
+    const all = await exportAllData();
+    await db.items.clear();
+    await importAllData(all);
+    expect((await db.items.get(milk.id))?.pricedAt).toBe(Date.now());
+  });
+
+  it("is not noted by a new name alone, so the receipt's price is taken", async () => {
+    const { trip, milk, line } = await shopped();
+    await edit(milk.id, "Name", "Whole Milk");
+
+    await receipt(trip.id, line.id, 3.29);
+
+    expect((await db.items.get(milk.id))?.currentPrice).toBe(3.29);
+    expect((await db.items.get(milk.id))?.pricedAt).toBeUndefined();
+  });
+
+  it("an items file from before the field imports", async () => {
+    const milk = await seedItem();
+    const file = await exportItemsData();
+    expect(file).not.toContain("pricedAt");
+    await db.items.clear();
+
+    expect((await importItemsData(file)).added).toBe(1);
+    expect((await db.items.get(milk.id))?.currentPrice).toBe(3);
   });
 });
