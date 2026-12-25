@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.193
+_2026-12-25_
+- Fixed: A box now waits while what you typed in it is being sent or saved, so a change made in that moment is no longer lost.
+
 ## 0.1.192
 _2026-12-25_
 - Fixed: A trip budget or receipt total below zero is now refused, where before it could remove your budget or be saved.
