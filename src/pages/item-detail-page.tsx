@@ -63,7 +63,7 @@ export function ItemDetailPage() {
   const { save: tryPutBack, error: putBackError, clearError: clearPutBackError } = useSave();
 
   async function handleRetry(lookupId: string) {
-    await tryLookup(() => pendingLookupRepo.retry(lookupId));
+    await tryLookup(() => pendingLookupRepo.retry(lookupId), { left: "The price photo was not sent again." });
   }
 
   async function handleDismiss(lookupId: string) {
@@ -72,13 +72,13 @@ export function ItemDetailPage() {
       if (!discarded) return;
       clearPutBackError();
       keepDismissed(DISMISSED, discarded);
-    }, REMOVE_FAILED);
+    }, { failed: REMOVE_FAILED, left: "The price photo was not removed." });
   }
 
   async function handleUndoDismiss() {
     if (!lastDismissed) return;
     // what is kept for Undo goes only once the price photo is back
-    if (await tryPutBack(() => pendingLookupRepo.restoreDiscarded(lastDismissed), PUT_BACK_FAILED)) {
+    if (await tryPutBack(() => pendingLookupRepo.restoreDiscarded(lastDismissed), { failed: PUT_BACK_FAILED, left: "The price photo was not put back." })) {
       dropDismissed(DISMISSED);
     }
   }

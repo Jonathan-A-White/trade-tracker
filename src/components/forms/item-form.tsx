@@ -52,7 +52,7 @@ export function ItemForm({
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (currentPrice === "") return;
-    void save(() => onSubmit({ barcode, name, currentPrice, unitType, category }));
+    void save(() => onSubmit({ barcode, name, currentPrice, unitType, category }), { left: `${name} was not saved.` });
   }
 
   /** The tutor's Send says it saved unless this throws. */
@@ -65,7 +65,7 @@ export function ItemForm({
         why = saveFailedWords(err);
         throw err;
       }
-    });
+    }, { left: `${values.name} was not saved.` });
     if (!saved) throw new Error(why);
   }
 

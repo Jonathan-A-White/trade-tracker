@@ -35,7 +35,8 @@ export function EditStorePage() {
 
   async function handleDelete() {
     if (!id) return;
-    if ((await tryDelete(() => storeRepo.delete(id), DELETE_FAILED)) && alive()) navigate("/stores");
+    const words = { failed: DELETE_FAILED, left: `The store ${store?.name ?? ""} was not deleted.` };
+    if ((await tryDelete(() => storeRepo.delete(id), words)) && alive()) navigate("/stores");
   }
 
   if (store === undefined) {

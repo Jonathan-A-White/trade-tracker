@@ -14,7 +14,7 @@ import {
   unitTypeOf,
 } from "@/tutor/form-commands";
 import type { IdentifyValues } from "@/tutor/form-commands";
-import { saveFailedWords } from "@/hooks/use-save";
+import { saveFailedWords, useSayIfLeft } from "@/hooks/use-save";
 
 const itemRepo = new ItemRepository();
 
@@ -58,6 +58,7 @@ export function FixUnknownItemModal({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sayIfLeft = useSayIfLeft();
 
   const handleBarcodeDetected = useCallback((detectedBarcode: string) => {
     setBarcode(detectedBarcode);
@@ -79,18 +80,8 @@ export function FixUnknownItemModal({
       (existingBarcode && isManualBarcode(existingBarcode) ? existingBarcode : newManualBarcode());
 
     setSubmitting(true);
-    try {
-      // Asked here as well as by the repository: an unknown item is put straight into the table by
-      // the caller, where the unique `&barcode` index would refuse it without naming anyone.
-      const conflict = await itemRepo.holderOfBarcode(trimmedBarcode, itemId);
-      if (conflict) {
-        const message = barcodeUsedMessage(conflict.name);
-        setError(message);
-        setSubmitting(false);
-        return message;
-      }
-
-      await onSave({
+    const write = () =>
+      onSave({
         itemId,
         name: values.name,
         barcode: finalBarcode,
@@ -98,12 +89,29 @@ export function FixUnknownItemModal({
         unitType: values.unitType,
         category: values.category,
       });
+    const notSaved = `${values.name} was not saved.`;
+    try {
+      // Asked here as well as by the repository: an unknown item is put straight into the table by
+      // the caller, where the unique `&barcode` index would refuse it without naming anyone.
+      const conflict = await itemRepo.holderOfBarcode(trimmedBarcode, itemId);
+      if (conflict) {
+        const message = barcodeUsedMessage(conflict.name);
+        if (!sayIfLeft(undefined, `${notSaved} ${message}`, write)) {
+          setError(message);
+          setSubmitting(false);
+        }
+        return message;
+      }
+
+      await write();
       return null;
     } catch (err) {
       const message = saveFailedWords(err);
       console.error(message, err);
-      setError(message);
-      setSubmitting(false);
+      if (!sayIfLeft(err, notSaved, write)) {
+        setError(message);
+        setSubmitting(false);
+      }
       return message;
     }
   }

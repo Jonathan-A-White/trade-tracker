@@ -8,6 +8,8 @@ interface InlineEditorProps {
   value: number;
   onSave: (v: number) => void | Promise<void>;
   onCancel: () => void;
+  /** the app's notice when the save is refused after he has left the page; it names what was not saved */
+  notSaved?: string;
   inputType?: "currency" | "decimal" | "integer";
 }
 
@@ -24,6 +26,7 @@ export function InlineEditor({
   onSave,
   onCancel,
   inputType = "currency",
+  notSaved = `The new ${label.toLowerCase()} was not saved.`,
 }: InlineEditorProps) {
   const inputId = useId();
   const wantedId = useId();
@@ -60,7 +63,7 @@ export function InlineEditor({
       refuse();
       return;
     }
-    void save(() => onSave(parsed));
+    void save(() => onSave(parsed), { left: notSaved });
   }
 
   return (

@@ -2,6 +2,7 @@ import { useState, useCallback } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useNavigate } from "react-router";
 import { useAlive } from "pwa-kit/alive";
+import { useSayIfLeft } from "@/hooks/use-save";
 import { db } from "@/db/database";
 import { TripRepository } from "@/db/repositories/trip-repository";
 import { StoreRepository } from "@/db/repositories/store-repository";
@@ -16,6 +17,7 @@ const storeRepo = new StoreRepository();
 export default function NewTripPage() {
   const navigate = useNavigate();
   const alive = useAlive();
+  const sayIfLeft = useSayIfLeft();
   const [showStoreForm, setShowStoreForm] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingStoreId, setPendingStoreId] = useState<string | null>(null);
@@ -61,28 +63,37 @@ export default function NewTripPage() {
     if (!budgetStep || loadingStoreId || refusesBudget()) return;
     setLoadingStoreId(budgetStep.storeId);
     const budget = budgetInput.trim() ? parseFloat(budgetInput) : undefined;
+    const write = () => startTrip(budgetStep.storeId, budget && budget > 0 ? budget : undefined);
     try {
-      await startTrip(budgetStep.storeId, budget && budget > 0 ? budget : undefined);
-    } catch {
+      await write();
+    } catch (err) {
+      const retry = async () => {
+        // he may have started one since: a second trip in progress is never made
+        if (await tripRepo.getActive()) throw new Error("A trip is already in progress");
+        await write();
+      };
+      if (sayIfLeft(err, `The trip at ${budgetStep.storeName} was not started.`, retry)) return;
       setError("Failed to start trip. Please try again.");
       setLoadingStoreId(null);
     }
-  }, [budgetStep, budgetInput, startTrip, loadingStoreId, refusesBudget]);
+  }, [budgetStep, budgetInput, startTrip, loadingStoreId, refusesBudget, sayIfLeft]);
 
   const handleConfirmEnd = useCallback(async () => {
     if (!activeTrip || !pendingStoreId) return;
+    const write = () => tripRepo.complete(activeTrip.id);
     try {
-      await tripRepo.complete(activeTrip.id);
+      await write();
       setShowConfirm(false);
       const store = stores?.find((s) => s.id === pendingStoreId);
       setBudgetStep({ storeId: pendingStoreId, storeName: store?.name ?? "Store" });
       setBudgetInput("");
       setPendingStoreId(null);
-    } catch {
+    } catch (err) {
+      if (sayIfLeft(err, "The trip you were on was not ended.", write)) return;
       setError("Failed to start trip. Please try again.");
       setShowConfirm(false);
     }
-  }, [activeTrip, pendingStoreId, stores]);
+  }, [activeTrip, pendingStoreId, stores, sayIfLeft]);
 
   const handleCreateStore = useCallback(
     async (values: { name: string; city: string; state: string; notes: string }) => {

@@ -47,15 +47,15 @@ export default function TripEditPage() {
   const lastDiscarded = keptDiscarded[DISCARDED];
 
   const writeLine = useCallback(
-    async (lineId: string, write: () => unknown, failed?: string) => {
+    async (lineId: string, write: () => unknown, words: { failed?: string; left: string }) => {
       setFailedLineId(null);
-      if (!(await tryLine(write, failed))) setFailedLineId(lineId);
+      if (!(await tryLine(write, words))) setFailedLineId(lineId);
     },
     [tryLine],
   );
 
   const handleRetryPending = useCallback(
-    (lineId: string, lookupId: string) => writeLine(lineId, () => pendingLookupRepo.retry(lookupId)),
+    (lineId: string, lookupId: string) => writeLine(lineId, () => pendingLookupRepo.retry(lookupId), { left: "The photo was not sent again." }),
     [writeLine],
   );
 
@@ -69,7 +69,7 @@ export default function TripEditPage() {
           clearPutBackError();
           keepDiscarded(DISCARDED, discarded);
         },
-        REMOVE_FAILED,
+        { failed: REMOVE_FAILED, left: "The photo was not removed." },
       ),
     [writeLine, keepDiscarded, clearPutBackError],
   );
@@ -77,7 +77,7 @@ export default function TripEditPage() {
   const handleUndoDiscard = useCallback(async () => {
     if (!lastDiscarded) return;
     // what is kept for Undo goes only once the line is back
-    if (await tryPutBack(() => pendingLookupRepo.restoreDiscarded(lastDiscarded), PUT_BACK_FAILED)) {
+    if (await tryPutBack(() => pendingLookupRepo.restoreDiscarded(lastDiscarded), { failed: PUT_BACK_FAILED, left: "The discarded photo was not put back." })) {
       dropDiscarded(DISCARDED);
     }
   }, [lastDiscarded, dropDiscarded, tryPutBack]);
@@ -120,8 +120,10 @@ export default function TripEditPage() {
 
   const handleConfirmRemove = useCallback(async () => {
     if (!confirmRemoveId) return;
-    if (await tryRemove(() => tripItemRepo.remove(confirmRemoveId), REMOVE_FAILED)) setConfirmRemoveId(null);
-  }, [confirmRemoveId, tryRemove]);
+    const name = map[items.find((ti) => ti.id === confirmRemoveId)?.itemId ?? ""]?.name ?? "An item";
+    const words = { failed: REMOVE_FAILED, left: `${name} was not removed from the trip.` };
+    if (await tryRemove(() => tripItemRepo.remove(confirmRemoveId), words)) setConfirmRemoveId(null);
+  }, [confirmRemoveId, items, map, tryRemove]);
 
   const handleSaveChanges = useCallback(async () => {
     if (!id || saving) return;
@@ -132,7 +134,7 @@ export default function TripEditPage() {
       const allItems = await tripItemRepo.getByTrip(id);
       const { subtotal } = tripTotals(allItems);
       await tripRepo.updateSubtotal(id, subtotal);
-    });
+    }, { left: "The changes to your trip were not saved." });
     setSaving(false);
     if (saved && alive()) navigate(`/trips/${id}`);
   }, [id, saving, navigate, trySave, alive]);
@@ -195,6 +197,7 @@ export default function TripEditPage() {
                       {item?.name ?? "Unknown Item"}
                     </p>
                     <InlineEditor
+                      notSaved={`The new ${editField === "price" ? "price" : item?.unitType === "per_lb" ? "weight" : "quantity"} of ${item?.name ?? "an item"} was not saved.`}
                       label={
                         editField === "price" ? "Price" : item?.unitType === "per_lb" ? "Weight (lb)" : "Qty"
                       }

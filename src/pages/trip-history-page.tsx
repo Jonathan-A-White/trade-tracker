@@ -2,6 +2,7 @@ import { useState, useMemo, useCallback, useRef } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useNavigate } from "react-router";
 import { db } from "@/db/database";
+import { useSayIfLeft } from "@/hooks/use-save";
 import type { Store } from "@/contracts/types";
 import { TripRepository } from "@/db/repositories/trip-repository";
 import { PageHeader } from "@/components/layout/page-header";
@@ -28,6 +29,7 @@ function getDefaultEndDate(): Date {
 }
 
 export default function TripHistoryPage() {
+  const sayIfLeft = useSayIfLeft();
   const navigate = useNavigate();
   const [selectedStoreId, setSelectedStoreId] = useState("");
   const [startDate, setStartDate] = useState<Date>(getDefaultStartDate);
@@ -99,6 +101,7 @@ export default function TripHistoryPage() {
             const result = await importTripFromAI(text);
             setTripImportResult(result);
           } catch (err) {
+            if (sayIfLeft(err, "The trip file was not imported.", () => importTripFromAI(text))) return;
             setTripImportError(
               err instanceof Error ? err.message : "Trip import failed",
             );
@@ -116,7 +119,7 @@ export default function TripHistoryPage() {
       };
       reader.readAsText(file);
     },
-    [],
+    [sayIfLeft],
   );
 
   const presets = useMemo(() => {
