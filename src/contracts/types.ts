@@ -18,6 +18,8 @@ export interface Item {
   currentPrice: number;
   unitType: UnitType;
   category?: string;
+  /** When he last typed a different price on the item's page: it counts as a pricing of the item. */
+  pricedAt?: number;
   createdAt: number;
   updatedAt: number;
 }

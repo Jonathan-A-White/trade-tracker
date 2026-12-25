@@ -6,6 +6,7 @@ import type { Item, UnitType } from "@/contracts/types";
 import { TripRepository } from "@/db/repositories/trip-repository";
 import { TripItemRepository } from "@/db/repositories/trip-item-repository";
 import { ItemRepository } from "@/db/repositories/item-repository";
+import { datePaid } from "@/db/repositories/price-history-repository";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
 import { PageHeader } from "@/components/layout/page-header";
 import { formatCurrency } from "@/core/pricing";
@@ -47,6 +48,7 @@ export default function TripDetailPage() {
   const sayIfLeft = useSayIfLeft();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [fixingItem, setFixingItem] = useState<{
+    lineId: string;
     itemId: string;
     price: number;
     item?: Item;
@@ -397,6 +399,7 @@ export default function TripDetailPage() {
                             type="button"
                             onClick={() =>
                               setFixingItem({
+                                lineId: ti.id,
                                 itemId: ti.itemId,
                                 price: ti.price,
                                 item: item ?? undefined,
@@ -637,10 +640,12 @@ export default function TripDetailPage() {
           onCancel={() => setFixingItem(null)}
           onSave={async (data) => {
             if (fixingItem.item) {
+              // the price is this trip's line's, not one he typed: it is the item's only if nothing priced it since
+              const { isCurrent } = await datePaid(data.itemId, trip ?? undefined, Date.now(), fixingItem.lineId);
               await itemRepo.update(data.itemId, {
                 name: data.name,
                 barcode: data.barcode,
-                currentPrice: data.currentPrice,
+                ...(isCurrent ? { currentPrice: data.currentPrice } : {}),
                 unitType: data.unitType as UnitType,
                 category: data.category || undefined,
               });

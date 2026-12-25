@@ -106,7 +106,10 @@ export function ItemDetailPage() {
     category: string;
   }) {
     if (!id) return;
+    // a price he changes is noted, so an older trip's receipt or lookup leaves it alone
+    const kept = (await itemRepo.getById(id))?.currentPrice;
     await itemRepo.update(id, {
+      ...(values.currentPrice !== kept ? { pricedAt: Date.now() } : {}),
       barcode: values.barcode,
       name: values.name,
       currentPrice: values.currentPrice,

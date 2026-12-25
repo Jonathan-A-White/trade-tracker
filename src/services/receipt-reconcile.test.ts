@@ -838,6 +838,16 @@ describe("a receipt line placed on an older trip keeps the newer price", () => {
     expect((await entryAt(item.id, 3.29)).map((e) => e.recordedAt)).toEqual([endedAt]);
   });
 
+  it("added as a new item on the old trip: its entry is dated at the trip's end", async () => {
+    const { old, line, oldEndedAt } = await shoppedTwice();
+    await leftOver(old.id, line.id, 3.29);
+
+    await addReceiptLineAsItem(old.id, 0);
+
+    const added = (await db.items.where("name").equals("HOL VANILLA SUGAR").first())!;
+    expect((await entryAt(added.id, 3.29)).map((entry) => entry.recordedAt)).toEqual([oldEndedAt]);
+  });
+
   it("takes the receipt's price for an open trip, dated now", async () => {
     const today = Date.now();
     const trip = await seedTrip();

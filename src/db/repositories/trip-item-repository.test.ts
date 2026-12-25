@@ -175,3 +175,50 @@ describe("TripItemRepository.addToTrip with no price", () => {
     expect(saved?.lineTotal).toBeCloseTo(9, 2);
   });
 });
+
+describe("TripItemRepository.addToTrip on a trip that has ended", () => {
+  const DAY = 24 * 60 * 60_000;
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await Promise.all(db.tables.map((table) => table.clear()));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function entries(itemId: string) {
+    const all = await db.priceHistory.where("itemId").equals(itemId).toArray();
+    return all.sort((a, b) => a.price - b.price).map((e) => [e.price, e.recordedAt]);
+  }
+
+  async function endedTrip() {
+    vi.setSystemTime(Date.now() - 7 * DAY);
+    const trip = await startTrip();
+    await tripRepo.complete(trip.id);
+    const endedAt = Date.now();
+    vi.setSystemTime(endedAt + 7 * DAY);
+    return { trip, endedAt };
+  }
+
+  it("dates a new line's entry at the trip's end, and a merge's too", async () => {
+    const { trip, endedAt } = await endedTrip();
+    const item = await dressing();
+
+    await tripItemRepo.addToTrip({ tripId: trip.id, itemId: item.id, price: 3, quantity: 1, onSale: false });
+    expect(await entries(item.id)).toEqual([[3, endedAt]]);
+
+    await db.priceHistory.clear();
+    await tripItemRepo.addToTrip({ tripId: trip.id, itemId: item.id, price: 3.5, quantity: 1, onSale: false });
+    expect(await entries(item.id)).toEqual([[3.5, endedAt]]);
+  });
+
+  it("dates an entry now on a trip still going", async () => {
+    const trip = await startTrip();
+    const item = await dressing();
+    vi.setSystemTime(Date.now() + DAY);
+
+    await tripItemRepo.addToTrip({ tripId: trip.id, itemId: item.id, price: 3, quantity: 1, onSale: false });
+
+    expect(await entries(item.id)).toEqual([[3, Date.now()]]);
+  });
+});

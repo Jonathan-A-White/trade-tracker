@@ -7,13 +7,15 @@ import type {
 import { calculateLineTotal } from "../../core/pricing";
 import { tripTotals } from "../../core/trip-totals";
 import { pastPriceGuess } from "./price-guess";
+import { datePaid, recordPaid } from "./price-history-repository";
 
 export class TripItemRepository {
   /**
    * Adds a line, or merges into the trip's line for the same item. A price of 0 is not a price:
    * a new line then takes the best guess from what was paid before, marked as a Guess (counted in
    * the totals), or is flagged 'Add price' when nothing is known; a merge keeps the price the line
-   * already has. No history entry is written for a price that was not given.
+   * already has. No history entry is written for a price that was not given, and one that is carries
+   * the date the price was paid (datePaid: a past trip's end).
    */
   async addToTrip(input: CreateTripItemInput): Promise<TripItem> {
     const priceGiven = input.price > 0 && Number.isFinite(input.price);
@@ -34,7 +36,7 @@ export class TripItemRepository {
       const newPrice = priceGiven ? input.price : existing.price; // Use the latest price, when there is one
       const lineTotal = calculateLineTotal(newPrice, newQuantity, newWeight);
 
-      await db.transaction("rw", [db.tripItems, db.priceHistory, db.trips], async () => {
+      await db.transaction("rw", [db.tripItems, db.priceHistory, db.trips, db.items], async () => {
         await db.tripItems.update(existing.id, {
           quantity: newQuantity,
           weightLbs: newWeight,
@@ -53,9 +55,9 @@ export class TripItemRepository {
             storeId: trip.storeId,
             tripItemId: existing.id,
             price: input.price,
-            recordedAt: Date.now(),
+            recordedAt: (await datePaid(input.itemId, trip, Date.now(), existing.id)).paidAt,
           };
-          await db.priceHistory.put(priceEntry);
+          await recordPaid(priceEntry);
         }
 
         await this.recalcTripSubtotal(input.tripId);
@@ -97,7 +99,7 @@ export class TripItemRepository {
       addedAt: Date.now(),
     };
 
-    await db.transaction("rw", [db.tripItems, db.priceHistory, db.trips], async () => {
+    await db.transaction("rw", [db.tripItems, db.priceHistory, db.trips, db.items], async () => {
       await db.tripItems.put(tripItem);
 
       // Look up the trip to get the storeId for the price history entry
@@ -109,9 +111,9 @@ export class TripItemRepository {
           storeId: trip.storeId,
           tripItemId: tripItem.id,
           price: input.price,
-          recordedAt: Date.now(),
+          recordedAt: (await datePaid(input.itemId, trip, Date.now(), tripItem.id)).paidAt,
         };
-        await db.priceHistory.put(priceEntry);
+        await recordPaid(priceEntry);
       }
 
       // Recalculate trip subtotal

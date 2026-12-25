@@ -4,6 +4,7 @@ import {
   exportTripForAI,
   validateTripImportData,
   importTripFromAI,
+  reimportTripFromAI,
   isManualBarcode,
   nameSimilarity,
   findItemByDescriptionAndPrice,
@@ -542,5 +543,64 @@ describe("reimportTripFromAI and pending lookups", () => {
     });
     await reimportTripFromAI(trip.id, json);
     expect(await db.pendingLookups.where("tripId").equals(trip.id).count()).toBe(0);
+  });
+});
+
+describe("an imported trip is priced at its own date", () => {
+  function file(startedAt: string, price: number, barcode: string | null = "555", name = "Oat Bars") {
+    return JSON.stringify({
+      type: "trip-import",
+      version: 1,
+      store: { name: "Shop" },
+      trip: { startedAt },
+      items: [{ name, barcode, currentPrice: price, unitType: "each" }],
+      tripItems: [{ itemIndex: 0, price, quantity: 1, onSale: false }],
+    });
+  }
+
+  /** The item at 4.99, paid on 2025-06-01. */
+  async function paidInJune() {
+    const item = makeItem({ barcode: "555", name: "Oat Bars", currentPrice: 4.99 });
+    await db.items.put(item);
+    await db.priceHistory.add({
+      id: "june",
+      itemId: item.id,
+      storeId: "s1",
+      tripItemId: "other",
+      price: 4.99,
+      recordedAt: Date.parse("2025-06-01T12:00:00Z"),
+    });
+    return item;
+  }
+
+  it("an older trip, imported and then imported again, leaves a newer price alone", async () => {
+    const item = await paidInJune();
+
+    const { tripId } = await importTripFromAI(file("2025-01-15T10:30:00Z", 2.99));
+    expect((await db.items.get(item.id))?.currentPrice).toBe(4.99);
+
+    await reimportTripFromAI(tripId, file("2025-01-15T10:30:00Z", 3.09));
+    expect((await db.items.get(item.id))?.currentPrice).toBe(4.99);
+    const entry = (await db.priceHistory.toArray()).find((e) => e.price === 3.09);
+    expect(entry?.recordedAt).toBe(Date.parse("2025-01-15T10:30:00Z"));
+  });
+
+  it("an older trip leaves a newer price alone when the item is matched by name, too", async () => {
+    const item = makeItem({ barcode: "manual-1", name: "Oat Bars", currentPrice: 2.99, pricedAt: Date.parse("2025-06-01T12:00:00Z") });
+    await db.items.put(item);
+
+    await importTripFromAI(file("2025-01-15T10:30:00Z", 2.991, null));
+
+    expect((await db.items.get(item.id))?.currentPrice).toBe(2.99);
+  });
+
+  it("an import of the newest trip sets the price", async () => {
+    const item = await paidInJune();
+
+    const { tripId } = await importTripFromAI(file("2025-07-01T10:30:00Z", 5.49));
+    expect((await db.items.get(item.id))?.currentPrice).toBe(5.49);
+
+    await reimportTripFromAI(tripId, file("2025-07-01T10:30:00Z", 5.29));
+    expect((await db.items.get(item.id))?.currentPrice).toBe(5.29);
   });
 });
