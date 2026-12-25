@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.196
+_2026-12-25_
+- Fixed: The Budget ideas numbers and the Backend address are now saved when you finish typing, so a half-typed one is no longer used.
+
 ## 0.1.195
 _2026-12-25_
 - Fixed: If your phone cannot save a receipt's answer or send the receipt again, it now tells you and lets you try again.
