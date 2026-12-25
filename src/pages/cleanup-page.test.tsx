@@ -16,6 +16,7 @@ import { createYnabClient } from "@/ynab/api";
 import { accountOf, doubledCharges, fakeYnab, groupOf, type FakeYnab, type FakeYnabTransaction } from "@/ynab/fake-ynab";
 import type { CheckReader } from "@/ynab/check-read";
 import { YNAB_BUSY_KEY, createYnabWriter } from "@/ynab/writer";
+import { PayeeRuleRepository } from "@/ynab/payee-rules";
 
 // the browser's canvas makes the JPEG; here the picture is kept as it came, and one named "bad.jpg" cannot be used
 vi.mock("@/scanner/capture-still", async (original) => ({
@@ -877,6 +878,54 @@ describe("Clean up: Always", () => {
     expect(await screen.findByRole("list", { name: "Payee rules" })).toHaveTextContent("Shell");
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
+
+  describe("the phone refuses a write (mw-mr4xgrw.132)", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    const shell = { key: "shell", budgetId: "b1", payee: "Shell", categoryId: "c2", createdAt: 5, approved: 4 };
+    const full = () => new Error("QuotaExceededError");
+
+    async function removeShell(user: ReturnType<typeof userEvent.setup>) {
+      renderPage();
+      await screen.findByRole("group", { name: "Trader Joe's" });
+      await db.ynabPayeeRules.put(shell);
+      await user.click(screen.getByRole("button", { name: "Payee rules" }));
+      const list = await screen.findByRole("list", { name: "Payee rules" });
+      await user.click(within(list).getByRole("button", { name: "Remove" }));
+    }
+
+    it("says so when the rule undo is refused, keeps the Undo, and a second tap puts the rule back", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const user = userEvent.setup();
+      await removeShell(user);
+      const undo = await screen.findByRole("button", { name: "Undo" });
+      vi.spyOn(PayeeRuleRepository.prototype, "put").mockRejectedValueOnce(full());
+
+      await user.click(undo);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Not put back. Please try again.");
+      expect(screen.getByText("The rule for Shell was removed.")).toBeInTheDocument();
+      expect(await db.ynabPayeeRules.count()).toBe(0);
+
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+      await waitFor(async () => expect(await ruleOf("shell")).toEqual(shell));
+      expect(screen.queryByText("Not put back. Please try again.")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    });
+
+    it("clears the refused Undo's words when another rule is removed", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const user = userEvent.setup();
+      await removeShell(user);
+      vi.spyOn(PayeeRuleRepository.prototype, "put").mockRejectedValueOnce(full());
+      await user.click(await screen.findByRole("button", { name: "Undo" }));
+      expect(await screen.findByText("Not put back. Please try again.")).toBeInTheDocument();
+
+      await db.ynabPayeeRules.put({ ...shell, key: "costco", payee: "Costco" });
+      await user.click(await screen.findByRole("button", { name: "Remove" }));
+      expect(await screen.findByText("The rule for Costco was removed.")).toBeInTheDocument();
+      expect(screen.queryByText("Not put back. Please try again.")).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe("Clean up: the Checks pile (his words, 2026-11-12)", () => {
@@ -1126,6 +1175,95 @@ describe("Clean up: the Checks pile (his words, 2026-11-12)", () => {
     expect(screen.queryByText("Replace the check image?")).not.toBeInTheDocument();
     expect(readCheck).not.toHaveBeenCalled();
     await act(async () => release());
+  });
+
+  describe("the phone refuses a write (mw-mr4xgrw.132)", () => {
+    beforeEach(() => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    const second = () => new File([new Uint8Array([9, 9])], "second.jpg", { type: "image/jpeg" });
+    const full = () => new Error("QuotaExceededError");
+
+    async function cardWithImage(user: ReturnType<typeof userEvent.setup>) {
+      checks();
+      renderPage({ readCheck: null });
+      const card = await screen.findByRole("group", { name: "CHECK 1089 *8368" });
+      await user.upload(within(card).getByTestId("check-file-input"), jpeg());
+      await within(card).findByRole("img", { name: "Image of check 1089" });
+      const first = (await db.checkImages.get("ck1"))!;
+      await new Promise((r) => setTimeout(r, 5));
+      return { card, first };
+    }
+
+    async function replace(user: ReturnType<typeof userEvent.setup>, card: HTMLElement) {
+      await user.upload(within(card).getByTestId("check-file-input"), second());
+      await user.click(await screen.findByRole("button", { name: "Replace" }));
+    }
+
+    it("says so when the image undo is refused, keeps the newer image and the Undo, and a second tap puts the first back", async () => {
+      const user = userEvent.setup();
+      const { card, first } = await cardWithImage(user);
+      await replace(user, card);
+      const undo = await within(card).findByRole("button", { name: "Undo" });
+      const newer = (await db.checkImages.get("ck1"))!;
+      expect(newer.addedAt).not.toBe(first.addedAt);
+      vi.spyOn(CheckImageRepository.prototype, "restore").mockRejectedValueOnce(full());
+
+      await user.click(undo);
+      expect(await within(card).findByRole("alert")).toHaveTextContent("Not put back. Please try again.");
+      expect((await db.checkImages.get("ck1"))?.addedAt).toBe(newer.addedAt);
+
+      await user.click(within(card).getByRole("button", { name: "Undo" }));
+      await waitFor(async () => expect((await db.checkImages.get("ck1"))?.addedAt).toBe(first.addedAt));
+      expect(within(card).queryByText("Not put back. Please try again.")).not.toBeInTheDocument();
+      expect(within(card).queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    });
+
+    it("clears the refused Undo's words when the image is replaced again", async () => {
+      const user = userEvent.setup();
+      const { card } = await cardWithImage(user);
+      await replace(user, card);
+      vi.spyOn(CheckImageRepository.prototype, "restore").mockRejectedValueOnce(full());
+      await user.click(await within(card).findByRole("button", { name: "Undo" }));
+      expect(await within(card).findByText("Not put back. Please try again.")).toBeInTheDocument();
+
+      await replace(user, card);
+      await waitFor(() => expect(within(card).queryByText("Not put back. Please try again.")).not.toBeInTheDocument());
+    });
+
+    it("says so when a new image is refused, and offers no Undo of a replacement that did not happen", async () => {
+      const user = userEvent.setup();
+      const { card, first } = await cardWithImage(user);
+      vi.spyOn(CheckImageRepository.prototype, "put").mockRejectedValueOnce(full());
+
+      await replace(user, card);
+      expect(await within(card).findByRole("alert")).toHaveTextContent("Not saved. Please try again.");
+      expect((await db.checkImages.get("ck1"))?.addedAt).toBe(first.addedAt);
+      expect(within(card).queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+
+      await replace(user, card);
+      await within(card).findByRole("button", { name: "Undo" });
+      expect(within(card).queryByText("Not saved. Please try again.")).not.toBeInTheDocument();
+    });
+
+    it("says so when the phone will not look for the earlier image, before the question and after Replace", async () => {
+      const user = userEvent.setup();
+      const { card, first } = await cardWithImage(user);
+      const get = vi.spyOn(CheckImageRepository.prototype, "get").mockRejectedValueOnce(full());
+      await user.upload(within(card).getByTestId("check-file-input"), second());
+      expect(await within(card).findByRole("alert")).toHaveTextContent("Not saved. Please try again.");
+      expect(screen.queryByText("Replace the check image?")).not.toBeInTheDocument();
+
+      await user.upload(within(card).getByTestId("check-file-input"), second());
+      await screen.findByText("Replace the check image?");
+      expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+      get.mockRejectedValueOnce(full());
+      await user.click(screen.getByRole("button", { name: "Replace" }));
+      expect(await within(card).findByRole("alert")).toHaveTextContent("Not saved. Please try again.");
+      expect((await db.checkImages.get("ck1"))?.addedAt).toBe(first.addedAt);
+    });
   });
 
   it("does not ask for the first image of a check", async () => {

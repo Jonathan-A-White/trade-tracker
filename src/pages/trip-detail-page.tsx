@@ -38,6 +38,8 @@ const itemRepo = new ItemRepository();
 // the key the trip as it was before the last Replace is kept under
 const REPLACED = "trip";
 
+const TOTAL_NOT_SAVED = "The receipt's total was not saved.";
+
 export default function TripDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -97,6 +99,13 @@ export default function TripDetailPage() {
   const { save: trySaveTax, error: taxError } = useSave();
   const [taxFailedId, setTaxFailedId] = useState<string | null>(null);
   const { save: tryDelete, error: deleteError, clearError: clearDeleteError } = useSave();
+  // the receipt card gives the total once, so a refused one is kept here for him to save again
+  const { save: trySaveTotal, error: totalError } = useSave();
+  const [unsavedTotal, setUnsavedTotal] = useState<{ tripId: string; total: number } | null>(null);
+
+  const saveTotal = async (tripId: string, total: number) => {
+    if (!(await trySaveTotal(() => tripRepo.setActualTotal(tripId, total), TOTAL_NOT_SAVED))) setUnsavedTotal({ tripId, total });
+  };
 
   const writeTax = async (tripItemId: string, currentTaxOverride: boolean | undefined, currentlyTaxable: boolean) => {
     if (currentTaxOverride !== undefined) {
@@ -457,8 +466,20 @@ export default function TripDetailPage() {
         {trip.status === "completed" && (
           <ReceiptReconcileCard
             tripId={trip.id}
-            onTotal={(total) => tripRepo.setActualTotal(trip.id, total)}
+            onTotal={(total) => void saveTotal(trip.id, total)}
           />
+        )}
+        {totalError && unsavedTotal?.tripId === trip.id && (
+          <div className="space-y-2">
+            <SaveError error={totalError} />
+            <button
+              type="button"
+              onClick={() => void saveTotal(unsavedTotal.tripId, unsavedTotal.total)}
+              className="w-full rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 px-4 py-3 text-sm font-medium"
+            >
+              Save the total
+            </button>
+          </div>
         )}
 
         {/* Export for AI */}
