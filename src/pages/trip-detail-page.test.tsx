@@ -178,3 +178,56 @@ describe("Trip detail: Undo after Import from AI", () => {
     expect(screen.queryByText(/cannot be undone/)).not.toBeInTheDocument();
   });
 });
+
+describe("Trip detail: identifying an item on an older trip", () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+  });
+
+  /** A trip that ended with the item at 3.99; the item is 4.99 now. */
+  async function seedOldLine(newer: boolean) {
+    const trip = await seedTrip();
+    const item = (await db.items.where("barcode").equals("0001").first())!;
+    const endedAt = (await db.trips.get(trip.id))!.endedAt!;
+    await db.items.update(item.id, { barcode: "manual-1", currentPrice: 4.99 });
+    if (newer) {
+      await db.priceHistory.add({
+        id: "newer",
+        itemId: item.id,
+        storeId: "s1",
+        tripItemId: "other",
+        price: 4.99,
+        recordedAt: endedAt + 1000,
+      });
+    }
+    return { trip, item };
+  }
+
+  async function saveName(tripId: string, itemId: string) {
+    const user = userEvent.setup();
+    await renderPage(tripId);
+    await user.click(screen.getByRole("button", { name: "Milk" }));
+    const box = screen.getByLabelText("Name");
+    await user.clear(box);
+    await user.type(box, "Whole Milk");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(async () => expect((await db.items.get(itemId))?.name).toBe("Whole Milk"));
+  }
+
+  it("leaves a newer price alone", async () => {
+    const { trip, item } = await seedOldLine(true);
+
+    await saveName(trip.id, item.id);
+
+    expect((await db.items.get(item.id))?.currentPrice).toBe(4.99);
+  });
+
+  it("takes the line's price when nothing priced the item since", async () => {
+    const { trip, item } = await seedOldLine(false);
+
+    await saveName(trip.id, item.id);
+
+    expect((await db.items.get(item.id))?.currentPrice).toBe(3.99);
+  });
+});
