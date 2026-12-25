@@ -34,7 +34,7 @@ export function UseEstimateButton({ tripItemId, onAsked }: UseEstimateButtonProp
     await save(async () => {
       if (await pendingLookupRepo.askForEstimate(tripItemId)) onAsked();
       else setProblem("Could not find this line. The price is unchanged.");
-    });
+    }, { left: "The estimate you asked for was not saved." });
     setAsking(false);
   }
 

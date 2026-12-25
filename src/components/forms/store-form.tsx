@@ -14,6 +14,8 @@ interface StoreFormProps {
   onCancel: () => void;
 }
 
+const notSaved = (name: string) => `The store ${name} was not saved.`;
+
 export function StoreForm({ initialValues, onSubmit, onCancel }: StoreFormProps) {
   const [name, setName] = useState(initialValues?.name ?? "");
   const [city, setCity] = useState(initialValues?.city ?? "");
@@ -24,12 +26,12 @@ export function StoreForm({ initialValues, onSubmit, onCancel }: StoreFormProps)
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    void save(() => onSubmit({ name, city, state, notes }));
+    void save(() => onSubmit({ name, city, state, notes }), { left: notSaved(name) });
   }
 
   /** The tutor's Send says it saved unless this throws. */
   async function sendForTutor(values: StoreFormValues) {
-    if (!(await save(() => onSubmit(values)))) throw new Error(SAVE_FAILED);
+    if (!(await save(() => onSubmit(values), { left: notSaved(values.name) }))) throw new Error(SAVE_FAILED);
   }
 
   /** The tutor's value for a field; false when the field cannot take it. */

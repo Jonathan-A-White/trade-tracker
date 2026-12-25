@@ -2,6 +2,7 @@ import { useState, useMemo, useCallback, useRef } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useNavigate } from "react-router";
 import { useAlive } from "pwa-kit/alive";
+import { useSayIfLeft } from "@/hooks/use-save";
 import { TripRepository } from "@/db/repositories/trip-repository";
 import { PageHeader } from "@/components/layout/page-header";
 import { PendingLineRow } from "@/components/data-display/pending-line-row";
@@ -18,6 +19,7 @@ const tripRepo = new TripRepository();
 export default function EndTripPage() {
   const navigate = useNavigate();
   const alive = useAlive();
+  const sayIfLeft = useSayIfLeft();
   const [typedTotal, setReceiptTotal] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -94,19 +96,19 @@ export default function EndTripPage() {
     savingRef.current = true;
     setSaving(true);
     setSaveError(null);
+    const write = () => tripRepo.complete(trip.id, receiptTotal ? receiptValue : undefined);
     try {
-      await tripRepo.complete(
-        trip.id,
-        receiptTotal ? receiptValue : undefined,
-      );
+      await write();
       if (alive()) navigate("/");
     } catch (error) {
       console.error("Failed to save trip:", error);
+      const words = store ? `The trip at ${store.name} was not saved.` : "Your trip was not saved.";
+      if (sayIfLeft(error, words, write)) return;
       setSaveError("Failed to save trip. Please try again.");
       savingRef.current = false;
       setSaving(false);
     }
-  }, [trip, receiptTotal, receiptValue, navigate, alive, refusesTotal]);
+  }, [trip, receiptTotal, receiptValue, store, navigate, alive, sayIfLeft, refusesTotal]);
 
   if (!trip) {
     return (

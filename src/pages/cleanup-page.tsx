@@ -18,7 +18,7 @@ import { SaveError } from "@/components/feedback/save-error";
 import { PageHeader } from "@/components/layout/page-header";
 import { UndoNotice } from "@/components/undo-notice";
 import { useAskInTurn, type AskOne } from "@/hooks/use-ask-in-turn";
-import { PUT_BACK_FAILED, SAVE_FAILED, useSave } from "@/hooks/use-save";
+import { PUT_BACK_FAILED, SAVE_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
 import { useUndo } from "@/hooks/use-undo";
 import { db } from "@/db/database";
 import { CheckImageRepository } from "@/db/repositories/check-image-repository";
@@ -391,17 +391,20 @@ function PayeeRules({ restore }: { restore: ((restores: readonly YnabRestore[]) 
   const [asking, setAsking] = useState<{ rule: YnabPayeeRule; count: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sayIfLeft = useSayIfLeft();
 
   const finish = async (rule: YnabPayeeRule, putBack: boolean) => {
     setBusy(true);
     setError(null);
+    const write = () => removeRule(rule, putBack ? (restore ?? null) : null);
     try {
-      await removeRule(rule, putBack ? (restore ?? null) : null);
+      await write();
       removed.drop();
       removed.keep(rule.key, rule);
       clearPutBackError();
       setAsking(null);
     } catch (err) {
+      if (sayIfLeft(err, `The rule for ${rule.payee} was not removed.`, write)) return;
       setAsking(null);
       setError(`Could not put them back: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
     } finally {
@@ -415,7 +418,8 @@ function PayeeRules({ restore }: { restore: ((restores: readonly YnabRestore[]) 
     else setAsking({ rule, count });
   };
   const undo = async (rule: YnabPayeeRule) => {
-    if (await tryPutBack(() => new PayeeRuleRepository().put(rule), PUT_BACK_FAILED)) removed.drop(rule.key);
+    const words = { failed: PUT_BACK_FAILED, left: `The rule for ${rule.payee} was not put back.` };
+    if (await tryPutBack(() => new PayeeRuleRepository().put(rule), words)) removed.drop(rule.key);
   };
 
   if (!rules) return null;
@@ -508,6 +512,7 @@ function DoubledCharges({ pairs, merged, busy, canMerge, onMerge }: { pairs: rea
 }
 
 export default function CleanupPage() {
+  const sayIfLeft = useSayIfLeft();
   const on = useYnabOn();
   const deps = useCleanupDeps();
   const { getClient, approve, restore, merge, drop, suggest, suggestTimeoutMs, readCheck, checkTimeoutMs } = deps;
@@ -638,9 +643,11 @@ export default function CleanupPage() {
       return text === null ? rest : { ...rest, [id]: text };
     });
 
+  const imageNotSaved = (item: CleanupItem) => `The check image for ${item.payee} was not saved.`;
+
   /** Runs a read or write of the check images for one card, which says so when the phone refuses it. */
-  async function writeImage(id: string, write: () => Promise<unknown>, failed: string): Promise<boolean> {
-    const ok = await trySaveImage(write, failed);
+  async function writeImage(id: string, write: () => Promise<unknown>, words: { failed: string; left: string; retry?: () => unknown }): Promise<boolean> {
+    const ok = await trySaveImage(write, words);
     if (!ok) setImageFailedId(id);
     return ok;
   }
@@ -659,7 +666,7 @@ export default function CleanupPage() {
     let added: CheckImage | undefined;
     const stored = await writeImage(item.id, async () => {
       added = await repo.put(item.id, image);
-    }, SAVE_FAILED);
+    }, { failed: SAVE_FAILED, left: imageNotSaved(item) });
     if (!stored || !added) return;
     const kept = added;
     if (previous) replacedImages.keep(item.id, previous);
@@ -672,7 +679,11 @@ export default function CleanupPage() {
     try {
       const request = { check: item.payee, date: item.date, amount: Math.abs(item.amount), categories: categories.filter((c) => !isInflowCategory(c)).slice(0, 150).map((c) => ({ name: c.name.slice(0, 60) })) };
       const answer = await readCheck(request, image, run.signal);
-      await repo.setRead(item.id, kept.addedAt, answer);
+      const keepRead = () => repo.setRead(item.id, kept.addedAt, answer);
+      await keepRead().catch((err: unknown) => {
+        sayIfLeft(err, `What the check image for ${item.payee} says was not saved.`, keepRead);
+        throw err;
+      });
       if (!(await onCard())) return;
       const read = resolveCheckRead(answer, categories);
       const keepChoice = choicesOf(item.id) !== since;
@@ -691,7 +702,14 @@ export default function CleanupPage() {
   async function offerImage(item: CleanupItem, file: Blob) {
     const since = choicesOf(item.id);
     let had: CheckImage | undefined;
-    if (!(await writeImage(item.id, async () => (had = await new CheckImageRepository().get(item.id)), SAVE_FAILED))) return;
+    // the image he gave is not kept yet: Try again keeps it, but never over one already there, which only his word replaces
+    const keep = async () => {
+      const repo = new CheckImageRepository();
+      if (await repo.get(item.id)) throw new Error("This check already has an image");
+      await repo.put(item.id, await stillFromFile(file, RECEIPT_STILL));
+    };
+    const words = { failed: SAVE_FAILED, left: imageNotSaved(item), retry: keep };
+    if (!(await writeImage(item.id, async () => (had = await new CheckImageRepository().get(item.id)), words))) return;
     if (had) setPendingImage({ item, file, since });
     else await addImage(item, file, since);
   }
@@ -701,7 +719,12 @@ export default function CleanupPage() {
     if (!pending) return;
     setPendingImage(null);
     let previous: CheckImage | undefined;
-    if (!(await writeImage(pending.item.id, async () => (previous = await new CheckImageRepository().get(pending.item.id)), SAVE_FAILED))) return;
+    const words = {
+      failed: SAVE_FAILED,
+      left: imageNotSaved(pending.item),
+      retry: async () => new CheckImageRepository().put(pending.item.id, await stillFromFile(pending.file, RECEIPT_STILL)),
+    };
+    if (!(await writeImage(pending.item.id, async () => (previous = await new CheckImageRepository().get(pending.item.id)), words))) return;
     await addImage(pending.item, pending.file, pending.since, previous);
   }
 
@@ -709,7 +732,8 @@ export default function CleanupPage() {
   async function undoImage(item: CleanupItem) {
     const previous = replaced[item.id];
     if (!previous) return;
-    if (!(await writeImage(item.id, () => new CheckImageRepository().restore(previous), PUT_BACK_FAILED))) return;
+    const words = { failed: PUT_BACK_FAILED, left: `The earlier check image for ${item.payee} was not put back.` };
+    if (!(await writeImage(item.id, () => new CheckImageRepository().restore(previous), words))) return;
     replacedImages.drop(item.id);
     note(item.id, null);
     const read = previous.read ? resolveCheckRead(previous.read, categories) : null;
@@ -729,20 +753,25 @@ export default function CleanupPage() {
     if (targets.length === 0) return;
     setSaving(true);
     setWriteError(null);
-    try {
+    const categoryName = categories.find((c) => c.id === categoryId)?.name ?? "that category";
+    const write = async () => {
       const connection = await new YnabRepository().getConnection();
       if (!connection) throw new Error("No budget is connected.");
-      const done = await setAlways(
+      return setAlways(
         { budgetId: connection.budgetId, payee: group.payee, key: group.key, categoryId, items: targets.map((i) => ({ id: i.id, ynabCategoryId: i.ynabCategoryId })) },
         approve,
       );
+    };
+    try {
+      const done = await write();
       const gone = new Set(targets.map((i) => i.id));
       // the page keeps its place: the ones that left from before it move it back
       const before = items.slice(0, start).filter((i) => gone.has(i.id)).length;
       setItems((all) => all.filter((i) => !gone.has(i.id)));
       setStart((s) => Math.max(0, s - before));
-      setUndoable({ kind: "always", done, items: targets, categoryName: categories.find((c) => c.id === categoryId)?.name ?? "that category" });
+      setUndoable({ kind: "always", done, items: targets, categoryName });
     } catch (err) {
+      if (sayIfLeft(err, `${group.payee} was not set to always go to ${categoryName}.`, write)) return;
       setWriteError(`Could not approve these: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
     } finally {
       setSaving(false);
@@ -753,14 +782,15 @@ export default function CleanupPage() {
     if (!undoable || !restore || saving) return;
     setSaving(true);
     setWriteError(null);
+    const write = () => (undoable.kind === "always" ? undoAlways(undoable.done, restore) : restore(undoable.restores));
     try {
-      if (undoable.kind === "always") await undoAlways(undoable.done, restore);
-      else await restore(undoable.restores);
+      await write();
       const back = undoable.items;
       setItems((all) => [...all, ...back].sort(compareItems));
       setStart(0);
       setUndoable(null);
     } catch (err) {
+      if (sayIfLeft(err, "Your approvals were not undone.", write)) return;
       setWriteError(`Could not undo: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
     } finally {
       setSaving(false);
@@ -774,8 +804,9 @@ export default function CleanupPage() {
     setSaving(true);
     setWriteError(null);
     setMerged(null);
+    const write = () => merge(merges);
     try {
-      await merge(merges);
+      await write();
       const done = new Set(these.filter((p) => p.merge).map((p) => p.id));
       // the bank's copy is approved now, so it leaves the cards; the page keeps its place
       const before = items.slice(0, start).filter((i) => done.has(i.id)).length;
@@ -784,6 +815,7 @@ export default function CleanupPage() {
       setPairs((all) => all.filter((p) => !done.has(p.id)));
       setMerged(merges.length);
     } catch (err) {
+      if (sayIfLeft(err, "The transactions were not merged.", write)) return;
       setWriteError(`Could not merge these: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
     } finally {
       setSaving(false);
@@ -801,8 +833,9 @@ export default function CleanupPage() {
     if (!drop || saving) return;
     setSaving(true);
     setWriteError(null);
+    const write = () => drop(item.id);
     try {
-      await drop(item.id);
+      await write();
       const before = items.slice(0, start).some((i) => i.id === item.id) ? 1 : 0;
       const sameCharge = (i: CleanupItem) => i.account === item.account && i.key === item.key && i.amount === item.amount && i.date === item.date;
       // a charge left with no twin is no longer a possible duplicate
@@ -813,6 +846,7 @@ export default function CleanupPage() {
       });
       setStart((s) => Math.max(0, s - before));
     } catch (err) {
+      if (sayIfLeft(err, `The ${item.payee} charge was not dropped.`, write)) return;
       setWriteError(`Could not drop this: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
     } finally {
       setSaving(false);
@@ -825,8 +859,9 @@ export default function CleanupPage() {
     if (!approve || picked.length === 0 || saving) return;
     setSaving(true);
     setWriteError(null);
+    const write = () => approve(picked.map((i) => ({ id: i.id, ...(i.fixedLabel || i.categoryId === null ? {} : { categoryId: i.categoryId }), ...(i.writeMemo ? { memo: i.writeMemo } : {}) })));
     try {
-      await approve(picked.map((i) => ({ id: i.id, ...(i.fixedLabel || i.categoryId === null ? {} : { categoryId: i.categoryId }), ...(i.writeMemo ? { memo: i.writeMemo } : {}) })));
+      await write();
       const gone = new Set(picked.map((i) => i.id));
       setItems((all) => all.filter((i) => !gone.has(i.id)));
       // the ones left unticked are passed by: the next page starts after them
@@ -834,6 +869,7 @@ export default function CleanupPage() {
       // kept for Undo, as the YNAB writer's restore() takes them; a split or transfer keeps the category Approve never touched
       setUndoable({ kind: "page", restores: picked.map((i) => ({ id: i.id, ...(i.fixedLabel ? {} : { categoryId: i.ynabCategoryId }), ...(i.writeMemo ? { memo: i.memo } : {}) })), items: picked });
     } catch (err) {
+      if (sayIfLeft(err, picked.length === 1 ? "1 transaction was not approved." : `${picked.length} transactions were not approved.`, write)) return;
       setWriteError(`Could not approve these: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
     } finally {
       setSaving(false);

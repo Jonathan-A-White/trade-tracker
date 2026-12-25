@@ -4,6 +4,7 @@ import { MemoryRouter, useRoutes } from "react-router";
 import { tapSettings } from "pwa-kit/tap";
 import { FactoryProvider } from "@/contexts/factory-context";
 import { ThemeProvider } from "@/contexts/theme-context";
+import { ToastProvider } from "@/contexts/toast-context";
 import { db } from "@/db/database";
 import { CheckImageRepository } from "@/db/repositories/check-image-repository";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
@@ -62,7 +63,9 @@ function renderPage(seams: Partial<SortSeams> = {}, path = "/cleanup") {
       <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "x" })} passkeyPort={noWebAuthn}>
         <SortProvider client={null} writer={writer} ynabClient={async () => client} refreshBalances={async () => {}} suggest={null} approveOnOpen={false} {...seams}>
           <MemoryRouter initialEntries={[path]}>
-            <Routed />
+            <ToastProvider>
+              <Routed />
+            </ToastProvider>
           </MemoryRouter>
         </SortProvider>
       </FactoryProvider>
@@ -1761,5 +1764,36 @@ describe("Clean up: a possible duplicate hold, Drop and Keep (mw-mr4xgrw.68)", (
     renderPage();
     const again = await screen.findByRole("group", { name: "DANBURY HOSPITAL" });
     expect(within(again).getAllByText("Possible duplicate hold")).toHaveLength(1);
+  });
+});
+
+describe("Clean up: a write to YNAB that fails after leaving the page", () => {
+  it("fails after leaving: the app says what was not approved, and Try again approves it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const real = ynab.fetch;
+    let refused = false;
+    ynab.fetch = async (...args: Parameters<typeof real>) => {
+      if (args[1]?.method === "PATCH" && !refused) {
+        refused = true;
+        await held;
+        throw new TypeError("offline");
+      }
+      return real(...args);
+    };
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("group", { name: "Trader Joe's" });
+    await user.click(screen.getByRole("button", { name: "Approve 2" }));
+    await waitFor(() => expect(refused).toBe(true));
+    await user.click(screen.getAllByRole("link", { name: "Home" })[0]!);
+    await act(async () => release());
+
+    expect(await screen.findByText("2 transactions were not approved.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText("2 transactions were not approved.")).not.toBeInTheDocument());
+    expect(ynab.transactions.find((t) => t.id === "tj1")).toMatchObject({ approved: true });
+    expect(screen.queryByRole("group", { name: "Trader Joe's" })).not.toBeInTheDocument();
   });
 });

@@ -29,7 +29,7 @@ import { FixUnknownItemModal } from "@/components/forms/fix-unknown-item-modal";
 import { UndoNotice } from "@/components/undo-notice";
 import { useUndo } from "@/hooks/use-undo";
 import { SaveError } from "@/components/feedback/save-error";
-import { DELETE_FAILED, useSave } from "@/hooks/use-save";
+import { DELETE_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
 
 const tripRepo = new TripRepository();
 const tripItemRepo = new TripItemRepository();
@@ -44,6 +44,7 @@ export default function TripDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const alive = useAlive();
+  const sayIfLeft = useSayIfLeft();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [fixingItem, setFixingItem] = useState<{
     itemId: string;
@@ -104,7 +105,7 @@ export default function TripDetailPage() {
   const [unsavedTotal, setUnsavedTotal] = useState<{ tripId: string; total: number } | null>(null);
 
   const saveTotal = async (tripId: string, total: number) => {
-    if (!(await trySaveTotal(() => tripRepo.setActualTotal(tripId, total), TOTAL_NOT_SAVED))) setUnsavedTotal({ tripId, total });
+    if (!(await trySaveTotal(() => tripRepo.setActualTotal(tripId, total), { failed: TOTAL_NOT_SAVED, left: TOTAL_NOT_SAVED }))) setUnsavedTotal({ tripId, total });
   };
 
   const writeTax = async (tripItemId: string, currentTaxOverride: boolean | undefined, currentlyTaxable: boolean) => {
@@ -124,7 +125,7 @@ export default function TripDetailPage() {
 
   const handleToggleTax = async (tripItemId: string, currentTaxOverride: boolean | undefined, currentlyTaxable: boolean) => {
     setTaxFailedId(null);
-    if (!(await trySaveTax(() => writeTax(tripItemId, currentTaxOverride, currentlyTaxable)))) setTaxFailedId(tripItemId);
+    if (!(await trySaveTax(() => writeTax(tripItemId, currentTaxOverride, currentlyTaxable), { left: "The tax setting was not saved." }))) setTaxFailedId(tripItemId);
   };
 
   function handleReimportFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -162,11 +163,13 @@ export default function TripDetailPage() {
     const snapshot = replacedTrip;
     if (!snapshot) return;
     setReimporting(true);
+    const write = () => restoreTripSnapshot(snapshot);
     try {
-      await restoreTripSnapshot(snapshot);
+      await write();
       replaced.drop(REPLACED);
       setReimportSuccess("Trip put back as it was.");
     } catch (err) {
+      if (sayIfLeft(err, "The trip was not put back as it was.", write)) return;
       setReimportError(err instanceof Error ? err.message : "Undo failed");
     } finally {
       setReimporting(false);
@@ -178,9 +181,10 @@ export default function TripDetailPage() {
     setPendingReimport(null);
     if (text === null || !id) return;
     setReimporting(true);
+    const write = () => reimportTripFromAI(id, text);
     try {
       const before = await snapshotTrip(id);
-      const result = await reimportTripFromAI(id, text);
+      const result = await write();
       replaced.keep(REPLACED, before);
       const parts: string[] = [];
       if (result.itemsMatched > 0) parts.push(`${result.itemsMatched} matched`);
@@ -188,6 +192,7 @@ export default function TripDetailPage() {
       if (result.itemsMissingBarcode > 0) parts.push(`${result.itemsMissingBarcode} need barcodes`);
       setReimportSuccess(`Trip reimported! ${parts.join(", ")}`);
     } catch (err) {
+      if (sayIfLeft(err, "The trip was not reimported.", write)) return;
       setReimportError(err instanceof Error ? err.message : "Reimport failed");
     } finally {
       setReimporting(false);
@@ -598,7 +603,7 @@ export default function TripDetailPage() {
                 </button>
                 <button
                   onClick={async () => {
-                    if (id && (await tryDelete(() => tripRepo.delete(id), DELETE_FAILED)) && alive()) {
+                    if (id && (await tryDelete(() => tripRepo.delete(id), { failed: DELETE_FAILED, left: store ? `The trip at ${store.name} was not deleted.` : "The trip was not deleted." })) && alive()) {
                       navigate("/trips/history", { replace: true });
                     }
                   }}

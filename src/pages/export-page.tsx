@@ -2,6 +2,7 @@ import { useState, useRef } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useNavigate } from "react-router";
 import { db } from "@/db/database";
+import { useSayIfLeft } from "@/hooks/use-save";
 import { PageHeader } from "@/components/layout/page-header";
 import { exportAllData, downloadAsFile } from "@/services/export-service";
 import { importAllData, validateImportData } from "@/services/import-service";
@@ -12,6 +13,7 @@ import {
 } from "@/services/trip-exchange-service";
 
 export default function ExportPage() {
+  const sayIfLeft = useSayIfLeft();
   const navigate = useNavigate();
   const [importing, setImporting] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
@@ -80,13 +82,15 @@ export default function ExportPage() {
     if (!pendingImportData) return;
     setImporting(true);
     setShowConfirm(false);
+    const write = () => importAllData(pendingImportData);
     try {
-      await importAllData(pendingImportData);
+      await write();
       setImportSuccess(true);
       setPendingImportData(null);
     } catch (err) {
       console.error(err);
       // the restore is one transaction, so a refusal leaves the phone as it was
+      if (sayIfLeft(err, "Your backup was not restored. Nothing on this phone was changed.", write)) return;
       setImportError("Not restored. Nothing on this phone was changed.");
     } finally {
       setImporting(false);
@@ -125,6 +129,7 @@ export default function ExportPage() {
           const result = await importTripFromAI(text);
           setTripImportResult(result);
         } catch (err) {
+          if (sayIfLeft(err, "The trip file was not imported.", () => importTripFromAI(text))) return;
           setTripImportError(err instanceof Error ? err.message : "Trip import failed");
         } finally {
           setTripImporting(false);

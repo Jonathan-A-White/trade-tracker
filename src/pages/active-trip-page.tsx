@@ -132,43 +132,45 @@ export default function ActiveTripPage() {
 
   const handleRemove = useCallback(
     async (id: string) => {
+      const removedName = map[items.find((ti) => ti.id === id)?.itemId ?? ""]?.name ?? "An item";
       await tryRemove(async () => {
         const line = await tripItemRepo.remove(id);
         if (!line) return;
         clearPutLineBackError();
         keepRemoved(REMOVED, { line, name: map[line.itemId]?.name ?? "Unknown Item" });
-      }, REMOVE_FAILED);
+      }, { failed: REMOVE_FAILED, left: `${removedName} was not removed from the trip.` });
     },
-    [keepRemoved, map, tryRemove, clearPutLineBackError],
+    [keepRemoved, items, map, tryRemove, clearPutLineBackError],
   );
 
   const handleUndoRemove = useCallback(async () => {
     if (!lastRemoved) return;
     // what is kept for Undo goes only once the line is back
-    if (await tryPutLineBack(() => tripItemRepo.restore(lastRemoved.line), PUT_BACK_FAILED)) dropRemoved(REMOVED);
+    const words = { failed: PUT_BACK_FAILED, left: `${lastRemoved.name} was not put back in the trip.` };
+    if (await tryPutLineBack(() => tripItemRepo.restore(lastRemoved.line), words)) dropRemoved(REMOVED);
   }, [lastRemoved, dropRemoved, tryPutLineBack]);
 
   const writeLine = useCallback(
-    async (lineId: string, write: () => unknown, failed?: string) => {
+    async (lineId: string, write: () => unknown, words: { failed?: string; left: string }) => {
       setFailedLineId(null);
-      if (!(await tryLine(write, failed))) setFailedLineId(lineId);
+      if (!(await tryLine(write, words))) setFailedLineId(lineId);
     },
     [tryLine],
   );
 
   const handleRetryPending = useCallback(
-    (lineId: string, lookupId: string) => writeLine(lineId, () => pendingLookupRepo.retry(lookupId)),
+    (lineId: string, lookupId: string) => writeLine(lineId, () => pendingLookupRepo.retry(lookupId), { left: "The photo was not sent again." }),
     [writeLine],
   );
 
   const handleClearPriceFlag = useCallback(
-    (lineId: string) => writeLine(lineId, () => tripItemRepo.clearPriceFlag(lineId)),
+    (lineId: string) => writeLine(lineId, () => tripItemRepo.clearPriceFlag(lineId), { left: "The cleared price flag was not saved." }),
     [writeLine],
   );
 
   const handleChangePendingQuantity = useCallback(
     (lineId: string, lookupId: string, quantity: number) =>
-      writeLine(lineId, () => pendingLookupRepo.setQuantity(lookupId, quantity)),
+      writeLine(lineId, () => pendingLookupRepo.setQuantity(lookupId, quantity), { left: "The new quantity was not saved." }),
     [writeLine],
   );
 
@@ -182,14 +184,14 @@ export default function ActiveTripPage() {
           clearPutPhotoBackError();
           keepDiscarded(DISCARDED, discarded);
         },
-        REMOVE_FAILED,
+        { failed: REMOVE_FAILED, left: "The photo was not removed." },
       ),
     [writeLine, keepDiscarded, clearPutPhotoBackError],
   );
 
   const handleUndoDiscard = useCallback(async () => {
     if (!lastDiscarded) return;
-    if (await tryPutPhotoBack(() => pendingLookupRepo.restoreDiscarded(lastDiscarded), PUT_BACK_FAILED)) {
+    if (await tryPutPhotoBack(() => pendingLookupRepo.restoreDiscarded(lastDiscarded), { failed: PUT_BACK_FAILED, left: "The discarded photo was not put back." })) {
       dropDiscarded(DISCARDED);
     }
   }, [lastDiscarded, dropDiscarded, tryPutPhotoBack]);
@@ -234,7 +236,7 @@ export default function ActiveTripPage() {
   const handleSaveBudget = useCallback(async () => {
     if (!trip || refusesBudget()) return;
     const value = budgetInput.trim() ? parseFloat(budgetInput) : undefined;
-    if (await tryBudget(() => tripRepo.updateBudget(trip.id, value && value > 0 ? value : undefined))) {
+    if (await tryBudget(() => tripRepo.updateBudget(trip.id, value && value > 0 ? value : undefined), { left: "The trip budget was not saved." })) {
       setEditingBudget(false);
     }
   }, [trip, budgetInput, tryBudget, refusesBudget]);
@@ -414,6 +416,7 @@ export default function ActiveTripPage() {
                       {item?.name ?? "Unknown Item"}
                     </p>
                     <InlineEditor
+                      notSaved={`The new ${editField === "price" ? "price" : item?.unitType === "per_lb" ? "weight" : "quantity"} of ${item?.name ?? "an item"} was not saved.`}
                       label={
                         editField === "price" ? "Price" : item?.unitType === "per_lb" ? "Weight (lb)" : "Qty"
                       }
