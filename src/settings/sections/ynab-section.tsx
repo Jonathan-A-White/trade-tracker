@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { link } from "pwa-kit/settings";
 import { useAlive } from "pwa-kit/alive";
@@ -21,7 +21,7 @@ import { SETTINGS_PATH } from "../registry";
 import { OUTLINE_BUTTON_CLASS, ErrorNote, SectionCard, SectionNote } from "../parts";
 
 const repo = new YnabRepository();
-// what a typed Budget ideas threshold must be to be saved: the onChange keeps the old one otherwise, and the line under the box says so
+// what a typed Budget ideas threshold must be to be saved: the old one is kept otherwise, and the line under the box says so
 const spendKept = (text: string) => Number(text) > 0;
 const chargesKept = (text: string) => Math.floor(Number(text)) >= 1;
 const INPUT_CLASS =
@@ -46,6 +46,33 @@ export function YnabSection() {
   const [ideas, setIdeas] = useState(readIdeaSettings);
   // what is typed in the two fields, kept as typed so a field can be cleared and retyped; only a valid number is saved
   const [typed, setTyped] = useState(() => ({ spend: String(ideas.minSpend), charges: String(ideas.minCharges) }));
+  // typed and not yet saved: a half-typed number (150 deleted down to 1) must not take effect, so nothing is written while he types
+  const unsaved = useRef<{ spend?: string; charges?: string }>({});
+  const saveIdeas = useCallback(() => {
+    const { spend = "", charges = "" } = unsaved.current;
+    unsaved.current = {};
+    if (!spendKept(spend) && !chargesKept(charges)) return;
+    const stored = readIdeaSettings();
+    const next = {
+      minSpend: spendKept(spend) ? Number(spend) : stored.minSpend,
+      minCharges: chargesKept(charges) ? Math.floor(Number(charges)) : stored.minCharges,
+    };
+    setIdeas(next);
+    writeIdeaSettings(next);
+  }, []);
+  // a box taken away while focused gets no blur, and a closed app unmounts nothing
+  useEffect(() => {
+    const saveIfHidden = () => {
+      if (document.visibilityState === "hidden") saveIdeas();
+    };
+    document.addEventListener("visibilitychange", saveIfHidden);
+    window.addEventListener("pagehide", saveIdeas);
+    return () => {
+      document.removeEventListener("visibilitychange", saveIfHidden);
+      window.removeEventListener("pagehide", saveIdeas);
+      saveIdeas();
+    };
+  }, [saveIdeas]);
 
   const [reasons, setReasons] = useState(readReasons);
   const [shortMode, setShortMode] = useState<ShortMode>(readShortMode);
@@ -238,10 +265,11 @@ export function YnabSection() {
             value={typed.spend}
             onChange={(e) => {
               setTyped({ ...typed, spend: e.target.value });
-              if (!spendKept(e.target.value)) return;
-              const next = { ...ideas, minSpend: Number(e.target.value) };
-              setIdeas(next);
-              writeIdeaSettings(next);
+              unsaved.current.spend = e.target.value;
+            }}
+            onBlur={saveIdeas}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") saveIdeas();
             }}
             className={INPUT_CLASS}
           />
@@ -259,10 +287,11 @@ export function YnabSection() {
             value={typed.charges}
             onChange={(e) => {
               setTyped({ ...typed, charges: e.target.value });
-              if (!chargesKept(e.target.value)) return;
-              const next = { ...ideas, minCharges: Math.floor(Number(e.target.value)) };
-              setIdeas(next);
-              writeIdeaSettings(next);
+              unsaved.current.charges = e.target.value;
+            }}
+            onBlur={saveIdeas}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") saveIdeas();
             }}
             className={INPUT_CLASS}
           />
