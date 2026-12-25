@@ -10,6 +10,7 @@ import type {
 } from "@/contracts/types";
 import { calculateLineTotal } from "@/core/pricing";
 import { countsTowardTotal } from "@/core/trip-totals";
+import { datePaid } from "@/db/repositories/price-history-repository";
 
 // --- Export types ---
 
@@ -416,12 +417,19 @@ interface ResolvedImportItem {
  *      import supplies a real barcode the match is missing, adopts that barcode.
  *   3. Otherwise create a new item, generating a placeholder barcode if none
  *      was supplied.
- * Must be called inside a read/write transaction covering db.items.
+ * A matched item takes the imported price only when the trip is the newest to price it (datePaid).
+ * Must be called inside a read/write transaction covering db.items and db.priceHistory.
  */
 async function resolveImportItem(
   importItem: TripImportItem,
   now: number,
+  trip: Pick<Trip, "status" | "endedAt">,
 ): Promise<ResolvedImportItem> {
+  const priceIfCurrent = async (itemId: string): Promise<Partial<Item>> =>
+    (await datePaid(itemId, trip, now)).isCurrent
+      ? { currentPrice: importItem.currentPrice, updatedAt: now }
+      : {};
+
   const importBarcode =
     importItem.barcode && importItem.barcode.trim() !== ""
       ? importItem.barcode.trim()
@@ -434,10 +442,7 @@ async function resolveImportItem(
       .equals(importBarcode)
       .first();
     if (existingByBarcode) {
-      await db.items.update(existingByBarcode.id, {
-        currentPrice: importItem.currentPrice,
-        updatedAt: now,
-      });
+      await db.items.update(existingByBarcode.id, await priceIfCurrent(existingByBarcode.id));
       return {
         itemId: existingByBarcode.id,
         matched: true,
@@ -453,10 +458,7 @@ async function resolveImportItem(
     importItem.currentPrice,
   );
   if (descMatch) {
-    const changes: Partial<Item> = {
-      currentPrice: importItem.currentPrice,
-      updatedAt: now,
-    };
+    const changes: Partial<Item> = await priceIfCurrent(descMatch.id);
     // Adopt a real barcode from the import when the match only has a placeholder.
     if (importBarcode && isManualBarcode(descMatch.barcode)) {
       changes.barcode = importBarcode;
@@ -582,7 +584,7 @@ export async function reimportTripFromAI(
 
       // Create or match items
       for (const importItem of data.items) {
-        const resolved = await resolveImportItem(importItem, now);
+        const resolved = await resolveImportItem(importItem, now, existingTrip);
         if (resolved.matched) itemsMatched++;
         if (resolved.created) itemsCreated++;
         if (resolved.missingBarcode) itemsMissingBarcode++;
@@ -629,7 +631,7 @@ export async function reimportTripFromAI(
           storeId: existingTrip.storeId,
           tripItemId,
           price: importTripItem.price,
-          recordedAt: existingTrip.startedAt,
+          recordedAt: (await datePaid(itemId, existingTrip, now)).paidAt,
         });
       }
 
@@ -687,7 +689,8 @@ export async function importTripFromAI(jsonString: string): Promise<TripImportRe
   }
 
   const startedAt = parseTimestamp(data.trip.startedAt);
-  const endedAt = data.trip.endedAt ? parseTimestamp(data.trip.endedAt) : now;
+  // a file with no end is a receipt's: the trip ended on its own date, not today
+  const endedAt = data.trip.endedAt ? parseTimestamp(data.trip.endedAt) : startedAt;
 
   const tripId = crypto.randomUUID();
 
@@ -713,7 +716,7 @@ export async function importTripFromAI(jsonString: string): Promise<TripImportRe
 
       // Create or match items
       for (const importItem of data.items) {
-        const resolved = await resolveImportItem(importItem, now);
+        const resolved = await resolveImportItem(importItem, now, { status: "completed", endedAt });
         if (resolved.matched) itemsMatched++;
         if (resolved.created) itemsCreated++;
         if (resolved.missingBarcode) itemsMissingBarcode++;
@@ -760,7 +763,7 @@ export async function importTripFromAI(jsonString: string): Promise<TripImportRe
           storeId,
           tripItemId,
           price: importTripItem.price,
-          recordedAt: startedAt,
+          recordedAt: (await datePaid(itemId, { status: "completed", endedAt }, now)).paidAt,
         });
       }
 
