@@ -1,5 +1,5 @@
 import { Blob } from "node:buffer";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useRoutes } from "react-router";
 import { tapSettings } from "pwa-kit/tap";
@@ -26,7 +26,7 @@ import type { ReceiptReconcileAnswer } from "@/contracts/types";
 import { LEARNED_KEY, readHistory, recordCharge, type SortChargeAnswer, type SortChargeAsk } from "./suggest";
 import { KEPT_FEED_KEY, PENDING_CLAIMS_KEY, TAKE_TIMEOUT_MS } from "./useAlerts";
 import { cardBook } from "@/family/cards";
-import { chargeDate, waitingCharges } from "./waiting";
+import { chargeDate, handOff, waitingCharges } from "./waiting";
 import { UNSAVED_KEY } from "./unsaved";
 
 vi.mock("@/scanner/capture-still", async (importOriginal) => ({
@@ -456,6 +456,30 @@ describe("the Sort sheet: a payment YNAB already holds as a transfer is shown as
     await user.click(within(sheet).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(where()).toBe("/"));
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("a transfer YNAB holds, read while Done is being sent, does not take the category's place (mw-mr4xgrw.149)", async () => {
+    const user = userEvent.setup();
+    await new FamilyRepository().addCard({ lastFour: "4944", owner: "Jonathan", accountId: "awf" });
+    const alert = backend.receive({ kind: "charge", amount: "684.73", last4: "4944", when: PAID });
+    let release: () => Promise<void> = async () => {};
+    const read = seams().refreshTally!;
+    const refresh = () => new Promise<void>((resolve) => (release = () => read().then(resolve)));
+    let fail: () => void = () => {};
+    create.mockImplementationOnce(() => new Promise((_, reject) => (fail = () => reject(new Error("This phone could not keep the transaction.")))));
+    renderPhone(`/sort/${alert.id}`, { refreshTally: refresh });
+    const sheet = await screen.findByRole("dialog", { name: "$684.73 at A charge" });
+    await user.click(await within(sheet).findByRole("radio", { name: /Household/ }));
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+
+    await act(() => release());
+    expect(within(sheet).queryByText(/^Transfer from/)).not.toBeInTheDocument();
+    expect(within(sheet).getByRole("radio", { name: /Household/ })).toHaveAttribute("aria-checked", "true");
+
+    // the write failed: nothing is sending any more, and what YNAB holds is shown, as it is over a category picked by hand
+    await act(async () => fail());
+    expect(await within(sheet).findByText("Transfer from PNC Checking to Amazon & Whole Foods")).toBeInTheDocument();
   });
 
   it("a charge of the same amount that YNAB holds no transfer for is still sorted by category", async () => {
@@ -2181,6 +2205,141 @@ describe("the Sort sheet: a write that fails after the take is said where he is 
       expect(await within(again).findByRole("radio", { name: /Groceries/ })).toBeDisabled();
       expect(within(again).getByLabelText("Memo")).toBeDisabled();
 
+      await act(async () => claim.answer());
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    });
+
+    it("Not mine is off while Done is being sent, and so are Mine after all and Keep; Later stays on (mw-mr4xgrw.149)", async () => {
+      const user = userEvent.setup();
+      const claim = heldClaimAnswer();
+      const { alert, sheet } = await openCharge(user);
+      await user.click(within(sheet).getByRole("button", { name: "Done" }));
+
+      const notMine = within(sheet).getByRole("button", { name: "Not mine" });
+      expect(notMine).toBeDisabled();
+      await user.click(notMine);
+      expect(where()).toBe(`/sort/${alert.id}`);
+      expect(within(sheet).getByRole("button", { name: "Later" })).toBeEnabled();
+      await act(async () => claim.answer());
+      await waitFor(() => expect(where()).toBe("/"));
+      expect(create).toHaveBeenCalledTimes(1);
+      cleanup();
+
+      // "Mine after all" and "Keep" are drawn for a charge handed over and marked a possible duplicate
+      backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: new Date(Date.now() - 3 * 60_000).toISOString() });
+      const second = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: JUST_NOW });
+      handOff(second.id);
+      renderPhone(`/sort/${second.id}`);
+      const other = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+      await user.click(await within(other).findByRole("radio", { name: /Eating Out/ }));
+      expect(within(other).getByRole("button", { name: "Mine after all" })).toBeEnabled();
+      expect(within(other).getByRole("button", { name: "Keep" })).toBeEnabled();
+      await user.click(within(other).getByRole("button", { name: "Done" }));
+
+      expect(within(other).getByRole("button", { name: "Mine after all" })).toBeDisabled();
+      expect(within(other).getByRole("button", { name: "Keep" })).toBeDisabled();
+      const later = within(other).getByRole("button", { name: "Later" });
+      expect(later).toBeEnabled();
+      await user.click(later);
+      expect(where()).toBe("/");
+      await act(async () => claim.answer());
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    });
+
+    const oneFoodAnswer: ReceiptReconcileAnswer = {
+      store: "Dunkin'",
+      date: null,
+      subtotal: 8.5,
+      tax: 0,
+      total: 8.5,
+      lines: [
+        { text: "COFFEE", price: 5, quantity: 1, weightLbs: null, tripItemId: null, confidence: "high" },
+        { text: "SPONGE", price: 3.5, quantity: 1, weightLbs: null, tripItemId: null, confidence: "high" },
+      ],
+      unreadable: null,
+    };
+    const answers = {
+      "one category": [{ category: "Groceries", amount: 8.5 }],
+      parts: [{ category: "Groceries", amount: 5 }, { category: "Household", amount: 3.5 }],
+    };
+
+    it.each([
+      { sent: "a category", answer: "one category" as const },
+      { sent: "a category", answer: "parts" as const },
+      { sent: "a split", answer: "one category" as const },
+      { sent: "a split", answer: "parts" as const },
+    ])("a receipt answer during Done changes nothing: $sent sent, an answer of $answer (mw-mr4xgrw.149)", async ({ sent, answer }) => {
+      const user = userEvent.setup();
+      const held = heldCreate();
+      let release: () => void = () => {};
+      // the first read fails, so there is a Try again; the second answers when the test says so
+      const readReceipt = vi.fn<ReceiptReader>(
+        () => new Promise((resolve) => (release = () => resolve({ ok: true, answer: oneFoodAnswer }))),
+      );
+      readReceipt.mockResolvedValueOnce({ ok: false, error: "The factory could not read the receipt." });
+      const suggest = vi.fn<SortChargeAsk>(async () => ({ split: answers[answer], why: "It is all food." }));
+      const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: JUST_NOW });
+      keepReceiptShots(alert.id, [new Blob(["jpeg"], { type: "image/jpeg" }) as unknown as globalThis.Blob]);
+      renderPhone(`/sort/${alert.id}`, { readReceipt, suggest });
+      const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+      await within(sheet).findByText("The factory could not read the receipt.");
+
+      if (sent === "a split") {
+        await user.click(within(sheet).getByRole("button", { name: "Split" }));
+        await user.selectOptions(within(sheet).getByLabelText("Category for part 1"), "c2");
+        await user.type(within(sheet).getByLabelText("Amount for part 1"), "6");
+        await user.selectOptions(within(sheet).getByLabelText("Category for part 2"), "c3");
+        await user.type(within(sheet).getByLabelText("Amount for part 2"), "2.50");
+      } else {
+        await user.click(within(sheet).getByRole("radio", { name: /Eating Out/ }));
+      }
+      const asSent = () => {
+        if (sent === "a split") {
+          expect(within(sheet).getByLabelText("Category for part 1")).toHaveValue("c2");
+          expect(within(sheet).getByLabelText("Amount for part 1")).toHaveValue("6");
+          expect(within(sheet).getByLabelText("Category for part 2")).toHaveValue("c3");
+          expect(within(sheet).getByLabelText("Amount for part 2")).toHaveValue("2.50");
+        } else {
+          expect(within(sheet).queryByLabelText("Category for part 1")).not.toBeInTheDocument();
+          expect(within(sheet).getByRole("radio", { name: /Eating Out/ })).toHaveAttribute("aria-checked", "true");
+        }
+      };
+
+      await user.click(within(sheet).getByRole("button", { name: "Try again" }));
+      expect(await within(sheet).findByText("Reading the receipt…")).toBeInTheDocument();
+      await user.click(within(sheet).getByRole("button", { name: "Done" }));
+      await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+
+      await act(async () => release());
+      // what the receipt read is still said
+      expect(await within(sheet).findByText(/From the receipt/)).toBeInTheDocument();
+      asSent();
+
+      await act(async () => held.reject());
+      expect(await within(sheet).findByText(WORDS)).toBeInTheDocument();
+      asSent();
+      expect(within(sheet).getByRole("button", { name: "Done" })).toBeEnabled();
+    });
+
+    it("a suggestion answer during Done changes nothing, on a sheet opened again after Later (mw-mr4xgrw.149)", async () => {
+      const user = userEvent.setup();
+      const claim = heldClaimAnswer();
+      const suggest = vi.fn<SortChargeAsk>(async () => ({ category: "Household", why: "Sponges are for the house." }));
+      const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: JUST_NOW });
+      renderPhone(`/sort/${alert.id}`, { suggest });
+      const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+      expect(await within(sheet).findByText(/Sponges are for the house/)).toBeInTheDocument();
+      await user.click(within(sheet).getByRole("button", { name: "Show all categories" }));
+      await user.click(within(sheet).getByRole("radio", { name: /Eating Out/ }));
+      await user.click(within(sheet).getByRole("button", { name: "Done" }));
+      await user.click(within(sheet).getByRole("button", { name: "Later" }));
+      await user.click(await screen.findByRole("link", { name: /Dunkin'/ }));
+      const again = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+      await within(again).findByRole("radio", { name: /Household/ });
+      await settle();
+
+      expect(within(again).getByRole("radio", { name: /Household/ })).toHaveAttribute("aria-checked", "false");
+      expect(within(again).queryByText(/Sponges are for the house/)).not.toBeInTheDocument();
       await act(async () => claim.answer());
       await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     });

@@ -35,7 +35,7 @@ import {
 } from "./suggest";
 import { readShortMode } from "@/ynab/payee-rules";
 import { readTally, TALLY_FRESH_MS } from "@/ynab/tally";
-import { judgeTransfer, missingPayeeLine, transferPayee, transferTitle } from "./transfer";
+import { judgeTransfer, missingPayeeLine, transferPayee, transferTitle, type TransferOffer } from "./transfer";
 import type { FamilyFeed } from "./sort-context";
 import type { FeedPhase } from "./useAlerts";
 import { UnsavedList } from "./UnsavedCharges";
@@ -393,6 +393,12 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
+  // Done or Try again elsewhere (this sheet closed and opened again meanwhile) is writing this charge
+  const savingElsewhere = !saving && family.holding(alert.id) !== null;
+  // what Done writes was read at the tap: until it ends, nothing it is made of can be changed, by him or by an answer that comes late
+  const sending = saving || savingElsewhere;
+  // the transfer offer the sheet showed at the Done being sent: YNAB's tally read meanwhile does not redraw it
+  const [offerSent, setOfferSent] = useState<TransferOffer | null>(null);
 
   const navigate = useNavigate();
   // the receipt photographed for this charge, if the camera page has just handed it back
@@ -429,7 +435,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
           tally: readTally(),
         })
       : null;
-  const offer = judged?.offer ?? null;
+  const offer = saving ? offerSent : (judged?.offer ?? null);
   const missingPayee = judged?.missing ?? [];
   // a transfer YNAB already holds is shown whatever a suggestion has chosen meanwhile: there is nothing to choose
   const transferMode = offer !== null && !notTransfer && (offer.held === true || (categoryId === null && !splitting));
@@ -440,7 +446,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
   // no category is chosen for him until the judgement is made: a suggestion landing first would turn a card payment into an expense
   const suggesting = ynabOn && !shots && !transferMode && judged !== null;
   const [atOnce, setAtOnce] = useState<AtOnce | "ask" | null>(null);
-  if (atOnce === null && suggesting && tallyRead && categories && categories.length > 0) {
+  if (atOnce === null && !sending && suggesting && tallyRead && categories && categories.length > 0) {
     // the alert's own merchant: a charge with none ('A charge' on the sheet) has no tally and teaches nothing
     const local = suggestAtOnce(alert.merchant ?? "", categories, readTally(), amount);
     setAtOnce(local ?? "ask");
@@ -539,10 +545,6 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
   const strict = shortMode === "strict";
   const shortReason = strict && shortNames.length > 0 ? shortNames.map((n) => `${n.name} is short by ${n.lack}`).join("; ") : null;
   const shortLines = strict ? [] : shortNames.map((n) => `${n.name} will be short by ${n.lack}`);
-  // Done or Try again elsewhere (this sheet closed and opened again meanwhile) is writing this charge
-  const savingElsewhere = !saving && family.holding(alert.id) !== null;
-  // what Done writes was read at the tap: until it ends, nothing it is made of can be changed
-  const sending = saving || savingElsewhere;
   const reason = !ynabOn
     ? null
     : savingElsewhere
@@ -598,6 +600,9 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
     if (!canDone || family.holding(alert.id) !== null || (!heldMode && (!family.writer || !account))) return;
     setSaving(true);
     setSaveError(null);
+    // what is sent stands, as if he had chosen it himself: a suggestion or a receipt answering later changes nothing
+    byHand();
+    setOfferSent(offer);
     // the transfer YNAB already holds is not written again: Done only takes the alert off the list
     const write = heldMode || !family.writer || !account ? null : { writer: family.writer, input: inputFor(account) };
     const nameOf = (id: string) => categories?.find((c) => c.id === id)?.name;
@@ -710,17 +715,18 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
           Later
         </button>
         {charge.handed ? (
-          <button type="button" onClick={guard(() => takeBack(alert.id))} className={SECONDARY}>
+          <button type="button" disabled={sending} onClick={guard(() => takeBack(alert.id))} className={`${SECONDARY} disabled:opacity-50`}>
             Mine after all
           </button>
         ) : (
           <button
             type="button"
+            disabled={sending}
             onClick={guard(() => {
               handOff(alert.id);
               onClose();
             })}
-            className={SECONDARY}
+            className={`${SECONDARY} disabled:opacity-50`}
           >
             Not mine
           </button>
@@ -728,7 +734,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
       </div>
       <div className={`grid gap-2 ${charge.duplicate ? "grid-cols-2" : "grid-cols-1"}`}>
         {charge.duplicate && (
-          <button type="button" onClick={guard(() => keepCharge(alert.id))} className={SECONDARY}>
+          <button type="button" disabled={sending} onClick={guard(() => keepCharge(alert.id))} className={`${SECONDARY} disabled:opacity-50`}>
             Keep
           </button>
         )}
