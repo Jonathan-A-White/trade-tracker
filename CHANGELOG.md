@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.194
+_2026-12-25_
+- Fixed: While a charge is being saved, it can no longer be handed to the other person, and a late receipt or suggestion no longer changes what you chose.
+
 ## 0.1.193
 _2026-12-25_
 - Fixed: A box now waits while what you typed in it is being sent or saved, so a change made in that moment is no longer lost.
