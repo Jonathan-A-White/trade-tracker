@@ -1,4 +1,5 @@
 import { waitFor } from "@testing-library/react";
+import Dexie from "dexie";
 import type { GristAnswer } from "@/factory/mill";
 import { db } from "@/db/database";
 import { ItemRepository } from "@/db/repositories/item-repository";
@@ -64,7 +65,10 @@ describe("ReceiptRunner", () => {
   beforeEach(async () => {
     await Promise.all(db.tables.map((table) => table.clear()));
   });
-  afterEach(() => runners.splice(0).forEach((runner) => runner.stop()));
+  afterEach(() => {
+    runners.splice(0).forEach((runner) => runner.stop());
+    vi.restoreAllMocks();
+  });
 
   it("sending marks the trip with the txid and the sent time", async () => {
     const { trip } = await seed();
@@ -114,6 +118,57 @@ describe("ReceiptRunner", () => {
     });
 
     await waitFor(async () => expect((await db.trips.get(trip.id))?.actualTotal).toBe(4.5));
+  });
+
+  it("a completed trip whose total is refused by the phone keeps its prices and the mark says so", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { trip, line } = await seed("completed");
+    await db.trips.update(trip.id, { actualTotal: 9.99 });
+    const update = db.trips.update.bind(db.trips);
+    vi.spyOn(db.trips, "update").mockImplementation((key, changes) =>
+      "actualTotal" in (changes as object)
+        ? Dexie.Promise.reject(new Error("QuotaExceededError"))
+        : update(key, changes),
+    );
+    const { client, waiting } = fakeClient();
+    await sendReceipt(client, trip.id, []);
+    makeRunner(client);
+    await waitFor(() => expect(waiting.has("direct:tx1")).toBe(true));
+
+    waiting.get("direct:tx1")!({
+      re: "direct:tx1",
+      status: "answered",
+      answer: receipt(line.id, 4.29, 4.5),
+      grind,
+    });
+
+    await waitFor(() => expect(logged).toHaveBeenCalled());
+    expect((await db.tripItems.get(line.id))?.price).toBe(3.99);
+    await waitFor(async () =>
+      expect((await db.trips.get(trip.id))?.receiptPending?.error).toMatch(/your trip is as it was/),
+    );
+    const saved = await db.trips.get(trip.id);
+    expect(saved?.actualTotal).toBe(9.99);
+    expect(saved?.receiptReconcile).toBeUndefined();
+  });
+
+  it("a trip that is not completed keeps its actual total", async () => {
+    const { trip, line } = await seed();
+    await db.trips.update(trip.id, { actualTotal: 9.99 });
+    const { client, waiting } = fakeClient();
+    await sendReceipt(client, trip.id, []);
+    makeRunner(client);
+    await waitFor(() => expect(waiting.has("direct:tx1")).toBe(true));
+
+    waiting.get("direct:tx1")!({
+      re: "direct:tx1",
+      status: "answered",
+      answer: receipt(line.id, 4.29, 4.5),
+      grind,
+    });
+
+    await waitFor(async () => expect((await db.tripItems.get(line.id))?.price).toBe(4.29));
+    expect((await db.trips.get(trip.id))?.actualTotal).toBe(9.99);
   });
 
   it("a refusal keeps the reason on the pending mark and changes nothing else", async () => {

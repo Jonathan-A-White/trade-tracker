@@ -1,7 +1,6 @@
 import { Blob } from "node:buffer";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import Dexie from "dexie";
 import { MemoryRouter, Route, Routes } from "react-router";
 import type { GristAnswer, Photo } from "@/factory/mill";
 import TripDetailPage from "./trip-detail-page";
@@ -211,13 +210,14 @@ describe("A completed trip: Photograph receipt", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const full = () => new Error("QuotaExceededError");
     const setTotal = vi.spyOn(TripRepository.prototype, "setActualTotal").mockRejectedValueOnce(full());
-    // the runner writes a finished trip's total too: a full phone refuses that one as well
+    // the runner writes a finished trip's total with the answer (a refusal there refuses the whole
+    // answer: receipt-runner.test.ts), so its total is left out here to show the page's own save
     const update = db.trips.update.bind(db.trips);
-    let refused = false;
+    let leftOut = false;
     vi.spyOn(db.trips, "update").mockImplementation((key, changes) => {
-      if (!refused && "actualTotal" in (changes as object)) {
-        refused = true;
-        return Dexie.Promise.reject(full());
+      if (!leftOut && "actualTotal" in (changes as object)) {
+        leftOut = true;
+        return update(key, { ...(changes as object), actualTotal: undefined });
       }
       return update(key, changes);
     });
@@ -240,7 +240,7 @@ describe("A completed trip: Photograph receipt", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("The receipt's total was not saved.");
     const again = screen.getByRole("button", { name: "Save the total" });
-    await waitFor(() => expect(refused).toBe(true));
+    await waitFor(() => expect(leftOut).toBe(true));
     expect(actualTotalText()).toHaveTextContent("--");
 
     await user.click(again);

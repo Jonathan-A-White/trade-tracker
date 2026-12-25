@@ -226,7 +226,7 @@ async function failPending(tripId: string, txid: string, error: string): Promise
  * The factory's answer to the receipt the trip is waiting on (matched by txid; an answer to a
  * receipt since sent again is dropped): checked against what was sent and applied, which clears the
  * pending mark; or, when it was refused or is out of shape, the mark keeps a plain sentence saying
- * so and nothing else changes. A completed trip's actual total follows the receipt's total.
+ * so and nothing else changes.
  */
 export async function settleReceipt(
   tripId: string,
@@ -252,12 +252,9 @@ export async function settleReceipt(
     return;
   }
   try {
-    const applied = await applyReceiptAnswer(tripId, parsed.answer, {
+    await applyReceiptAnswer(tripId, parsed.answer, {
       sentLineIds: new Set(pending.request.lines.map((row) => row[0])),
     });
-    if (applied.total !== null && (await db.trips.get(tripId))?.status === "completed") {
-      await db.trips.update(tripId, { actualTotal: applied.total, updatedAt: Date.now() });
-    }
   } catch (err) {
     console.error("Failed to apply the receipt:", err);
     await failPending(
@@ -445,6 +442,8 @@ async function matchLinesNotSent(
  * when the unit price moved, the item's currentPrice and one priceHistory entry
  * follow. The receipt's line price is for the whole line, so the unit price is
  * the line price over the weight (a per-pound line with a weight) or the count.
+ * A completed trip's actual total follows the receipt's total, in the same transaction, so the
+ * answer is applied whole or not at all.
  * Barcode, name and category are never touched. With `sentLineIds` (the trip lines the request
  * carried), unmatched receipt lines are also matched by name to the trip lines it did not.
  */
@@ -497,6 +496,9 @@ export async function applyReceiptAnswer(
         unreadable: answer.unreadable,
       },
       receiptPending: undefined,
+      ...(answer.total !== null && trip?.status === "completed"
+        ? { actualTotal: answer.total, updatedAt: now }
+        : {}),
     });
   });
 
