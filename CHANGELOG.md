@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.204
+_2026-12-26_
+- Fixed: when the factory, the licence check or your phone stays silent, the app now gives up and carries on instead of waiting for ever.
+
 ## 0.1.203
 _2026-12-26_
 - Fixed: Undo after Import from AI now puts your items' prices and barcodes back, a price of $0.00 no longer replaces a known price, and trips imported long ago are no longer priced as of the day you imported them.
