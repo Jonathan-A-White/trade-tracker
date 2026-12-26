@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.202
+_2026-12-26_
+- Fixed: when your phone cannot save something, the app no longer sends the same item to the factory again, and it says plainly that the answer came but could not be saved.
+
 ## 0.1.201
 _2026-12-25_
 - Fixed: An old receipt, import or added item no longer replaces a newer price or shows up as bought today.
