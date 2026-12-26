@@ -1136,3 +1136,262 @@ describe("LookupRunner estimate lookups", () => {
     expect((await db.items.get(item.id))?.currentPrice).toBe(2.99);
   });
 });
+
+/** Refuses the lookup row's writes that `refuses` picks, as a full phone does. */
+function refuseLookupWrite(refuses: (changes: Record<string, unknown>) => boolean) {
+  const update = db.pendingLookups.update.bind(db.pendingLookups);
+  return vi.spyOn(db.pendingLookups, "update").mockImplementation((key, changes) =>
+    refuses(changes as Record<string, unknown>)
+      ? Dexie.Promise.reject(new Error("QuotaExceededError"))
+      : update(key, changes),
+  );
+}
+
+/** True for the first `count` calls, then false. */
+function times(count: number) {
+  let left = count;
+  return () => left-- > 0;
+}
+
+// markSent writes the status, markResent the time of the second send without one
+const isSentMark = (changes: Record<string, unknown>) => changes.status === "at-the-factory";
+const isResentMark = (changes: Record<string, unknown>) => "resentAt" in changes && !("status" in changes);
+const isFailedMark = (changes: Record<string, unknown>) => changes.status === "failed";
+
+describe("LookupRunner when the mark is refused after the post", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const pause = () => new Promise((r) => setTimeout(r, 100));
+
+  async function answerFills(fake: ReturnType<typeof fakeClient>, lookupId: string, txid: string) {
+    await waitFor(() => expect(fake.waiting.has(txid)).toBe(true));
+    fake.waiting.get(txid)!.resolve(answered(txid, goodAnswer));
+    await waitFor(async () => expect((await lookups.getById(lookupId))?.status).toBe("applied"));
+    expect((await itemRepo.findByBarcode("0044"))?.name).toBe("Kerrygold Salted Butter");
+  }
+
+  async function queued() {
+    const trip = await startTrip();
+    return queueLookup(trip.id);
+  }
+
+  /** A lookup sent long ago and never answered, so the runner sends it the second time at once. */
+  async function overdue() {
+    const lookup = await queued();
+    await db.pendingLookups.put({
+      ...lookup,
+      photos: [new Blob(["package"], { type: "image/jpeg" }) as unknown as globalThis.Blob],
+      status: "at-the-factory",
+      gristTxid: "direct:tx1",
+      sentAt: Date.now() - 5_000,
+    });
+    return lookup;
+  }
+
+  it("refused once: posted once, and the line is at the factory", async () => {
+    const lookup = await queued();
+    const fake = fakeClient();
+    const once = times(1);
+    refuseLookupWrite((c) => isSentMark(c) && once());
+
+    makeRunner(fake.client);
+
+    await waitFor(async () => expect((await lookups.getById(lookup.id))?.status).toBe("at-the-factory"));
+    await pause();
+    expect(fake.sent).toHaveLength(1);
+    expect((await lookups.getById(lookup.id))?.gristTxid).toBe("direct:tx1");
+  });
+
+  it("refused twice: posted once still, the mark is written at a later run and the answer fills the line", async () => {
+    const lookup = await queued();
+    const fake = fakeClient();
+    const twice = times(2);
+    refuseLookupWrite((c) => isSentMark(c) && twice());
+
+    makeRunner(fake.client);
+
+    await answerFills(fake, lookup.id, "direct:tx1");
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("refused for as long as the phone is full: never posted again, and marked once it takes writes", async () => {
+    const lookup = await queued();
+    const fake = fakeClient();
+    let full = true;
+    refuseLookupWrite((c) => full && isSentMark(c));
+    const before = Date.now();
+    const runner = makeRunner(fake.client);
+
+    await waitFor(() => expect(fake.sent).toHaveLength(1));
+    await pause();
+    runner.kick();
+    await pause();
+    expect(fake.sent).toHaveLength(1);
+    expect((await lookups.getById(lookup.id))?.status).toBe("waiting-to-send");
+    const freed = Date.now();
+    full = false;
+    runner.kick();
+
+    await waitFor(async () => expect((await lookups.getById(lookup.id))?.status).toBe("at-the-factory"));
+    expect(fake.sent).toHaveLength(1);
+    // the wait for an answer is counted from the post, not from the late mark
+    const sentAt = (await lookups.getById(lookup.id))!.sentAt!;
+    expect(sentAt).toBeGreaterThanOrEqual(before);
+    expect(sentAt).toBeLessThan(freed);
+  });
+
+  it("a lookup filled by hand while its mark is owed is not put back at the factory", async () => {
+    const lookup = await queued();
+    const fake = fakeClient();
+    let full = true;
+    refuseLookupWrite((c) => full && isSentMark(c));
+    const runner = makeRunner(fake.client);
+    await waitFor(() => expect(fake.sent).toHaveLength(1));
+    await pause();
+
+    const item = await itemRepo.create({ barcode: "0044", name: "Butter", currentPrice: 3, unitType: "each" });
+    await lookups.fillByHand(lookup.id, item);
+    full = false;
+    runner.kick();
+    await pause();
+
+    expect((await lookups.getById(lookup.id))?.status).toBe("applied");
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("the second send, refused once: posted once, and marked sent again", async () => {
+    const lookup = await overdue();
+    const fake = fakeClient();
+    const once = times(1);
+    refuseLookupWrite((c) => isResentMark(c) && once());
+
+    makeRunner(fake.client, { resendAfterMs: 500, giveUpAfterMs: 60_000 });
+
+    await waitFor(async () => expect((await lookups.getById(lookup.id))?.resentAt).toBeGreaterThan(0));
+    await pause();
+    expect(fake.sent).toHaveLength(1);
+    expect((await lookups.getById(lookup.id))?.status).toBe("at-the-factory");
+  });
+
+  it("the second send, refused twice: posted once still, the mark is written at a later run and the answer fills the line", async () => {
+    const lookup = await overdue();
+    const fake = fakeClient();
+    let full = true;
+    const refused = refuseLookupWrite((c) => full && isResentMark(c));
+
+    const runner = makeRunner(fake.client, { resendAfterMs: 500, giveUpAfterMs: 60_000 });
+
+    await waitFor(() => expect(refused.mock.calls.filter((c) => isResentMark(c[1] as never)).length).toBeGreaterThanOrEqual(2));
+    await pause();
+    runner.kick();
+    await pause();
+    expect(fake.sent).toHaveLength(1);
+    expect((await lookups.getById(lookup.id))?.resentAt).toBeUndefined();
+    full = false;
+    runner.kick();
+
+    await waitFor(async () => expect((await lookups.getById(lookup.id))?.resentAt).toBeGreaterThan(0));
+    await answerFills(fake, lookup.id, "direct:tx1");
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("the second send's mark never taken: the line still says it did not come back, with no third send", async () => {
+    const lookup = await overdue();
+    const fake = fakeClient();
+    refuseLookupWrite(isResentMark);
+
+    makeRunner(fake.client, { resendAfterMs: 500, giveUpAfterMs: 80 });
+
+    await waitFor(async () => expect((await lookups.getById(lookup.id))?.notBack).toBe(true));
+    await pause();
+    expect(fake.sent).toHaveLength(1);
+  });
+
+  it("a real network error in the post still backs off and posts again", async () => {
+    const lookup = await queued();
+    const fake = fakeClient();
+    vi.mocked(fake.client.send).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const backingOff: boolean[] = [];
+
+    const runner = makeRunner(fake.client, {}, (r) => r.watchBackoff((b) => backingOff.push(b)));
+
+    await waitFor(async () => expect((await lookups.getById(lookup.id))?.status).toBe("at-the-factory"));
+    runner.watchBackoff(null);
+    expect(fake.client.send).toHaveBeenCalledTimes(2);
+    expect(backingOff).toContain(true);
+  });
+});
+
+describe("LookupRunner when the answer is refused by the phone", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Refuses the new item the answer makes while `refuses` says so, so applyAnswer throws. */
+  function refuseItem(refuses: () => boolean) {
+    const put = db.items.put.bind(db.items);
+    vi.spyOn(db.items, "put").mockImplementation((item) =>
+      refuses() ? Dexie.Promise.reject(new Error("QuotaExceededError")) : put(item),
+    );
+  }
+
+  async function atFactory(options: LookupRunnerOptions = {}) {
+    const trip = await startTrip();
+    const lookup = await queueLookup(trip.id);
+    const fake = fakeClient();
+    makeRunner(fake.client, options);
+    await waitFor(() => expect(fake.waiting.has("direct:tx1")).toBe(true));
+    const answer = () => fake.waiting.get("direct:tx1")!.resolve(answered("direct:tx1", goodAnswer));
+    return { lookup, fake, answer };
+  }
+
+  it("the line says in plain words that the answer came but could not be saved", async () => {
+    const { lookup, answer } = await atFactory();
+    refuseItem(() => true);
+
+    answer();
+
+    await waitFor(async () => expect((await lookups.getById(lookup.id))?.status).toBe("failed"));
+    const error = (await lookups.getById(lookup.id))?.error;
+    expect(error).toBe("The factory answered, but this phone could not save the answer.");
+    expect(error).not.toMatch(/Quota/);
+  });
+
+  it("with the failed mark refused too, nothing is left unhandled and the answer is applied at a later run", async () => {
+    const { lookup, fake, answer } = await atFactory();
+    const item = times(1);
+    refuseItem(item);
+    const mark = times(1);
+    refuseLookupWrite((c) => isFailedMark(c) && mark());
+
+    answer();
+
+    await waitFor(() => expect(fake.client.awaitAnswer).toHaveBeenCalledTimes(2));
+    expect((await lookups.getById(lookup.id))?.status).toBe("at-the-factory");
+    await waitFor(() => expect(fake.waiting.has("direct:tx1")).toBe(true));
+    answer();
+
+    await waitFor(async () => expect((await lookups.getById(lookup.id))?.status).toBe("applied"));
+    expect(fake.sent).toHaveLength(1);
+    expect(console.error).toHaveBeenCalled();
+  });
+
+  it("does not ask again in a tight loop while the phone goes on refusing", async () => {
+    const { fake, answer } = await atFactory({ backoffBaseMs: 60_000 });
+    refuseItem(() => true);
+    refuseLookupWrite(isFailedMark);
+
+    answer();
+    await new Promise((r) => setTimeout(r, 150));
+
+    expect(fake.client.awaitAnswer).toHaveBeenCalledTimes(1);
+  });
+});

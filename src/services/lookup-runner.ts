@@ -49,6 +49,15 @@ interface Waiter {
 }
 
 const DEFAULT_REASON = "The factory could not read this one.";
+const ANSWER_NOT_SAVED = "The factory answered, but this phone could not save the answer.";
+
+/** A post the factory took and the phone has not saved yet: only the saving is tried again, never the post. */
+interface OwedMark {
+  /** The status the lookup had when it was posted; one that has moved on since is left as it is. */
+  from: "waiting-to-send" | "at-the-factory";
+  postedAt: number;
+  write(): Promise<void>;
+}
 
 function isAbort(err: unknown): boolean {
   return (
@@ -100,6 +109,10 @@ async function requestOf(lookup: PendingLookup): Promise<LookupRequest> {
  * At each limit the backend is read first, and an answer already there fills the line: the line says
  * the answer did not come back only once the backend has been read and holds none (mw-31qug1.19).
  * The runner goes on listening for a lookup that did not come back, so a late answer still fills its line.
+ *
+ * A write the phone refuses after the post or the answer is tried again at a later run, never by posting
+ * again. What is owed is kept in memory only: an app closed before the mark is written posts once more
+ * (under the same request id).
  */
 export class LookupRunner {
   private readonly repo = new PendingLookupRepository();
@@ -122,6 +135,12 @@ export class LookupRunner {
   /** Lookups whose limit is being dealt with (sent again, or marked not come back): not waited on until that is done. */
   private readonly atLimit = new Set<string>();
   private backingOff = false;
+  /** Sends the phone has not saved, by lookup id. */
+  private readonly owed = new Map<string, OwedMark>();
+  /** Lookups whose failed mark was refused: left alone until the later run. */
+  private readonly resting = new Set<string>();
+  private laterTimer: ReturnType<typeof setTimeout> | null = null;
+  private refusals = 0;
   /** A late receipt match may be owed: one was refused, or none has been looked for since the app opened. */
   private matchOwed = true;
   private onBackoffChange: ((backingOff: boolean) => void) | null = null;
@@ -151,6 +170,9 @@ export class LookupRunner {
     this.subscription = null;
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = null;
+    if (this.laterTimer) clearTimeout(this.laterTimer);
+    this.laterTimer = null;
+    this.resting.clear();
     this.abortWaiters();
   }
 
@@ -197,8 +219,9 @@ export class LookupRunner {
   }
 
   private async pump(): Promise<void> {
-    // the match is a write on this phone only: it needs no client and no connection
+    // the match and the owed marks are writes on this phone only: they need no client and no connection
     if (this.matchOwed) await this.matchOwedReceipts();
+    for (const id of [...this.owed.keys()]) await this.writeMark(id);
 
     const client = this.client;
     if (!client || !this.online) {
@@ -226,7 +249,9 @@ export class LookupRunner {
 
     if (Date.now() >= this.retryAt) {
       for (const lookup of lookups) {
-        if (lookup.status !== "waiting-to-send") continue;
+        if (lookup.status !== "waiting-to-send" || this.resting.has(lookup.id)) continue;
+        // posted already: only its mark is owed
+        if (this.owed.get(lookup.id)?.from === "waiting-to-send") continue;
         if (this.stopped || this.client !== client || !this.online) return;
         if (!(await this.send(client, lookup))) break;
       }
@@ -235,7 +260,7 @@ export class LookupRunner {
     if (this.visible && !this.stopped && Date.now() >= this.retryAt) {
       for (const lookup of lookups) {
         if (lookup.status !== "at-the-factory" || !lookup.gristTxid) continue;
-        if (this.waiters.has(lookup.id) || this.atLimit.has(lookup.id)) continue;
+        if (this.waiters.has(lookup.id) || this.atLimit.has(lookup.id) || this.resting.has(lookup.id)) continue;
         this.wait(client, lookup);
       }
     }
@@ -247,13 +272,23 @@ export class LookupRunner {
       // the list is a moment old: a lookup discarded or changed since is not sent
       if ((await this.repo.getById(lookup.id))?.status !== "waiting-to-send") return true;
       const txid = await client.send(await requestOf(lookup));
-      await this.repo.markSent(lookup.id, txid);
+      const postedAt = Date.now();
+      // from here on the factory has it: a refused write is no reason to post it again
+      await this.keepMark(lookup.id, {
+        from: "waiting-to-send",
+        postedAt,
+        write: async () => {
+          await this.repo.markSent(lookup.id, txid);
+          // the wait for the answer is counted from the post, however late the mark is written
+          await db.pendingLookups.update(lookup.id, { sentAt: postedAt });
+        },
+      });
       this.failures = 0;
       this.setBackingOff(false);
       return true;
     } catch (err) {
       if (err instanceof GristInputError || door.isPermanentRefusal(err)) {
-        await this.repo.markFailed(lookup.id, err.message || DEFAULT_REASON);
+        await this.fail(lookup.id, err.message || DEFAULT_REASON);
         return true;
       }
       // a network error, or a door that is not open after all: the lookup stays waiting
@@ -262,11 +297,68 @@ export class LookupRunner {
     }
   }
 
+  /** Writes the mark of a send just posted, once more if it is refused; refused again, it stays owed. */
+  private async keepMark(id: string, mark: OwedMark): Promise<void> {
+    this.owed.set(id, mark);
+    await this.writeMark(id, 2);
+  }
+
+  /** Tries an owed mark; a lookup filled or failed meanwhile is left alone, one discarded is kept for Undo. */
+  private async writeMark(id: string, tries = 1): Promise<void> {
+    const mark = this.owed.get(id);
+    if (!mark) return;
+    for (let left = tries; left > 0; left--) {
+      try {
+        const gone = await db.transaction("rw", db.pendingLookups, async () => {
+          const row = await db.pendingLookups.get(id);
+          if (row?.status === mark.from) await mark.write();
+          return !row;
+        });
+        if (!gone && this.owed.get(id) === mark) this.owed.delete(id);
+        this.settleRefusals();
+        return;
+      } catch (err) {
+        console.error("Failed to mark a lookup as sent:", err);
+      }
+    }
+    this.laterRun();
+  }
+
+  /** Marks the lookup failed; a phone that refuses that too leaves it as it is until a later run. */
+  private async fail(id: string, reason: string): Promise<void> {
+    try {
+      await this.repo.markFailed(id, reason);
+      this.settleRefusals();
+    } catch (err) {
+      console.error("Failed to mark a lookup as failed:", err);
+      this.resting.add(id);
+      this.laterRun();
+    }
+  }
+
+  /** Asks for a run after a refused write, waiting longer each time, so it is never a tight loop. */
+  private laterRun(): void {
+    if (this.stopped || this.laterTimer) return;
+    const delay = Math.min(this.backoffBaseMs * 2 ** this.refusals++, this.backoffMaxMs);
+    this.laterTimer = setTimeout(() => {
+      this.laterTimer = null;
+      this.resting.clear();
+      this.kick();
+    }, delay);
+  }
+
+  private settleRefusals(): void {
+    if (this.owed.size === 0 && this.resting.size === 0) this.refusals = 0;
+  }
+
   private wait(client: LookupClient, lookup: PendingLookup): void {
     const { id } = lookup;
     const txid = lookup.gristTxid!;
     const controller = new AbortController();
-    const due = lookup.resentAt !== undefined ? notBackAt(lookup, this.limits) : resendDueAt(lookup, this.limits);
+    // a second send not yet saved counts as made
+    const owed = this.owed.get(id);
+    const timed = owed?.from === "at-the-factory" ? { ...lookup, resentAt: owed.postedAt } : lookup;
+    const due = timed.resentAt !== undefined ? notBackAt(timed, this.limits) : resendDueAt(timed, this.limits);
     const limit = lookup.notBack
       ? null
       : setTimeout(() => void this.pastLimit(client, id), Math.max(0, due - Date.now()));
@@ -316,7 +408,7 @@ export class LookupRunner {
         await this.settle(id, found);
         return;
       }
-      if (lookup.resentAt) {
+      if (lookup.resentAt || this.owed.get(id)?.from === "at-the-factory") {
         await this.repo.markNotBack(id);
         return;
       }
@@ -324,10 +416,14 @@ export class LookupRunner {
       // says so at once instead of waiting a second limit it has already had
       const over = Date.now() >= notBackAt(lookup, this.limits);
       const txid = await client.send(await requestOf(lookup));
-      await this.repo.markResent(id, txid, over);
+      await this.keepMark(id, {
+        from: "at-the-factory",
+        postedAt: Date.now(),
+        write: () => this.repo.markResent(id, txid, over),
+      });
     } catch (err) {
       if (err instanceof GristInputError || door.isPermanentRefusal(err)) {
-        await this.repo.markFailed(id, err.message || DEFAULT_REASON);
+        await this.fail(id, err.message || DEFAULT_REASON);
       } else {
         this.backOff();
       }
@@ -374,23 +470,15 @@ export class LookupRunner {
   }
 
   private async settle(id: string, record: GristAnswer): Promise<void> {
+    if (record.status !== "answered") return this.fail(id, record.reason?.trim() || DEFAULT_REASON);
+    const parsed = parseItemAnswer(record.answer);
+    if (!parsed.ok) return this.fail(id, parsed.error);
     try {
-      if (record.status !== "answered") {
-        await this.repo.markFailed(id, record.reason?.trim() || DEFAULT_REASON);
-        return;
-      }
-      const parsed = parseItemAnswer(record.answer);
-      if (!parsed.ok) {
-        await this.repo.markFailed(id, parsed.error);
-        return;
-      }
       await this.repo.applyAnswer(id, parsed.answer);
+      this.settleRefusals();
     } catch (err) {
-      await this.repo.markFailed(
-        id,
-        err instanceof Error && err.message ? err.message : DEFAULT_REASON,
-      );
-      return;
+      console.error("Failed to save the answer to a lookup:", err);
+      return this.fail(id, ANSWER_NOT_SAVED);
     }
     await this.matchLateReceipt(id);
   }
