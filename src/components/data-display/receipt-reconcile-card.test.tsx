@@ -256,6 +256,7 @@ describe("Check against the receipt: lines still at the factory", () => {
 
 describe("Check against the receipt: a refused Send again", () => {
   const COULD_NOT = "The receipt could not be sent. Please try again.";
+  const NOT_SAVED = "Not saved. Please try again.";
 
   beforeEach(async () => {
     await Promise.all(db.tables.map((table) => table.clear()));
@@ -318,11 +319,13 @@ describe("Check against the receipt: a refused Send again", () => {
 
     await user.click(await screen.findByRole("button", { name: "Send again" }));
 
-    expect(await screen.findByText(COULD_NOT)).toBeInTheDocument();
+    // nothing was being sent: it is the phone's save that failed (mw-mr4xgrw.192)
+    expect(await screen.findByText(NOT_SAVED)).toBeInTheDocument();
+    expect(screen.queryByText(COULD_NOT)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send again" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Send again" }));
     expect(await screen.findByText("Photograph the receipt again, then send it.")).toBeInTheDocument();
-    expect(screen.queryByText(COULD_NOT)).not.toBeInTheDocument();
+    expect(screen.queryByText(NOT_SAVED)).not.toBeInTheDocument();
   });
 
   it("send again is refused when the send throws: says so, and can be tapped again", async () => {

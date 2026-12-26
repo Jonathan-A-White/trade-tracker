@@ -1,6 +1,7 @@
 import { Blob } from "node:buffer";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import Dexie from "dexie";
 import { MemoryRouter } from "react-router";
 import type { GristAnswer, Photo } from "@/factory/mill";
 import EndTripPage from "./end-trip-page";
@@ -634,6 +635,40 @@ describe("End Trip: Photograph receipt", () => {
     await renderPage();
     expect(await screen.findByRole("alert")).toHaveTextContent("The photo is too dark.");
     expect(screen.queryByText(/Waiting for the factory/)).not.toBeInTheDocument();
+  });
+
+  it("when the clear is refused, says the phone did not save it and keeps Send again, which then asks for the photos", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { trip } = await seedTrip();
+    // sent before the app was opened again, so no photos are kept
+    await db.trips.update(trip.id, {
+      receiptPending: {
+        txid: "direct:tx1",
+        sentAt: Date.now(),
+        request: { store: "Trader Joe's", lines: [] } as unknown as ReceiptReconcileRequest,
+        error: "The photo is too dark.",
+      },
+    });
+    const { client, sent } = fakeClient(() => answered(receipt([], null)));
+    factory.client = client;
+    const user = userEvent.setup();
+    await renderPage();
+    const again = await screen.findByRole("button", { name: "Send again" });
+    vi.spyOn(db.trips, "update").mockImplementationOnce(() => Dexie.Promise.reject(new Error("QuotaExceededError")));
+
+    await user.click(again);
+
+    expect(await screen.findByText("Not saved. Please try again.")).toBeInTheDocument();
+    expect(screen.queryByText(/could not be sent/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Photograph the receipt again, then send it.")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Send again" }));
+
+    expect(await screen.findByText("Photograph the receipt again, then send it.")).toBeInTheDocument();
+    expect(screen.queryByText("Not saved. Please try again.")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Send again" })).not.toBeInTheDocument());
+    expect(sent).toHaveLength(0);
+    vi.restoreAllMocks();
   });
 
   it("offers no photo while the factory is not licensed", async () => {

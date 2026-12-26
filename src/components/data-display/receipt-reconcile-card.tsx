@@ -9,6 +9,7 @@ import { formatCurrency } from "@/core/pricing";
 import { doorWords } from "@/factory/door-words";
 import { receiptHoldText, useReceiptHold } from "@/factory/send-hold";
 import { useReceiptClient } from "@/hooks/use-receipt-client";
+import { SAVE_FAILED, useSayIfLeft } from "@/hooks/use-save";
 import { RECEIPT_STILL, stillFromFile } from "@/scanner/capture-still";
 import {
   RECEIPT_TIMEOUT_MS,
@@ -58,6 +59,7 @@ function describeChange(change: ReceiptChange): string {
 export function ReceiptReconcileCard({ tripId, onTotal }: ReceiptReconcileCardProps) {
   const { ready, door, licence, unlock, getClient } = useReceiptClient();
   const hold = useReceiptHold();
+  const sayIfLeft = useSayIfLeft();
   const [photos, setPhotos] = useState<Blob[]>([]);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [sending, setSending] = useState(false);
@@ -180,14 +182,21 @@ export function ReceiptReconcileCard({ tripId, onTotal }: ReceiptReconcileCardPr
    */
   async function handleSendAgain() {
     setError(null);
-    try {
-      const photosKept = lastSentReceiptPhotos(tripId);
-      if (photosKept.length > 0) {
-        await send(photosKept);
-      } else {
-        await clearReceiptPending(tripId);
+    const photosKept = lastSentReceiptPhotos(tripId);
+    if (photosKept.length === 0) {
+      // nothing is sent here: a refusal is the phone's, and is said as a save that failed
+      const clear = () => clearReceiptPending(tripId);
+      try {
+        await clear();
         setNotice("Photograph the receipt again, then send it.");
+      } catch (err) {
+        console.error("Failed to clear the old receipt wait:", err);
+        if (!sayIfLeft(err, "The old receipt wait was not cleared.", clear)) setError(SAVE_FAILED);
       }
+      return;
+    }
+    try {
+      await send(photosKept);
     } catch (err) {
       console.error("Failed to send the receipt:", err);
       setError("The receipt could not be sent. Please try again.");
