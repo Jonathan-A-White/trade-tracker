@@ -44,6 +44,7 @@ import {
   recordSorted,
   sortedToday,
   isTemporaryHold,
+  nameSorted,
   temporaryHolds,
   waitingCharges,
   type SortedRecord,
@@ -431,10 +432,16 @@ export function useFamilyFeed(): FamilyFeed {
     return parseUnsaved(unsavedRaw).filter((u): u is UnsavedWrite => u.input !== null && (u.reason !== "" || !hands.holds.has(u.charge.alert.id)));
   }, [unsavedRaw, inHand, hands]);
 
-  const meRef = useRef({ book, me, other });
+  // the cards answer after the first draw: until then `other` is null because nothing is read, not because they do not say
+  const cardsRead = cards !== undefined;
+  const meRef = useRef({ me, other, cardsRead });
   useEffect(() => {
-    meRef.current = { book, me, other };
+    meRef.current = { me, other, cardsRead };
   });
+  // what a read found gone before then, in this run or an earlier one, is named now
+  useEffect(() => {
+    if (cardsRead) nameSorted(other);
+  }, [cardsRead, other, records]);
   // a charge gone from the feed that this phone did not sort, and may not have taken, was claimed by another phone
   const onGone = useCallback(
     (missing: FamilyAlert[]) => {
@@ -453,12 +460,13 @@ export function useFamilyFeed(): FamilyFeed {
         else forgetUnsaved(charge.alert.id);
       }
       const by = meRef.current.other ?? "Another phone";
+      const standIn: Pick<SortedRecord, "unnamed"> = meRef.current.cardsRead ? {} : { unnamed: true };
       recordSorted(
         gone.flatMap((alert) => {
           const amount = parseAmount(alert.amount);
           const at = alert.when ? Date.parse(alert.when) : now;
           if (alert.kind !== "charge" || isTemporaryHold(alert) || amount === null || mine.has(alert.id) || now - at > SWEEP_MS) return [];
-          return [{ id: alert.id, amount, merchant: alert.merchant ?? "A charge", by, at: now, ...twinFacts(alert) }];
+          return [{ id: alert.id, amount, merchant: alert.merchant ?? "A charge", by, at: now, ...standIn, ...twinFacts(alert) }];
         }),
       );
     },

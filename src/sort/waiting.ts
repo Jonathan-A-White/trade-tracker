@@ -50,6 +50,8 @@ export interface SortedRecord {
   last4?: string;
   /** when the charge happened as the alert said (epoch ms), when it said */
   happened?: number;
+  /** `by` stands in: the record was made before the family's cards were read, and is named when they are (nameSorted) */
+  unnamed?: true;
 }
 
 /** Two catches on the same card with the same merchant and amount this close are taken for one charge shown twice. The window is the Governor's to confirm. */
@@ -355,6 +357,15 @@ export function recordSorted(records: readonly SortedRecord[]): void {
   const added = records.filter((r) => !known.has(r.id));
   if (added.length === 0) return;
   storage()?.setItem(SORTED_KEY, JSON.stringify([...kept, ...added]));
+  changed();
+}
+
+/** Names the records made before the family's cards were read; `by` null (the cards do not say who) leaves their stand-in. */
+export function nameSorted(by: string | null): void {
+  const kept = readSorted();
+  if (!kept.some((r) => r.unnamed)) return;
+  const named = kept.map(({ unnamed, ...record }) => (unnamed && by !== null ? { ...record, by } : record));
+  storage()?.setItem(SORTED_KEY, JSON.stringify(named));
   changed();
 }
 

@@ -26,7 +26,7 @@ import type { ReceiptReconcileAnswer } from "@/contracts/types";
 import { LEARNED_KEY, readHistory, recordCharge, type SortChargeAnswer, type SortChargeAsk } from "./suggest";
 import { KEPT_FEED_KEY, PENDING_CLAIMS_KEY, TAKE_TIMEOUT_MS } from "./useAlerts";
 import { cardBook } from "@/family/cards";
-import { chargeDate, handOff, waitingCharges } from "./waiting";
+import { SORTED_KEY, chargeDate, handOff, waitingCharges } from "./waiting";
 import { UNSAVED_KEY } from "./unsaved";
 
 vi.mock("@/scanner/capture-still", async (importOriginal) => ({
@@ -2697,6 +2697,76 @@ describe("the Sort sheet: a write that fails after the take is said where he is 
     expect(within(await sortedToday()).getByText("Sarah")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  describe("a feed read before cards load (mw-mr4xgrw.151)", () => {
+    /** The phone's read of the family's cards answers only when the test says so (load). Call before renderPhone. */
+    const heldCards = () => {
+      const real = FamilyRepository.prototype.listCards;
+      let load: () => void = () => {};
+      const loaded = new Promise<void>((resolve) => (load = resolve));
+      clockSpies.push(
+        vi.spyOn(FamilyRepository.prototype, "listCards").mockImplementation(async function (this: FamilyRepository) {
+          await loaded;
+          return real.call(this);
+        }),
+      );
+      return { load: () => act(async () => load()) };
+    };
+    const records = () => JSON.parse(localStorage.getItem(SORTED_KEY) ?? "[]") as { id: string; by: string }[];
+    /** A charge this phone has seen waiting, claimed by the other phone while the app was closed. */
+    const claimedWhileClosed = async () => {
+      const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: JUST_NOW });
+      const phone = renderPhone();
+      expect(await screen.findByRole("heading", { name: "Waiting · 1" })).toBeInTheDocument();
+      phone.unmount();
+      await otherClaims(alert.id);
+      return alert;
+    };
+    /** the app is open again and its read of the feed has found the charge gone, the cards still not read */
+    const openedAndRead = async () => {
+      const phone = renderPhone();
+      await waitFor(() => expect(localStorage.getItem(KEPT_FEED_KEY)).toBe("[]"));
+      await settle();
+      return phone;
+    };
+
+    it("read before cards load: once they load, Sorted today and the record kept name the other person, once", async () => {
+      const alert = await claimedWhileClosed();
+      const cards = heldCards();
+      await openedAndRead();
+      expect(records()).toHaveLength(1);
+      await cards.load();
+
+      const sorted = await sortedToday();
+      expect(await within(sorted).findByText("Sarah")).toBeInTheDocument();
+      expect(within(sorted).getAllByRole("listitem")).toHaveLength(1);
+      expect(records()).toEqual([expect.objectContaining({ id: alert.id, by: "Sarah" })]);
+    });
+
+    it("read before cards load and the app closed again: the next open names the other person", async () => {
+      const alert = await claimedWhileClosed();
+      heldCards();
+      const phone = await openedAndRead();
+      phone.unmount();
+      clockSpies.splice(0).forEach((spy) => spy.mockRestore());
+      renderPhone();
+
+      expect(await within(await sortedToday()).findByText("Sarah")).toBeInTheDocument();
+      expect(records()).toEqual([expect.objectContaining({ id: alert.id, by: "Sarah" })]);
+    });
+
+    it("read before cards load which do not say who the other person is: the line says Another phone", async () => {
+      await new FamilyRepository().addCard({ lastFour: "9012", owner: "Sam" });
+      const alert = await claimedWhileClosed();
+      const cards = heldCards();
+      await openedAndRead();
+      await cards.load();
+      await settle();
+
+      expect(within(await sortedToday()).getByText("Another phone")).toBeInTheDocument();
+      expect(records()).toEqual([expect.objectContaining({ id: alert.id, by: "Another phone" })]);
+    });
   });
 
   it("an answer after the deadline that says another phone had it first still names them (mw-mr4xgrw.104)", async () => {
