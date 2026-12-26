@@ -137,7 +137,7 @@ export class LookupRunner {
   private backingOff = false;
   /** Sends the phone has not saved, by lookup id. */
   private readonly owed = new Map<string, OwedMark>();
-  /** Lookups whose failed mark was refused: left alone until the later run. */
+  /** Lookups the phone's store refused (a failed mark, or anything at a limit): left alone until the later run. */
   private readonly resting = new Set<string>();
   private laterTimer: ReturnType<typeof setTimeout> | null = null;
   private refusals = 0;
@@ -268,10 +268,13 @@ export class LookupRunner {
 
   /** Sends one lookup; false when the queue should stop for now (a network error, backing off). */
   private async send(client: LookupClient, lookup: PendingLookup): Promise<boolean> {
+    let posting = false;
     try {
       // the list is a moment old: a lookup discarded or changed since is not sent
       if ((await this.repo.getById(lookup.id))?.status !== "waiting-to-send") return true;
-      const txid = await client.send(await requestOf(lookup));
+      const request = await requestOf(lookup);
+      posting = true;
+      const txid = await client.send(request);
       const postedAt = Date.now();
       // from here on the factory has it: a refused write is no reason to post it again
       await this.keepMark(lookup.id, {
@@ -289,6 +292,12 @@ export class LookupRunner {
     } catch (err) {
       if (err instanceof GristInputError || door.isPermanentRefusal(err)) {
         await this.fail(lookup.id, err.message || DEFAULT_REASON);
+        return true;
+      }
+      if (!posting) {
+        // this phone's own store, before anything went out: the others are still sent
+        console.error("Failed to read a lookup to send it:", err);
+        this.rest(lookup.id);
         return true;
       }
       // a network error, or a door that is not open after all: the lookup stays waiting
@@ -331,9 +340,14 @@ export class LookupRunner {
       this.settleRefusals();
     } catch (err) {
       console.error("Failed to mark a lookup as failed:", err);
-      this.resting.add(id);
-      this.laterRun();
+      this.rest(id);
     }
+  }
+
+  /** Leaves a lookup the phone's store refused alone until a later run; the others go on. */
+  private rest(id: string): void {
+    this.resting.add(id);
+    this.laterRun();
   }
 
   /** Asks for a run after a refused write, waiting longer each time, so it is never a tight loop. */
@@ -391,6 +405,8 @@ export class LookupRunner {
   private async pastLimit(client: LookupClient, id: string): Promise<void> {
     this.dropWaiter(id);
     this.atLimit.add(id);
+    // only a refused post holds the queue: anything else thrown here is this phone's own store
+    let posting = false;
     try {
       const lookup = await this.repo.getById(id);
       if (this.stopped || this.client !== client) return;
@@ -410,12 +426,15 @@ export class LookupRunner {
       }
       if (lookup.resentAt || this.owed.get(id)?.from === "at-the-factory") {
         await this.repo.markNotBack(id);
+        this.settleRefusals();
         return;
       }
       // found past both limits (the app was closed while they ran out): one last send, and the line
       // says so at once instead of waiting a second limit it has already had
       const over = Date.now() >= notBackAt(lookup, this.limits);
-      const txid = await client.send(await requestOf(lookup));
+      const request = await requestOf(lookup);
+      posting = true;
+      const txid = await client.send(request);
       await this.keepMark(id, {
         from: "at-the-factory",
         postedAt: Date.now(),
@@ -424,8 +443,11 @@ export class LookupRunner {
     } catch (err) {
       if (err instanceof GristInputError || door.isPermanentRefusal(err)) {
         await this.fail(id, err.message || DEFAULT_REASON);
-      } else {
+      } else if (posting) {
         this.backOff();
+      } else {
+        console.error("Failed to deal with a lookup past its limit:", err);
+        this.rest(id);
       }
     } finally {
       this.atLimit.delete(id);

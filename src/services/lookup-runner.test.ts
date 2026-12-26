@@ -890,6 +890,120 @@ describe("LookupRunner a lookup the factory never answers", () => {
     await waitFor(async () => expect((await lookups.getById(lookup.id))?.status).toBe("failed"));
     expect((await lookups.getById(lookup.id))?.error).toBe("The backend refused the grist.");
   });
+
+  describe("a refused not-back mark does not back off the queue", () => {
+    beforeEach(() => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    const isNotBackMark = (changes: Record<string, unknown>) => changes.notBack === true && !("resentAt" in changes);
+
+    /** Sent twice, long ago, and never answered: the runner reads the backend and marks it at once. */
+    async function pastBothLimits() {
+      const trip = await startTrip();
+      const lookup = await queueLookup(trip.id);
+      await seedSent(lookup.id, { sentAt: Date.now() - 60 * 60_000, resentAt: Date.now() - 30 * 60_000 });
+      return { trip, lookup };
+    }
+
+    function watched(client: LookupClient, options: LookupRunnerOptions) {
+      const backingOff: boolean[] = [];
+      const runner = makeRunner(client, options, (r) => r.watchBackoff((b) => backingOff.push(b)));
+      return { runner, backingOff };
+    }
+
+    it("refused once: another lookup is sent at once, and the line reads not come back at the later run", async () => {
+      const { trip, lookup } = await pastBothLimits();
+      const fake = fakeBackendClient();
+      const once = times(1);
+      const refused = refuseLookupWrite((c) => isNotBackMark(c) && once());
+
+      const { backingOff } = watched(fake.client, { ...LONG, backoffBaseMs: 2_000 });
+      await waitFor(() => expect(refused.mock.calls.some((c) => isNotBackMark(c[1] as never))).toBe(true));
+      const other = await queueLookup(trip.id, "0055");
+
+      await waitFor(() => expect(fake.sent.map((r) => r.clientId)).toEqual([other.id]));
+      await waitFor(async () => expect((await lookups.getById(lookup.id))?.notBack).toBe(true), { timeout: 4_000 });
+      expect(backingOff).not.toContain(true);
+    });
+
+    it("refused again and again: the tries are spaced, never a tight loop", async () => {
+      const { lookup } = await pastBothLimits();
+      const fake = fakeBackendClient();
+      const tries: number[] = [];
+      refuseLookupWrite((c) => {
+        if (!isNotBackMark(c)) return false;
+        tries.push(Date.now());
+        return true;
+      });
+
+      const { backingOff } = watched(fake.client, { ...LONG, backoffBaseMs: 40 });
+
+      await waitFor(() => expect(tries.length).toBeGreaterThanOrEqual(4), { timeout: 4_000 });
+      // a timer never fires sooner than asked, bar the clock's own rounding; a slow host only widens the gaps
+      expect(tries[1] - tries[0]).toBeGreaterThanOrEqual(35);
+      expect(tries[2] - tries[1]).toBeGreaterThanOrEqual(75);
+      expect(tries[3] - tries[2]).toBeGreaterThanOrEqual(155);
+      expect((await lookups.getById(lookup.id))?.notBack).toBeUndefined();
+      expect(backingOff).not.toContain(true);
+    });
+
+    it("a refused read of the phone's store there rests the lookup too", async () => {
+      const { lookup } = await pastBothLimits();
+      const fake = fakeBackendClient();
+      vi.spyOn(PendingLookupRepository.prototype, "getById").mockImplementationOnce(() =>
+        Promise.reject(new Error("UnknownError")),
+      );
+
+      const { backingOff } = watched(fake.client, LONG);
+
+      await waitFor(async () => expect((await lookups.getById(lookup.id))?.notBack).toBe(true));
+      expect(backingOff).not.toContain(true);
+    });
+
+    it("a refused read before a first send rests that lookup alone: the next one is sent first", async () => {
+      const trip = await startTrip();
+      const first = await queueLookup(trip.id, "111");
+      await new Promise((r) => setTimeout(r, 5));
+      const second = await queueLookup(trip.id, "222");
+      const fake = fakeClient();
+      vi.spyOn(PendingLookupRepository.prototype, "getById").mockImplementationOnce(() =>
+        Promise.reject(new Error("UnknownError")),
+      );
+
+      const { backingOff } = watched(fake.client, { backoffBaseMs: 200 });
+
+      await waitFor(() => expect(fake.sent.map((r) => r.clientId)).toEqual([second.id, first.id]));
+      expect(backingOff).not.toContain(true);
+    });
+
+    it("a backend read that fails there backs off", async () => {
+      const { lookup } = await pastBothLimits();
+      const fake = fakeBackendClient();
+      vi.mocked(fake.client.findAnswer).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+      const { backingOff } = watched(fake.client, LONG);
+
+      await waitFor(async () => expect((await lookups.getById(lookup.id))?.notBack).toBe(true));
+      expect(backingOff).toContain(true);
+    });
+
+    it("a second send the network refuses there still backs off", async () => {
+      const trip = await startTrip();
+      const lookup = await queueLookup(trip.id);
+      await seedSent(lookup.id, LATE);
+      const fake = fakeBackendClient();
+      vi.mocked(fake.client.send).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+
+      const { backingOff } = watched(fake.client, RESEND_ONLY);
+
+      await waitFor(async () => expect((await lookups.getById(lookup.id))?.resentAt).toBeGreaterThan(0));
+      expect(backingOff).toContain(true);
+    });
+  });
 });
 
 describe("LookupRunner a lookup that lands after the receipt's answer", () => {
