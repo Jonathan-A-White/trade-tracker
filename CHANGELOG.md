@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.206
+_2026-12-26_
+- Fixed: after you reopen the app, a charge the other person sorted is listed under their name instead of "Another phone".
+
 ## 0.1.205
 _2026-12-26_
 - Fixed: when your phone cannot save something, Trade Tracker no longer treats it as a failed send or holds up your other lookups.
