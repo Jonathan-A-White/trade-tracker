@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.205
+_2026-12-26_
+- Fixed: when your phone cannot save something, Trade Tracker no longer treats it as a failed send or holds up your other lookups.
+
 ## 0.1.204
 _2026-12-26_
 - Fixed: when the factory, the licence check or your phone stays silent, the app now gives up and carries on instead of waiting for ever.
