@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.207
+_2026-12-26_
+- Fixed: importing a trip no longer records $0.00 as a price you paid, Undo also removes a category the import filled in, and exporting an old imported trip gives its real date.
+
 ## 0.1.206
 _2026-12-26_
 - Fixed: after you reopen the app, a charge the other person sorted is listed under their name instead of "Another phone".
