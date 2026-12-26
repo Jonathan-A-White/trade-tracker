@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.203
+_2026-12-26_
+- Fixed: Undo after Import from AI now puts your items' prices and barcodes back, a price of $0.00 no longer replaces a known price, and trips imported long ago are no longer priced as of the day you imported them.
+
 ## 0.1.202
 _2026-12-26_
 - Fixed: when your phone cannot save something, the app no longer sends the same item to the factory again, and it says plainly that the answer came but could not be saved.
