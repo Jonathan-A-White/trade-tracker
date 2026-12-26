@@ -121,6 +121,23 @@ describe("exportTripForAI", () => {
     expect(data.example.items[0].barcode).toBeNull();
   });
 
+  /** The end the export gives for a trip stored with these instants. */
+  async function exportedEnd(times: Pick<Trip, "startedAt" | "endedAt" | "createdAt">) {
+    const store = makeStore();
+    const trip = makeTrip(store.id, times);
+    await db.stores.put(store);
+    await db.trips.put(trip);
+    return JSON.parse(await exportTripForAI(trip.id)).example.trip.endedAt;
+  }
+
+  it("gives an old imported trip, its end stored as the import's own instant, its start as its end", async () => {
+    expect(await exportedEnd({ startedAt: 1000, endedAt: 9000, createdAt: 9000 })).toBe(1000);
+  });
+
+  it("keeps any other end", async () => {
+    expect(await exportedEnd({ startedAt: 1000, endedAt: 5000, createdAt: 9000 })).toBe(5000);
+  });
+
   it("includes per-item bottleDeposit and taxable flag", async () => {
     const store = makeStore({ name: "Stop & Shop", state: "CT" });
     const soda = makeItem({ name: "Seltzer 12-pack" });
@@ -612,5 +629,24 @@ describe("an imported trip is priced at its own date", () => {
 
     await reimportTripFromAI(tripId, file("2025-07-01T10:30:00Z", 0));
     expect((await db.items.get(item.id))?.currentPrice).toBe(4.99);
+  });
+
+  it("an import writes no history entry for a line at price 0, and keeps the line", async () => {
+    await paidInJune();
+
+    const { tripId } = await importTripFromAI(file("2025-07-01T10:30:00Z", 0));
+
+    expect((await db.priceHistory.toArray()).map((e) => e.id)).toEqual(["june"]);
+    expect((await db.tripItems.where("tripId").equals(tripId).toArray()).map((l) => l.price)).toEqual([0]);
+  });
+
+  it("an import again writes no history entry for a line now at price 0, and keeps the line", async () => {
+    await paidInJune();
+    const { tripId } = await importTripFromAI(file("2025-07-01T10:30:00Z", 5.49));
+
+    await reimportTripFromAI(tripId, file("2025-07-01T10:30:00Z", 0));
+
+    expect((await db.priceHistory.toArray()).map((e) => e.id)).toEqual(["june"]);
+    expect((await db.tripItems.where("tripId").equals(tripId).toArray()).map((l) => l.price)).toEqual([0]);
   });
 });
