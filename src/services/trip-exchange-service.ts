@@ -10,7 +10,7 @@ import type {
 } from "@/contracts/types";
 import { calculateLineTotal } from "@/core/pricing";
 import { countsTowardTotal } from "@/core/trip-totals";
-import { datePaid, isPrice } from "@/db/repositories/price-history-repository";
+import { datePaid, isPrice, tripEndedAt } from "@/db/repositories/price-history-repository";
 
 // --- Export types ---
 
@@ -223,7 +223,7 @@ export async function exportTripForAI(tripId: string): Promise<string> {
       },
       trip: {
         startedAt: trip.startedAt,
-        endedAt: trip.endedAt,
+        endedAt: tripEndedAt(trip),
         actualTotal: trip.actualTotal,
         budget: trip.budget,
         note: trip.note,
@@ -535,8 +535,8 @@ export async function snapshotTrip(tripId: string): Promise<TripSnapshot> {
 }
 
 /**
- * Gives an item its price and barcode from before the import, each only where the item still has what
- * the import wrote: one given since stays. Items the import created are not in the list and stay.
+ * Gives an item its price, barcode and category from before the import, each only where the item still
+ * has what the import wrote: one given since stays. Items the import created are not in the list and stay.
  */
 async function restoreItem({ before, wrote }: ItemChange): Promise<void> {
   const item = await db.items.get(before.id);
@@ -548,6 +548,7 @@ async function restoreItem({ before, wrote }: ItemChange): Promise<void> {
     // an edit since (a new name, say) keeps its own time
     ...(samePrice && item.updatedAt === wrote.updatedAt ? { updatedAt: before.updatedAt } : {}),
     ...(item.barcode === wrote.barcode ? { barcode: before.barcode } : {}),
+    ...(item.category === wrote.category ? { category: before.category } : {}),
   });
 }
 
@@ -669,14 +670,16 @@ export async function reimportTripFromAI(
         }
         tripItemRecords.push(record);
 
-        priceHistoryRecords.push({
-          id: crypto.randomUUID(),
-          itemId,
-          storeId: existingTrip.storeId,
-          tripItemId,
-          price: importTripItem.price,
-          recordedAt: (await datePaid(itemId, existingTrip, now)).paidAt,
-        });
+        if (isPrice(importTripItem.price)) {
+          priceHistoryRecords.push({
+            id: crypto.randomUUID(),
+            itemId,
+            storeId: existingTrip.storeId,
+            tripItemId,
+            price: importTripItem.price,
+            recordedAt: (await datePaid(itemId, existingTrip, now)).paidAt,
+          });
+        }
       }
 
       // Update trip
@@ -802,14 +805,16 @@ export async function importTripFromAI(jsonString: string): Promise<TripImportRe
         }
         tripItemRecords.push(record);
 
-        priceHistoryRecords.push({
-          id: crypto.randomUUID(),
-          itemId,
-          storeId,
-          tripItemId,
-          price: importTripItem.price,
-          recordedAt: (await datePaid(itemId, { status: "completed", endedAt }, now)).paidAt,
-        });
+        if (isPrice(importTripItem.price)) {
+          priceHistoryRecords.push({
+            id: crypto.randomUUID(),
+            itemId,
+            storeId,
+            tripItemId,
+            price: importTripItem.price,
+            recordedAt: (await datePaid(itemId, { status: "completed", endedAt }, now)).paidAt,
+          });
+        }
       }
 
       // Create trip

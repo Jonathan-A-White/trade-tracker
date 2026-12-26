@@ -186,13 +186,14 @@ describe("Trip detail: Undo after Import from AI puts the matched items back", (
   });
 
   // Milk is matched by its barcode and priced anew; Butter by name and price, its made-up barcode replaced
+  // and its missing category filled in
   const matchingFile = JSON.stringify({
     type: "trip-import",
     store: { name: "Trader Joe's" },
     trip: { startedAt: Date.now() },
     items: [
       { name: "Milk", barcode: "0001", currentPrice: 5.5, unitType: "each" },
-      { name: "Butter", barcode: "0077", currentPrice: 2.5, unitType: "each" },
+      { name: "Butter", barcode: "0077", currentPrice: 2.5, unitType: "each", category: "dairy" },
     ],
     tripItems: [
       { itemIndex: 0, price: 5.5, quantity: 1, onSale: false },
@@ -214,7 +215,7 @@ describe("Trip detail: Undo after Import from AI puts the matched items back", (
     await user.click(await screen.findByRole("button", { name: "Replace" }));
     await screen.findByText(/Trip reimported!/);
     expect((await db.items.get(milk.id))?.currentPrice).toBe(5.5);
-    expect((await db.items.get(butter.id))?.barcode).toBe("0077");
+    expect(await db.items.get(butter.id)).toMatchObject({ barcode: "0077", category: "dairy" });
     return { before, user };
   }
 
@@ -230,6 +231,23 @@ describe("Trip detail: Undo after Import from AI puts the matched items back", (
 
     expect(await db.items.get(before.milk.id)).toEqual(before.milk);
     expect(await db.items.get(before.butter.id)).toEqual(before.butter);
+  });
+
+  it("leaves a matched item that had no category with none", async () => {
+    const { before, user } = await replaceWithMatches();
+
+    await undo(user);
+
+    expect((await db.items.get(before.butter.id))?.category).toBeUndefined();
+  });
+
+  it("keeps a category chosen between the import and the Undo", async () => {
+    const { before, user } = await replaceWithMatches();
+    await db.items.update(before.butter.id, { category: "frozen" });
+
+    await undo(user);
+
+    expect((await db.items.get(before.butter.id))?.category).toBe("frozen");
   });
 
   it("keeps a price given between the import and the Undo, and still puts the barcode back", async () => {
