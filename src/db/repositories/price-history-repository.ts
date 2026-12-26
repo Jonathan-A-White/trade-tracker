@@ -15,16 +15,19 @@ export interface PriceHistoryFilters {
  * The one rule every writer of a price asks: when it was paid, and whether it is the item's current
  * price. A completed trip's price was paid at its end, and is not current when the item has been
  * priced since: by another trip line in the history, or by a price he typed (Item.pricedAt). A trip
- * still going, one with no end date, and no trip are priced now. `tripItemId` is the line being
- * priced, whose own entries do not count. Inside a transaction, it must cover items and priceHistory.
+ * still going, one with no end date, and no trip are priced now. A trip whose end is the instant it
+ * was created was imported before 0.1.201 from a file with no end (he creates a trip before he ends
+ * it): it ended at its start. `tripItemId` is the line being priced, whose own entries do not count.
+ * Inside a transaction, it must cover items and priceHistory.
  */
 export async function datePaid(
   itemId: string,
-  trip: Pick<Trip, "status" | "endedAt"> | undefined,
+  trip: (Pick<Trip, "status" | "endedAt"> & Partial<Pick<Trip, "startedAt" | "createdAt">>) | undefined,
   now: number,
   tripItemId?: string,
 ): Promise<{ paidAt: number; isCurrent: boolean }> {
-  const endedAt = trip?.status === "completed" ? trip.endedAt : undefined;
+  let endedAt = trip?.status === "completed" ? trip.endedAt : undefined;
+  if (endedAt !== undefined && endedAt === trip?.createdAt) endedAt = trip.startedAt;
   if (endedAt === undefined) return { paidAt: now, isCurrent: true };
   const typedSince = ((await db.items.get(itemId))?.pricedAt ?? 0) > endedAt;
   const boughtSince = await db.priceHistory
@@ -33,6 +36,11 @@ export async function datePaid(
     .filter((e) => e.price > 0 && e.tripItemId !== tripItemId && e.recordedAt > endedAt)
     .count();
   return { paidAt: endedAt, isCurrent: !typedSince && boughtSince === 0 };
+}
+
+/** A price of 0 (or one that is no number) is not a price: it is never written over an item's. */
+export function isPrice(price: number): boolean {
+  return price > 0 && Number.isFinite(price);
 }
 
 /**

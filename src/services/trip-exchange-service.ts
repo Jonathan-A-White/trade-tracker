@@ -10,7 +10,7 @@ import type {
 } from "@/contracts/types";
 import { calculateLineTotal } from "@/core/pricing";
 import { countsTowardTotal } from "@/core/trip-totals";
-import { datePaid } from "@/db/repositories/price-history-repository";
+import { datePaid, isPrice } from "@/db/repositories/price-history-repository";
 
 // --- Export types ---
 
@@ -407,6 +407,8 @@ interface ResolvedImportItem {
   matched: boolean;
   created: boolean;
   missingBarcode: boolean;
+  /** A matched item as it was before this line. */
+  before?: Item;
 }
 
 /**
@@ -417,7 +419,8 @@ interface ResolvedImportItem {
  *      import supplies a real barcode the match is missing, adopts that barcode.
  *   3. Otherwise create a new item, generating a placeholder barcode if none
  *      was supplied.
- * A matched item takes the imported price only when the trip is the newest to price it (datePaid).
+ * A matched item takes the imported price only when it is a price (isPrice) and the trip is the
+ * newest to price it (datePaid).
  * Must be called inside a read/write transaction covering db.items and db.priceHistory.
  */
 async function resolveImportItem(
@@ -426,7 +429,7 @@ async function resolveImportItem(
   trip: Pick<Trip, "status" | "endedAt">,
 ): Promise<ResolvedImportItem> {
   const priceIfCurrent = async (itemId: string): Promise<Partial<Item>> =>
-    (await datePaid(itemId, trip, now)).isCurrent
+    isPrice(importItem.currentPrice) && (await datePaid(itemId, trip, now)).isCurrent
       ? { currentPrice: importItem.currentPrice, updatedAt: now }
       : {};
 
@@ -448,6 +451,7 @@ async function resolveImportItem(
         matched: true,
         created: false,
         missingBarcode: false,
+        before: existingByBarcode,
       };
     }
   }
@@ -473,6 +477,7 @@ async function resolveImportItem(
       matched: true,
       created: false,
       missingBarcode: false,
+      before: descMatch,
     };
   }
 
@@ -498,12 +503,20 @@ async function resolveImportItem(
   };
 }
 
+/** An item "Import from AI" matched: as it was, and as the import left it. */
+export interface ItemChange {
+  before: Item;
+  wrote: Item;
+}
+
 /** What a trip holds that "Import from AI" replaces, kept so the page can put it back (page state only). */
 export interface TripSnapshot {
   trip: Trip;
   tripItems: TripItem[];
   pendingLookups: PendingLookup[];
   priceHistory: PriceHistoryEntry[];
+  /** The items the import changed, known once it has run. */
+  itemChanges?: ItemChange[];
 }
 
 /** Reads the trip, its lines, their waiting lookups and their price history as they are now. */
@@ -521,10 +534,27 @@ export async function snapshotTrip(tripId: string): Promise<TripSnapshot> {
   });
 }
 
+/**
+ * Gives an item its price and barcode from before the import, each only where the item still has what
+ * the import wrote: one given since stays. Items the import created are not in the list and stay.
+ */
+async function restoreItem({ before, wrote }: ItemChange): Promise<void> {
+  const item = await db.items.get(before.id);
+  if (!item) return;
+  const samePrice = item.currentPrice === wrote.currentPrice && item.pricedAt === wrote.pricedAt;
+  await db.items.put({
+    ...item,
+    ...(samePrice ? { currentPrice: before.currentPrice, pricedAt: before.pricedAt } : {}),
+    // an edit since (a new name, say) keeps its own time
+    ...(samePrice && item.updatedAt === wrote.updatedAt ? { updatedAt: before.updatedAt } : {}),
+    ...(item.barcode === wrote.barcode ? { barcode: before.barcode } : {}),
+  });
+}
+
 /** Puts a trip back as the snapshot has it: what the import wrote is removed, what it removed is written again. */
 export async function restoreTripSnapshot(snapshot: TripSnapshot): Promise<void> {
   const tripId = snapshot.trip.id;
-  await db.transaction("rw", [db.trips, db.tripItems, db.priceHistory, db.pendingLookups], async () => {
+  await db.transaction("rw", [db.items, db.trips, db.tripItems, db.priceHistory, db.pendingLookups], async () => {
     const current = await db.tripItems.where("tripId").equals(tripId).toArray();
     if (current.length > 0) {
       await db.priceHistory.where("tripItemId").anyOf(current.map((ti) => ti.id)).delete();
@@ -535,13 +565,14 @@ export async function restoreTripSnapshot(snapshot: TripSnapshot): Promise<void>
     await db.tripItems.bulkPut(snapshot.tripItems);
     await db.pendingLookups.bulkPut(snapshot.pendingLookups);
     await db.priceHistory.bulkPut(snapshot.priceHistory);
+    for (const change of snapshot.itemChanges ?? []) await restoreItem(change);
   });
 }
 
 export async function reimportTripFromAI(
   existingTripId: string,
   jsonString: string,
-): Promise<TripImportResult> {
+): Promise<TripImportResult & { itemChanges: ItemChange[] }> {
   const parsed: unknown = JSON.parse(jsonString);
   const validation = validateTripImportData(parsed);
 
@@ -560,6 +591,10 @@ export async function reimportTripFromAI(
   let itemsMissingBarcode = 0;
 
   const itemIdMap: string[] = [];
+  const createdIds = new Set<string>();
+  // each matched item as it was before its first line
+  const matchedBefore = new Map<string, Item>();
+  const itemChanges: ItemChange[] = [];
 
   await db.transaction(
     "rw",
@@ -586,9 +621,18 @@ export async function reimportTripFromAI(
       for (const importItem of data.items) {
         const resolved = await resolveImportItem(importItem, now, existingTrip);
         if (resolved.matched) itemsMatched++;
-        if (resolved.created) itemsCreated++;
+        if (resolved.created) {
+          itemsCreated++;
+          createdIds.add(resolved.itemId);
+        }
         if (resolved.missingBarcode) itemsMissingBarcode++;
         itemIdMap.push(resolved.itemId);
+        const { itemId, before } = resolved;
+        if (before && !createdIds.has(itemId) && !matchedBefore.has(itemId)) matchedBefore.set(itemId, before);
+      }
+      for (const before of matchedBefore.values()) {
+        const wrote = await db.items.get(before.id);
+        if (wrote) itemChanges.push({ before, wrote });
       }
 
       // Build new trip items
@@ -656,6 +700,7 @@ export async function reimportTripFromAI(
     itemsCreated,
     itemsMatched,
     itemsMissingBarcode,
+    itemChanges,
   };
 }
 

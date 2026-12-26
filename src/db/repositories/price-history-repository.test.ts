@@ -51,6 +51,21 @@ describe("datePaid", () => {
     expect(await datePaid("i1", completed, NOW)).toEqual({ paidAt: ENDED, isCurrent: false });
   });
 
+  // a trip imported from AI before 0.1.201 from a file with no end: its end is the import's own instant
+  it("dates a trip whose end is its creation at its start", async () => {
+    await seed(ENDED - 1);
+    const trip = { status: "completed" as const, startedAt: 5_000, endedAt: ENDED, createdAt: ENDED };
+    expect(await datePaid("i1", trip, NOW)).toEqual({ paidAt: 5_000, isCurrent: false });
+  });
+
+  it.each([
+    ["a trip shopped on the phone", { startedAt: 5_000, createdAt: 5_000 }],
+    ["an imported trip with its own end", { startedAt: 5_000, createdAt: 20_000 }],
+  ])("dates %s at its end", async (_name, dates) => {
+    await seed();
+    expect(await datePaid("i1", { ...completed, ...dates }, NOW)).toEqual({ paidAt: ENDED, isCurrent: true });
+  });
+
   it.each([
     ["a trip still going", { status: "active" as const }],
     ["a completed trip with no end date", { status: "completed" as const }],

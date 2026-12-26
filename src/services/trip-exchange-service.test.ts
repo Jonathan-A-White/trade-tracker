@@ -603,4 +603,14 @@ describe("an imported trip is priced at its own date", () => {
     await reimportTripFromAI(tripId, file("2025-07-01T10:30:00Z", 5.29));
     expect((await db.items.get(item.id))?.currentPrice).toBe(5.29);
   });
+
+  it("an import whose matched item has currentPrice 0 leaves the known price alone", async () => {
+    const item = await paidInJune();
+
+    const { tripId } = await importTripFromAI(file("2025-07-01T10:30:00Z", 0));
+    expect((await db.items.get(item.id))?.currentPrice).toBe(4.99);
+
+    await reimportTripFromAI(tripId, file("2025-07-01T10:30:00Z", 0));
+    expect((await db.items.get(item.id))?.currentPrice).toBe(4.99);
+  });
 });

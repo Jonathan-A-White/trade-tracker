@@ -179,6 +179,71 @@ describe("Trip detail: Undo after Import from AI", () => {
   });
 });
 
+describe("Trip detail: Undo after Import from AI puts the matched items back", () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+  });
+
+  // Milk is matched by its barcode and priced anew; Butter by name and price, its made-up barcode replaced
+  const matchingFile = JSON.stringify({
+    type: "trip-import",
+    store: { name: "Trader Joe's" },
+    trip: { startedAt: Date.now() },
+    items: [
+      { name: "Milk", barcode: "0001", currentPrice: 5.5, unitType: "each" },
+      { name: "Butter", barcode: "0077", currentPrice: 2.5, unitType: "each" },
+    ],
+    tripItems: [
+      { itemIndex: 0, price: 5.5, quantity: 1, onSale: false },
+      { itemIndex: 1, price: 2.5, quantity: 1, onSale: false },
+    ],
+  });
+
+  async function replaceWithMatches() {
+    const trip = await seedTrip();
+    const milk = (await db.items.where("barcode").equals("0001").first())!;
+    await db.items.update(milk.id, { pricedAt: 1000, updatedAt: 2000 });
+    const butter = await itemRepo.create({ barcode: "manual-9", name: "Butter", currentPrice: 2.5, unitType: "each" });
+    const before = { milk: (await db.items.get(milk.id))!, butter };
+
+    const user = userEvent.setup();
+    await renderPage(trip.id);
+    const input = screen.getByText("Import from AI").querySelector("input[type=file]") as HTMLInputElement;
+    await user.upload(input, new File([matchingFile], "trip.json", { type: "application/json" }));
+    await user.click(await screen.findByRole("button", { name: "Replace" }));
+    await screen.findByText(/Trip reimported!/);
+    expect((await db.items.get(milk.id))?.currentPrice).toBe(5.5);
+    expect((await db.items.get(butter.id))?.barcode).toBe("0077");
+    return { before, user };
+  }
+
+  async function undo(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByText("Trip put back as it was.");
+  }
+
+  it("gives each matched item its old price and barcode again", async () => {
+    const { before, user } = await replaceWithMatches();
+
+    await undo(user);
+
+    expect(await db.items.get(before.milk.id)).toEqual(before.milk);
+    expect(await db.items.get(before.butter.id)).toEqual(before.butter);
+  });
+
+  it("keeps a price given between the import and the Undo, and still puts the barcode back", async () => {
+    const { before, user } = await replaceWithMatches();
+    await db.items.update(before.milk.id, { currentPrice: 6.25, pricedAt: 3000 });
+    await db.items.update(before.butter.id, { currentPrice: 2.75 });
+
+    await undo(user);
+
+    expect(await db.items.get(before.milk.id)).toMatchObject({ currentPrice: 6.25, pricedAt: 3000 });
+    expect(await db.items.get(before.butter.id)).toMatchObject({ currentPrice: 2.75, barcode: "manual-9" });
+  });
+});
+
 describe("Trip detail: identifying an item on an older trip", () => {
   beforeEach(async () => {
     await Promise.all(db.tables.map((table) => table.clear()));
@@ -229,5 +294,15 @@ describe("Trip detail: identifying an item on an older trip", () => {
     await saveName(trip.id, item.id);
 
     expect((await db.items.get(item.id))?.currentPrice).toBe(3.99);
+  });
+
+  it("a $0.00 line's name is saved and the item's price is left as it was", async () => {
+    const { trip, item } = await seedOldLine(false);
+    const line = (await db.tripItems.where("tripId").equals(trip.id).first())!;
+    await db.tripItems.update(line.id, { price: 0, lineTotal: 0, priceFlag: "add" });
+
+    await saveName(trip.id, item.id);
+
+    expect((await db.items.get(item.id))?.currentPrice).toBe(4.99);
   });
 });
