@@ -227,12 +227,15 @@ export async function clearReceiptPending(tripId: string): Promise<void> {
   await db.trips.update(tripId, { receiptPending: undefined });
 }
 
+/** A refused mark is written once more; refused again, this throws and the receipt runner looks again later. */
 async function failPending(tripId: string, txid: string, error: string): Promise<void> {
-  await db.transaction("rw", db.trips, async () => {
-    const trip = await db.trips.get(tripId);
-    if (trip?.receiptPending?.txid !== txid) return;
-    await db.trips.update(tripId, { receiptPending: { ...trip.receiptPending, error } });
-  });
+  const mark = () =>
+    db.transaction("rw", db.trips, async () => {
+      const trip = await db.trips.get(tripId);
+      if (trip?.receiptPending?.txid !== txid) return;
+      await db.trips.update(tripId, { receiptPending: { ...trip.receiptPending, error } });
+    });
+  await mark().catch(mark);
 }
 
 /**

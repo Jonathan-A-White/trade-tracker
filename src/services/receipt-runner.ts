@@ -34,6 +34,7 @@ interface Waiter {
  * visible, and stops polling a receipt RECEIPT_TIMEOUT_MS after it was sent. The factory keeps its
  * answers, so a receipt past that deadline (the page was hidden or the device off for hours) still
  * gets one last look the next time the runner can look, before the card says the factory did not answer.
+ * An answer the phone could neither apply nor mark as failed is asked for again at a later run.
  */
 export class ReceiptRunner {
   private readonly backoffBaseMs: number;
@@ -52,6 +53,10 @@ export class ReceiptRunner {
   private readonly waiters = new Map<string, Waiter>();
   /** txids of receipts whose wait ran out: they are not looked at again. */
   private readonly looked = new Set<string>();
+  /** txids whose answer the phone would not keep: left alone until the later run. */
+  private readonly resting = new Set<string>();
+  private laterTimer: ReturnType<typeof setTimeout> | null = null;
+  private refusals = 0;
   private backingOff = false;
   private onBackoffChange: ((backingOff: boolean) => void) | null = null;
 
@@ -77,6 +82,9 @@ export class ReceiptRunner {
     this.subscription = null;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
+    if (this.laterTimer) clearTimeout(this.laterTimer);
+    this.laterTimer = null;
+    this.resting.clear();
     this.abortWaiters();
   }
 
@@ -154,7 +162,7 @@ export class ReceiptRunner {
     for (const trip of trips) {
       const pending = trip.receiptPending!;
       if (receiptTimedOut(pending, now) && this.looked.has(pending.txid)) continue;
-      if (this.waiters.has(trip.id)) continue;
+      if (this.waiters.has(trip.id) || this.resting.has(pending.txid)) continue;
       if (now >= this.retryAt) this.wait(client, trip.id, pending.txid, pending.sentAt);
     }
     if (next < Infinity) this.armTimer(next);
@@ -181,8 +189,11 @@ export class ReceiptRunner {
         this.setBackingOff(false);
         try {
           await settleReceipt(tripId, txid, record);
+          if (this.resting.size === 0) this.refusals = 0;
         } catch (err) {
           console.error("Failed to settle the receipt:", err);
+          this.resting.add(txid);
+          this.laterRun();
         }
       },
       (err: unknown) => {
@@ -191,6 +202,17 @@ export class ReceiptRunner {
         this.backOff();
       },
     );
+  }
+
+  /** Asks for a run after a refused write, waiting longer each time, so it is never a tight loop. */
+  private laterRun(): void {
+    if (this.stopped || this.laterTimer) return;
+    const delay = Math.min(this.backoffBaseMs * 2 ** this.refusals++, this.backoffMaxMs);
+    this.laterTimer = setTimeout(() => {
+      this.laterTimer = null;
+      this.resting.clear();
+      this.kick();
+    }, delay);
   }
 
   private abortWaiters(): void {

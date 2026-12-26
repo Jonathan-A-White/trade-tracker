@@ -6,7 +6,7 @@ import { ItemRepository } from "@/db/repositories/item-repository";
 import { TripItemRepository } from "@/db/repositories/trip-item-repository";
 import { TripRepository } from "@/db/repositories/trip-repository";
 import type { ReceiptReconcileAnswer } from "@/contracts/types";
-import { RECEIPT_TIMEOUT_MS, sendReceipt } from "./receipt-reconcile";
+import { RECEIPT_TIMEOUT_MS, receiptTimedOut, sendReceipt } from "./receipt-reconcile";
 import type { ReceiptClient } from "./receipt-reconcile";
 import { ReceiptRunner } from "./receipt-runner";
 
@@ -389,5 +389,103 @@ describe("ReceiptRunner", () => {
       expect((await db.trips.get(trip.id))?.receiptPending?.error).toMatch(/^The factory answered/),
     );
     expect((await db.tripItems.get(line.id))?.price).toBe(3.99);
+  });
+
+  describe("when the answer cannot be kept", () => {
+    /** Refuses the answer's write and the failed mark, each while its flag says so, as a full phone does. */
+    function fullPhone(refuses: { apply: () => boolean; mark: () => boolean }) {
+      const update = db.trips.update.bind(db.trips);
+      vi.spyOn(db.trips, "update").mockImplementation((key, changes) => {
+        const c = changes as { receiptReconcile?: unknown; receiptPending?: { error?: string } };
+        const refused =
+          ("receiptReconcile" in c && refuses.apply()) || (!!c.receiptPending?.error && refuses.mark());
+        return refused ? Dexie.Promise.reject(new Error("QuotaExceededError")) : update(key, changes);
+      });
+    }
+
+    const times = (count: number) => {
+      let left = count;
+      return () => left-- > 0;
+    };
+
+    async function answeredOnce() {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { trip, line } = await seed();
+      const { client, waiting } = fakeClient();
+      await sendReceipt(client, trip.id, []);
+      const answer = () =>
+        waiting.get("direct:tx1")!({
+          re: "direct:tx1",
+          status: "answered",
+          answer: receipt(line.id, 4.29, 4.29),
+          grind,
+        });
+      const pending = async () => (await db.trips.get(trip.id))?.receiptPending;
+      /** What the card shows 'The factory has not answered' on, once the wait has run out. */
+      const saysUnanswered = async () => {
+        const mark = await pending();
+        return !!mark && !mark.error && receiptTimedOut(mark, Date.now() + RECEIPT_TIMEOUT_MS);
+      };
+      const ask = async () => {
+        await waitFor(() => expect(waiting.has("direct:tx1")).toBe(true));
+        answer();
+        waiting.delete("direct:tx1");
+      };
+      return { client, line, pending, saysUnanswered, ask };
+    }
+
+    it("the failed mark refused once is written the second time", async () => {
+      const { client, line, pending, saysUnanswered, ask } = await answeredOnce();
+      fullPhone({ apply: () => true, mark: times(1) });
+      makeRunner(client);
+
+      await ask();
+
+      await waitFor(async () => expect((await pending())?.error).toMatch(/your trip is as it was/));
+      expect(await saysUnanswered()).toBe(false);
+      expect(client.awaitAnswer).toHaveBeenCalledTimes(1);
+      expect((await db.tripItems.get(line.id))?.price).toBe(3.99);
+    });
+
+    it("refused twice, a later run applies the answer", async () => {
+      const { client, line, pending, saysUnanswered, ask } = await answeredOnce();
+      fullPhone({ apply: times(1), mark: times(2) });
+      makeRunner(client);
+
+      await ask();
+      await ask();
+
+      await waitFor(async () => expect((await db.tripItems.get(line.id))?.price).toBe(4.29));
+      expect(await pending()).toBeUndefined();
+      expect(await saysUnanswered()).toBe(false);
+    });
+
+    it("refused twice, a later run writes the mark when the answer still cannot be applied", async () => {
+      const { client, pending, saysUnanswered, ask } = await answeredOnce();
+      fullPhone({ apply: () => true, mark: times(2) });
+      makeRunner(client);
+
+      await ask();
+      await ask();
+
+      await waitFor(async () => expect((await pending())?.error).toMatch(/your trip is as it was/));
+      expect(await saysUnanswered()).toBe(false);
+    });
+
+    it("does not ask again in a tight loop while the phone goes on refusing", async () => {
+      const { client, ask } = await answeredOnce();
+      fullPhone({ apply: () => true, mark: () => true });
+      const runner = new ReceiptRunner({ backoffBaseMs: 60_000 });
+      runners.push(runner);
+      runner.setClient(client);
+      runner.start();
+
+      await ask();
+      await new Promise((r) => setTimeout(r, 100));
+      runner.kick();
+      await new Promise((r) => setTimeout(r, 50));
+
+      expect(client.awaitAnswer).toHaveBeenCalledTimes(1);
+    });
   });
 });
