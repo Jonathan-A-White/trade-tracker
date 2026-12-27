@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { db } from "@/db/database";
@@ -34,5 +34,41 @@ describe("restore backup", () => {
 
     expect(await screen.findByText("Not restored. Nothing on this phone was changed.")).toBeInTheDocument();
     expect(await db.items.toArray()).toHaveLength(1);
+  });
+});
+
+describe("the file names of an export", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  it("carry his day when he exports in the evening", async () => {
+    vi.stubEnv("TZ", "America/New_York");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 26, 20, 0));
+    const names: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download);
+    });
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <ExportPage />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Export Backup (JSON)" }));
+    await user.click(screen.getByRole("button", { name: "Export CSV" }));
+
+    await waitFor(() =>
+      expect(names).toEqual([
+        "tradetracker-backup-2026-12-26.json",
+        "tradetracker-items-2026-12-26.csv",
+        "tradetracker-trips-2026-12-26.csv",
+      ]),
+    );
   });
 });

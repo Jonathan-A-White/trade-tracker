@@ -1,3 +1,5 @@
+import { localDay } from "@/core/local-day";
+
 interface DateRangePreset {
   label: string;
   start: Date;
@@ -9,10 +11,6 @@ interface DateRangePickerProps {
   endDate: Date;
   onChange: (start: Date, end: Date) => void;
   presets?: DateRangePreset[];
-}
-
-function toInputValue(date: Date): string {
-  return date.toISOString().split("T")[0];
 }
 
 export function DateRangePicker({
@@ -43,7 +41,7 @@ export function DateRangePicker({
           <input
             id="range-start"
             type="date"
-            value={toInputValue(startDate)}
+            value={localDay(startDate)}
             onChange={(e) => handleStartChange(e.target.value)}
             className={inputClass}
           />
@@ -55,7 +53,7 @@ export function DateRangePicker({
           <input
             id="range-end"
             type="date"
-            value={toInputValue(endDate)}
+            value={localDay(endDate)}
             onChange={(e) => handleEndChange(e.target.value)}
             className={inputClass}
           />

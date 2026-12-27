@@ -1,4 +1,5 @@
 import { db } from "@/db/database";
+import { localDay } from "@/core/local-day";
 import { countsTowardTotal } from "@/core/trip-totals";
 import { shownBarcode } from "@/services/trip-exchange-service";
 
@@ -70,7 +71,7 @@ export async function exportTripsAsCsv(): Promise<string> {
   for (const trip of trips) {
     const store = storeMap.get(trip.storeId);
     const storeName = store?.name ?? "Unknown Store";
-    const date = new Date(trip.startedAt).toISOString().split("T")[0];
+    const date = localDay(trip.startedAt);
     // a pending line with no price yet is not a purchase to export
     const relatedItems = tripItems.filter(
       (ti) => ti.tripId === trip.id && countsTowardTotal(ti),

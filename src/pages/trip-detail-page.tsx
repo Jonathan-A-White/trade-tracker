@@ -1,6 +1,7 @@
 import { useState, useMemo, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router";
 import { useAlive } from "pwa-kit/alive";
+import { localDay } from "@/core/local-day";
 import { db } from "@/db/database";
 import type { Item, UnitType } from "@/contracts/types";
 import { TripRepository } from "@/db/repositories/trip-repository";
@@ -505,7 +506,7 @@ export default function TripDetailPage() {
           onClick={async () => {
             if (!id) return;
             const json = await exportTripForAI(id);
-            const timestamp = new Date().toISOString().split("T")[0];
+            const timestamp = localDay(new Date());
             downloadAsFile(
               json,
               `trip-export-${timestamp}.json`,

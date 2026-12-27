@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { localDay } from "@/core/local-day";
 import { exportTripsData, downloadAsFile } from "@/services/export-service";
 import { validateTripsImportData, importTripsData } from "@/services/import-service";
 import {
@@ -21,7 +22,7 @@ export function TripsTransferSection() {
 
   async function handleExport() {
     const json = await exportTripsData();
-    const timestamp = new Date().toISOString().split("T")[0];
+    const timestamp = localDay(new Date());
     downloadAsFile(json, `tradetracker-trips-${timestamp}.json`, "application/json");
   }
 

@@ -1,6 +1,7 @@
 import { useState, useRef } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useNavigate } from "react-router";
+import { localDay } from "@/core/local-day";
 import { db } from "@/db/database";
 import { useSayIfLeft } from "@/hooks/use-save";
 import { PageHeader } from "@/components/layout/page-header";
@@ -39,7 +40,7 @@ export default function ExportPage() {
 
   async function handleExportJson() {
     const json = await exportAllData();
-    const timestamp = new Date().toISOString().split("T")[0];
+    const timestamp = localDay(new Date());
     downloadAsFile(json, `tradetracker-backup-${timestamp}.json`, "application/json");
   }
 
@@ -48,7 +49,7 @@ export default function ExportPage() {
       exportItemsAsCsv(),
       exportTripsAsCsv(),
     ]);
-    const timestamp = new Date().toISOString().split("T")[0];
+    const timestamp = localDay(new Date());
     downloadAsFile(itemsCsv, `tradetracker-items-${timestamp}.csv`, "text/csv");
     downloadAsFile(tripsCsv, `tradetracker-trips-${timestamp}.csv`, "text/csv");
   }
