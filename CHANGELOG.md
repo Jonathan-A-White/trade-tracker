@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.210
+_2026-12-27_
+- Fixed: a trip file with a number for a barcode now imports, and a trip import that fails says so in plain words.
+
 ## 0.1.209
 _2026-12-27_
 - Fixed: The date range's To box no longer shows tomorrow, and exports made in the evening carry today's date instead of the next day's.
