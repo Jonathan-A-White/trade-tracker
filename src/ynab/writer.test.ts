@@ -358,6 +358,50 @@ describe("the YNAB writer: merge a doubled pair (mw-mr4xgrw.69)", () => {
     await expect(writer.mergePairs([pair])).rejects.toThrow();
     expect(ynab.transactions).toHaveLength(4);
   });
+
+  it("a refused relink says the phone could not save, leaves Trade Tracker's copy, and merging again moves the link and deletes it", async () => {
+    await setup();
+    const { bank, tracker } = doubledCharges();
+    ynab.transactions.push(...bank, ...tracker);
+    const links = new YnabOutboxRepository();
+    await links.setYnabId("alert-0000000000000001", "tt-cleaners");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const put = vi.spyOn(db.ynabLinks, "put").mockRejectedValueOnce(new Error("QuotaExceededError from the store"));
+
+    await expect(writer.mergePairs([pair])).rejects.toThrow(new Error("The bank's copies were sorted, but this phone could not save. Merge again."));
+    expect(ynab.transactions.map((t) => t.id)).toContain("tt-cleaners");
+
+    await writer.mergePairs([pair]);
+    expect(ynab.transactions.map((t) => t.id)).not.toContain("tt-cleaners");
+    expect(await links.ynabIdOf("alert-0000000000000001")).toBe("bank-cleaners");
+    put.mockRestore();
+    logged.mockRestore();
+  });
+
+  it("a delete that fails after the link has moved says so as before, and merging again deletes the copy", async () => {
+    await setup();
+    const { bank, tracker } = doubledCharges();
+    ynab.transactions.push(...bank, ...tracker);
+    const links = new YnabOutboxRepository();
+    await links.setYnabId("alert-0000000000000001", "tt-cleaners");
+    let failDelete = true;
+    const client = createYnabClient("good", async (input, init) => {
+      if (failDelete && init?.method === "DELETE") {
+        failDelete = false;
+        return new Response("{}", { status: 500 });
+      }
+      return ynab.fetch(input, init);
+    });
+    const failing = createYnabWriter({ getClient: async () => client, page });
+
+    await expect(failing.mergePairs([pair])).rejects.toThrow(/^The bank's copies were sorted, but a copy Trade Tracker entered could not be deleted \(.+\)\. Merge again\.$/);
+    expect(ynab.transactions.map((t) => t.id)).toContain("tt-cleaners");
+    expect(await links.ynabIdOf("alert-0000000000000001")).toBe("bank-cleaners");
+
+    await failing.mergePairs([pair]);
+    expect(ynab.transactions.map((t) => t.id)).not.toContain("tt-cleaners");
+    expect(await links.ynabIdOf("alert-0000000000000001")).toBe("bank-cleaners");
+  });
 });
 
 describe("the YNAB writer: update and delete", () => {

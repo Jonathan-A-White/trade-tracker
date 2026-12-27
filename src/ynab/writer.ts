@@ -16,6 +16,8 @@ const BUSY_DEFAULT_MS = 60 * 60_000;
 /** One send may make two calls (the recheck, then the create), each with its own time limit. */
 const SEND_TIMEOUT_MS = 40_000;
 const BUSY_PREFIX = "YNAB is busy, waiting until ";
+/** Merge's words when the phone's store refuses to move a link (never the store's own text). */
+const MERGE_NOT_SAVED = "The bank's copies were sorted, but this phone could not save. Merge again.";
 
 /** The sentence for the screen while YNAB's hour is used up. */
 export function busyLine(untilMs: number): string {
@@ -357,6 +359,13 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
       // only now, with the bank's copies holding what the others held, are the others deleted; one already gone is as good as deleted
       const { client, budgetId } = await awaited();
       for (const m of merges) {
+        // the link moves before the delete: the bank's copy holds everything, and a refused save must not leave a link on a deleted one
+        try {
+          await repo.relink(m.removeId, m.keepId);
+        } catch (err) {
+          console.error(MERGE_NOT_SAVED, err);
+          throw new Error(MERGE_NOT_SAVED);
+        }
         try {
           await client.deleteTransaction(budgetId, m.removeId);
         } catch (err) {
@@ -365,7 +374,6 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
             throw new Error(`The bank's copies were sorted, but a copy Trade Tracker entered could not be deleted (${err instanceof Error && err.message ? err.message : "YNAB did not answer"}). Merge again.`);
           }
         }
-        await repo.relink(m.removeId, m.keepId);
       }
     },
     async drop(id) {
