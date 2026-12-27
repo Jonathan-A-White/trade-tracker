@@ -73,7 +73,6 @@ describe("PriceHistoryReportPage a stored price of 0", () => {
     await Promise.all(db.tables.map((table) => table.clear()));
     localStorage.clear();
     localStorage.setItem("tradetracker-theme", "light");
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   });
   afterEach(() => {
     vi.unstubAllGlobals();

@@ -169,8 +169,6 @@ describe("ItemDetailPage a typed price", () => {
     await Promise.all(db.tables.map((table) => table.clear()));
     localStorage.clear();
     localStorage.setItem("tradetracker-theme", "light");
-    // the price chart of an item with a history asks for one, and jsdom has none
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -267,7 +265,6 @@ describe("ItemDetailPage a stored price of 0", () => {
     await Promise.all(db.tables.map((table) => table.clear()));
     localStorage.clear();
     localStorage.setItem("tradetracker-theme", "light");
-    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   });
   afterEach(() => {
     vi.unstubAllGlobals();

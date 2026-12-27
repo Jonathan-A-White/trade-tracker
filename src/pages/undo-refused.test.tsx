@@ -86,12 +86,6 @@ beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   URL.createObjectURL = vi.fn(() => "blob:thumb");
   URL.revokeObjectURL = vi.fn();
-  // the price chart of an item measures itself, which jsdom cannot
-  vi.stubGlobal("ResizeObserver", class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  });
 });
 
 afterEach(() => {

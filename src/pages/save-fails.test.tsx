@@ -90,12 +90,6 @@ beforeEach(async () => {
   await Promise.all(db.tables.map((table) => table.clear()));
   localStorage.clear();
   vi.spyOn(console, "error").mockImplementation(() => {});
-  // the price chart of an item measures itself, which jsdom cannot
-  vi.stubGlobal("ResizeObserver", class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  });
 });
 
 afterEach(() => {

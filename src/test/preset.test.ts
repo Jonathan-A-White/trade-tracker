@@ -13,3 +13,14 @@ describe("the test preset", () => {
     expect(getCurrentTest()?.timeout).toBe(vitestTimeouts.testTimeout);
   });
 });
+
+// jsdom has no ResizeObserver, and a describe's afterEach runs before testing-library unmounts the
+// page: what unstubAllGlobals puts back is what a chart effect still pending then meets.
+describe("the test setup", () => {
+  it("leaves a ResizeObserver behind when a test's stub of it is taken away", () => {
+    vi.stubGlobal("ResizeObserver", class {});
+    vi.unstubAllGlobals();
+
+    expect(() => new ResizeObserver(() => {}).observe(document.body)).not.toThrow();
+  });
+});
