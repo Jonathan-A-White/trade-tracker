@@ -780,3 +780,120 @@ describe("the day a trip file names", () => {
     expect((await db.trips.get(tripId))?.startedAt).toBe(Date.UTC(2026, 11, 26, 2, 30));
   });
 });
+
+/** A good file of one item and one line, with the given entries in place of or beside them. */
+function oneLineFile(parts: { item?: object; line?: object; items?: unknown[]; tripItems?: unknown[] } = {}) {
+  return JSON.stringify({
+    type: "trip-import",
+    version: 1,
+    store: { name: "Test Store" },
+    trip: { startedAt: "2026-12-01T12:00:00Z" },
+    items: parts.items ?? [{ name: "Oat Milk", currentPrice: 3.49, unitType: "each", ...parts.item }],
+    tripItems: parts.tripItems ?? [{ itemIndex: 0, price: 3.49, quantity: 1, onSale: false, ...parts.line }],
+  });
+}
+
+describe("a null entry, or a text entry, in a list of the file", () => {
+  const goodItem = { name: "Oat Milk", currentPrice: 3.49, unitType: "each" };
+  const goodLine = { itemIndex: 0, price: 3.49, quantity: 1, onSale: false };
+
+  it.each([[null], ["Oat Milk"], [7], [[]]])("names the entry %j in items, and checks the others", (entry) => {
+    const file = oneLineFile({ items: [goodItem, entry, { ...goodItem, name: "" }] });
+
+    expect(validateTripImportData(JSON.parse(file)).errors).toEqual([
+      "items[1]: must be an object",
+      "items[2]: must have a non-empty name",
+    ]);
+  });
+
+  it.each([[null], ["Oat Milk"], [7], [[]]])("names the entry %j in tripItems, and checks the others", (entry) => {
+    const file = oneLineFile({ tripItems: [entry, goodLine, { ...goodLine, price: -1 }] });
+
+    expect(validateTripImportData(JSON.parse(file)).errors).toEqual([
+      "tripItems[0]: must be an object",
+      "tripItems[2]: price must be a non-negative number",
+    ]);
+  });
+});
+
+describe("itemIndex and onSale", () => {
+  const errorsWith = (line: object) => validateTripImportData(JSON.parse(oneLineFile({ line }))).errors;
+
+  it("refuses an itemIndex that is not a whole number", () => {
+    const file = oneLineFile({
+      items: [
+        { name: "Oat Milk", currentPrice: 3.49, unitType: "each" },
+        { name: "Bread", currentPrice: 2, unitType: "each" },
+      ],
+      line: { itemIndex: 0.5 },
+    });
+
+    expect(validateTripImportData(JSON.parse(file)).errors).toEqual([
+      "tripItems[0]: itemIndex must reference a valid item (0-1)",
+    ]);
+  });
+
+  it.each(["false", 0, 1])("refuses onSale %j", (onSale) => {
+    expect(errorsWith({ onSale })).toEqual(["tripItems[0]: onSale must be true or false when provided"]);
+  });
+
+  it.each([true, false, null, undefined])("takes onSale %j, on sale only when true", async (onSale) => {
+    expect(errorsWith({ onSale })).toEqual([]);
+
+    await importTripFromAI(oneLineFile({ line: { onSale } }));
+
+    expect((await db.tripItems.toArray()).map((l) => l.onSale)).toEqual([onSale === true]);
+  });
+
+  it("takes a null taxable and bottleDeposit as not given", async () => {
+    await importTripFromAI(oneLineFile({ line: { taxable: null, bottleDeposit: null } }));
+
+    const [line] = await db.tripItems.toArray();
+    expect(line).not.toHaveProperty("taxOverride");
+    expect(line).not.toHaveProperty("bottleDeposit");
+  });
+});
+
+describe("a number barcode that lost its leading zero", () => {
+  const onPhone = () => makeItem({ name: "Almond drink", barcode: "041570052129" });
+
+  it("matches the item on the phone and makes no second item", async () => {
+    const item = onPhone();
+    await db.items.add(item);
+
+    const result = await importTripFromAI(oneLineFile({ item: { barcode: 41570052129 } }));
+
+    expect([result.itemsMatched, result.itemsCreated]).toEqual([1, 0]);
+    expect((await db.items.toArray()).map((i) => [i.id, i.barcode])).toEqual([[item.id, "041570052129"]]);
+  });
+
+  it("matches it on a reimport too", async () => {
+    const item = onPhone();
+    await db.items.add(item);
+    const { tripId } = await importTripFromAI(oneLineFile({ item: { barcode: "041570052129" } }));
+
+    const result = await reimportTripFromAI(tripId, oneLineFile({ item: { barcode: 41570052129 } }));
+
+    expect([result.itemsMatched, result.itemsCreated]).toEqual([1, 0]);
+    expect((await db.items.toArray()).map((i) => i.id)).toEqual([item.id]);
+    expect((await db.tripItems.toArray()).map((l) => l.itemId)).toEqual([item.id]);
+  });
+
+  it.each([
+    [41570052129, "041570052129"],
+    // 9 and 10 digits lost more than one zero
+    [360002911, "000360002911"],
+    [3600029143, "003600029143"],
+    // a wrong check digit, and lengths outside 9 to 11, stay as their digits
+    [41570052126, "41570052126"],
+    [12345670, "12345670"],
+    [4011, "4011"],
+    [4006381333931, "4006381333931"],
+    // text is never changed
+    ["41570052129", "41570052129"],
+  ])("reads the barcode %j as %s", async (barcode, stored) => {
+    await importTripFromAI(oneLineFile({ item: { barcode } }));
+
+    expect((await db.items.toArray()).map((i) => i.barcode)).toEqual([stored]);
+  });
+});

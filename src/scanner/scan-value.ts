@@ -27,7 +27,7 @@ export function isDataBarFormat(format: string): boolean {
 }
 
 /** GTIN check digit over the digits before it (mod-10, weights 3,1 from the right). */
-function gtinCheckDigit(body: string): number {
+export function gtinCheckDigit(body: string): number {
   let sum = 0;
   for (let i = 0; i < body.length; i++) {
     sum += Number(body[i]) * ((body.length - i) % 2 === 1 ? 3 : 1);

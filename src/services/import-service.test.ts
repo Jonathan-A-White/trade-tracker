@@ -271,3 +271,26 @@ describe("trips import mends a line already imported", () => {
     expect(await everything()).toEqual(after);
   });
 });
+
+describe("a number barcode that lost its leading zero, in an items or trips file", () => {
+  beforeEach(async () => {
+    await db.items.clear();
+  });
+
+  const numbered = { ...item("file", "Milk", ""), barcode: 41570052129 };
+
+  it("leaves out the item whose barcode the phone's item holds", async () => {
+    await db.items.add(item("phone", "Oat Milk", "041570052129"));
+
+    const result = await importItemsData(JSON.stringify({ type: "items", items: [numbered] }));
+
+    expect(result.leftOut).toEqual([{ name: "Milk", holderName: "Oat Milk" }]);
+    expect((await db.items.toArray()).map((i) => i.id)).toEqual(["phone"]);
+  });
+
+  it("stores an added item's barcode as text", async () => {
+    await importItemsData(JSON.stringify({ type: "items", items: [numbered] }));
+
+    expect((await db.items.get("file"))?.barcode).toBe("041570052129");
+  });
+});

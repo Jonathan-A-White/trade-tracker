@@ -12,6 +12,7 @@ import { dayStart, isDay } from "@/core/local-day";
 import { calculateLineTotal } from "@/core/pricing";
 import { countsTowardTotal } from "@/core/trip-totals";
 import { datePaid, isPrice, tripEndedAt } from "@/db/repositories/price-history-repository";
+import { gtinCheckDigit } from "@/scanner/scan-value";
 
 // --- Export types ---
 
@@ -259,6 +260,19 @@ function asText(value: unknown): string | undefined {
   return isAbsent(value) ? undefined : String(value);
 }
 
+/** A barcode as text: a number of 9 to 11 digits that is a UPC-A without its leading zeros gets them back. */
+export function barcodeText(value: unknown): string | undefined {
+  const text = asText(value);
+  if (typeof value !== "number" || text === undefined || !/^\d{9,11}$/.test(text)) return text;
+  const upcA = text.padStart(12, "0");
+  return Number(upcA[11]) === gtinCheckDigit(upcA.slice(0, 11)) ? upcA : text;
+}
+
+/** An entry of a list must be an object to have fields to check. */
+function isEntry(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export function validateTripImportData(data: unknown): {
   valid: boolean;
   errors: string[];
@@ -304,7 +318,11 @@ export function validateTripImportData(data: unknown): {
     errors.push('"items" must be an array');
   } else {
     for (let i = 0; i < record.items.length; i++) {
-      const item = record.items[i] as Record<string, unknown>;
+      const item: unknown = record.items[i];
+      if (!isEntry(item)) {
+        errors.push(`items[${i}]: must be an object`);
+        continue;
+      }
       if (typeof item.name !== "string" || item.name.trim() === "") {
         errors.push(`items[${i}]: must have a non-empty name`);
       }
@@ -329,8 +347,12 @@ export function validateTripImportData(data: unknown): {
   } else {
     const itemCount = Array.isArray(record.items) ? record.items.length : 0;
     for (let i = 0; i < record.tripItems.length; i++) {
-      const ti = record.tripItems[i] as Record<string, unknown>;
-      if (typeof ti.itemIndex !== "number" || ti.itemIndex < 0 || ti.itemIndex >= itemCount) {
+      const ti: unknown = record.tripItems[i];
+      if (!isEntry(ti)) {
+        errors.push(`tripItems[${i}]: must be an object`);
+        continue;
+      }
+      if (typeof ti.itemIndex !== "number" || !Number.isInteger(ti.itemIndex) || ti.itemIndex < 0 || ti.itemIndex >= itemCount) {
         errors.push(`tripItems[${i}]: itemIndex must reference a valid item (0-${itemCount - 1})`);
       }
       if (typeof ti.price !== "number" || ti.price < 0) {
@@ -339,11 +361,14 @@ export function validateTripImportData(data: unknown): {
       if (typeof ti.quantity !== "number" || ti.quantity < 1) {
         errors.push(`tripItems[${i}]: quantity must be at least 1`);
       }
-      if (ti.taxable !== undefined && typeof ti.taxable !== "boolean") {
+      if (!isAbsent(ti.onSale) && typeof ti.onSale !== "boolean") {
+        errors.push(`tripItems[${i}]: onSale must be true or false when provided`);
+      }
+      if (!isAbsent(ti.taxable) && typeof ti.taxable !== "boolean") {
         errors.push(`tripItems[${i}]: taxable must be a boolean when provided`);
       }
       if (
-        ti.bottleDeposit !== undefined &&
+        !isAbsent(ti.bottleDeposit) &&
         (typeof ti.bottleDeposit !== "number" || ti.bottleDeposit < 0)
       ) {
         errors.push(`tripItems[${i}]: bottleDeposit must be a non-negative number`);
@@ -387,8 +412,13 @@ function readTripImport(jsonString: string): TripImportData {
       actualTotal: data.trip.actualTotal ?? undefined,
       budget: data.trip.budget ?? undefined,
     },
-    items: data.items.map((item) => ({ ...item, barcode: asText(item.barcode), category: asText(item.category) })),
-    tripItems: data.tripItems.map((line) => ({ ...line, weightLbs: line.weightLbs ?? undefined })),
+    items: data.items.map((item) => ({ ...item, barcode: barcodeText(item.barcode), category: asText(item.category) })),
+    tripItems: data.tripItems.map((line) => ({
+      ...line,
+      weightLbs: line.weightLbs ?? undefined,
+      taxable: line.taxable ?? undefined,
+      bottleDeposit: line.bottleDeposit ?? undefined,
+    })),
   };
 }
 

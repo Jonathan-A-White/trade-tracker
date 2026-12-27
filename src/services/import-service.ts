@@ -1,6 +1,6 @@
 import { db } from "@/db/database";
 import { ItemRepository } from "@/db/repositories/item-repository";
-import { isManualBarcode, newManualBarcode } from "@/services/trip-exchange-service";
+import { barcodeText, isManualBarcode, newManualBarcode } from "@/services/trip-exchange-service";
 import type {
   Store,
   Item,
@@ -161,9 +161,10 @@ export function validateTripsImportData(data: unknown): {
   return { valid: errors.length === 0, errors };
 }
 
-// String(): a hand-edited file may hold a number, or no barcode at all
+// a hand-edited file may hold a number, or no barcode at all
 function barcodeOrMadeUp(item: Item): string {
-  return String(item.barcode ?? "").trim() ? item.barcode : newManualBarcode();
+  const barcode = barcodeText(item.barcode);
+  return barcode?.trim() ? barcode : newManualBarcode();
 }
 
 /** An item of the file that was not added, and the item that already has its barcode. */
@@ -248,7 +249,7 @@ export async function importTripsData(jsonString: string): Promise<TripsImportRe
     let barcode = barcodeOrMadeUp(fileItem);
     const holder = await items.holderOfBarcode(barcode);
     if (holder) {
-      if (!isManualBarcode(String(barcode))) return holder.id;
+      if (!isManualBarcode(barcode)) return holder.id;
       barcode = newManualBarcode();
     }
     await db.items.add({ ...fileItem, barcode });
