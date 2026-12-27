@@ -1,4 +1,4 @@
-import { localDay } from "@/core/local-day";
+import { dayStart, isDay, localDay } from "@/core/local-day";
 
 interface DateRangePreset {
   label: string;
@@ -19,12 +19,14 @@ export function DateRangePicker({
   onChange,
   presets,
 }: DateRangePickerProps) {
+  // a cleared or half-typed box names no day: nothing changes, and the box shows the earlier day again
   function handleStartChange(value: string) {
-    const newStart = new Date(value + "T00:00:00");
-    onChange(newStart, endDate);
+    if (!isDay(value)) return;
+    onChange(dayStart(value), endDate);
   }
 
   function handleEndChange(value: string) {
+    if (!isDay(value)) return;
     const newEnd = new Date(value + "T23:59:59");
     onChange(startDate, newEnd);
   }
