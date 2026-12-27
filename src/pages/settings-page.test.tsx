@@ -71,6 +71,7 @@ describe("SettingsPage layout", () => {
       "Family",
       "Storage Usage",
       "Move",
+      "Backup and CSV",
       "Produce PLU Codes",
       "Trader Joe's Barcodes",
       "TJ's Receipt (03/14/2026)",
@@ -284,6 +285,14 @@ describe("SettingsPage search", () => {
       .getAllByRole("button")
       .map((b) => b.getAttribute("data-found"));
     expect(keys).toContain("factory");
+  });
+
+  it.each(["backup", "restore", "CSV"])("finds the Backup and CSV row by '%s', in Your data", async (word) => {
+    await search(word);
+    const found = screen.getByRole("list", { name: "Matching settings" });
+    const row = within(found).getByRole("button", { name: /Backup and CSV/ });
+    expect(row).toHaveAttribute("data-found", "backup");
+    expect(row).toHaveTextContent("in Your data");
   });
 
   it("says when nothing matches", async () => {

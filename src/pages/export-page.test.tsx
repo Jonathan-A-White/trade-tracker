@@ -10,6 +10,31 @@ function item(id: string, name: string, barcode: string): Item {
 }
 
 describe("restore backup", () => {
+  beforeEach(async () => {
+    await db.items.clear();
+  });
+
+  it("asks for a yes before anything is written, and Cancel writes nothing", async () => {
+    await db.items.add(item("phone", "Oat Milk", "111"));
+    const backup = { stores: [], items: [item("a", "Bread", "222")], trips: [], tripItems: [], priceHistory: [] };
+    const user = userEvent.setup();
+    const { container } = render(
+      <MemoryRouter>
+        <ExportPage />
+      </MemoryRouter>,
+    );
+    const input = container.querySelectorAll<HTMLInputElement>('input[type="file"]')[1];
+
+    await user.upload(input, new File([JSON.stringify(backup)], "backup.json"));
+    expect(await screen.findByRole("button", { name: "Replace Data" })).toBeInTheDocument();
+    expect((await db.items.toArray()).map((i) => i.name)).toEqual(["Oat Milk"]);
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("button", { name: "Replace Data" })).not.toBeInTheDocument();
+    expect((await db.items.toArray()).map((i) => i.name)).toEqual(["Oat Milk"]);
+  });
+
   it("says a refused restore in plain words and changes nothing", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await db.items.add(item("phone", "Oat Milk", "111"));

@@ -4,6 +4,7 @@ import type { SectionId } from "./registry";
 import { AboutSection } from "./sections/about-section";
 import { AiTripSection } from "./sections/ai-trip-section";
 import { AppearanceSection } from "./sections/appearance-section";
+import { BackupSection } from "./sections/backup-section";
 import { DangerZoneSection } from "./sections/danger-zone-section";
 import { FactorySection } from "./sections/factory-section";
 import { FamilySection } from "./sections/family-section";
@@ -30,6 +31,7 @@ const COMPONENTS: Record<SectionId, () => JSX.Element> = {
   family: FamilySection,
   storage: StorageSection,
   move: MoveSection,
+  backup: BackupSection,
   "plu-codes": PluCodesSection,
   "tj-barcodes": TjBarcodesSection,
   "tj-receipt": TjReceiptSection,
