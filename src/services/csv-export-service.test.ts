@@ -24,3 +24,15 @@ describe("the trips CSV", () => {
     expect(rows[1].split(",")[0]).toBe("2026-12-26");
   });
 });
+
+describe("the trips CSV of a trip whose start is no time", () => {
+  it("leaves its date empty and still exports the other rows", async () => {
+    // a trips file is written to the phone as it is, so a start can be words
+    await db.trips.put({ id: "t9", storeId: "s9", status: "completed", startedAt: "soon" as unknown as number, scannedSubtotal: 3, createdAt: 1, updatedAt: 1 });
+    await db.tripItems.put({ id: "l9", tripId: "t9", itemId: "i9", price: 3, quantity: 1, lineTotal: 3, onSale: false, addedAt: 1 });
+
+    const rows = (await exportTripsAsCsv()).trim().split("\n");
+
+    expect(rows.filter((row) => row.startsWith(",Unknown Store,"))).toHaveLength(1);
+  });
+});

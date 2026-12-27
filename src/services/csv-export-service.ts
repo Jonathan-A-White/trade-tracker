@@ -71,7 +71,8 @@ export async function exportTripsAsCsv(): Promise<string> {
   for (const trip of trips) {
     const store = storeMap.get(trip.storeId);
     const storeName = store?.name ?? "Unknown Store";
-    const date = localDay(trip.startedAt);
+    // a trips file can have written a start that is no time, which localDay() refuses: that trip's date is left empty
+    const date = Number.isNaN(new Date(trip.startedAt).getTime()) ? "" : localDay(trip.startedAt);
     // a pending line with no price yet is not a purchase to export
     const relatedItems = tripItems.filter(
       (ti) => ti.tripId === trip.id && countsTowardTotal(ti),

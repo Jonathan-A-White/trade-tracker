@@ -42,12 +42,15 @@ describe("MoveSection", () => {
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
       if (download) download.name = this.download;
     });
+    // his phone's zone, set here so that a gate on a UTC host still proves the day
+    vi.stubEnv("TZ", "America/New_York");
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-05T20:30:00Z"));
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     Reflect.deleteProperty(navigator, "serviceWorker");
   });
@@ -85,6 +88,15 @@ describe("MoveSection", () => {
     // nothing on the phone is deleted
     expect(await db.stores.count()).toBe(1);
     expect(localStorage.getItem("tradetracker-theme")).toBe("dark");
+  });
+
+  it("names the file with the phone's own day, not the UTC day, when packed in the evening", async () => {
+    // 8 p.m. in New York on December 26, already December 27 in UTC
+    vi.setSystemTime(new Date("2026-12-27T01:00:00Z"));
+    render(<MoveSection />);
+    await userEvent.setup({ advanceTimers: () => {} }).click(screen.getByRole("button", { name: "Pack up this phone" }));
+    expect(await screen.findByText(/^Packed: 0 stores/)).toBeInTheDocument();
+    expect(download?.name).toBe("tradetracker-move-2026-12-26.json");
   });
 
   it("still packs when this phone has no push subscription", async () => {

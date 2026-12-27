@@ -1,9 +1,5 @@
 /**
- * A moment's day on this device's own calendar, as YYYY-MM-DD. Not toISOString(), which gives the day in UTC: west of Greenwich an
- * evening is already tomorrow there, and east of it a morning is still yesterday. Imports nothing, so it can be carried to another app.
+ * The app's days are the kit's: a moment's day on this device's own calendar, as YYYY-MM-DD, and local midnight of such a day.
+ * localDay() throws the kit's DayError for a date that is not a time, so a caller with a stored or typed value looks first.
  */
-export function localDay(at: Date | number): string {
-  const d = new Date(at);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
+export { dayStart, isDay, localDay } from "pwa-kit/day";
