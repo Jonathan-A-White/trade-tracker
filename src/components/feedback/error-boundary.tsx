@@ -7,17 +7,16 @@ interface ErrorBoundaryProps {
 
 interface ErrorBoundaryState {
   hasError: boolean;
-  error: Error | null;
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false };
   }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, error };
+  static getDerivedStateFromError(): ErrorBoundaryState {
+    return { hasError: true };
   }
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
@@ -25,7 +24,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   handleReset = () => {
-    this.setState({ hasError: false, error: null });
+    this.setState({ hasError: false });
   };
 
   render() {
@@ -53,14 +52,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
             Something went wrong
           </h3>
-          <p className="text-sm text-gray-500 dark:text-gray-400 max-w-xs mb-2">
+          <p className="text-sm text-gray-500 dark:text-gray-400 max-w-xs mb-6">
             An unexpected error occurred. Please try again.
           </p>
-          {this.state.error && (
-            <p className="text-xs text-gray-400 dark:text-gray-500 mb-6 max-w-xs break-words">
-              {this.state.error.message}
-            </p>
-          )}
 
           <button
             type="button"
