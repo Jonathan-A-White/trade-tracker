@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.219
+_2026-12-27_
+- Fixed: The "View Full Price History Report" button on an item now opens its price report instead of a missing page.
+
 ## 0.1.217
 _2026-12-27_
 - Fixed: A price of $0.00 saved by an old import no longer shows in an item's price history, chart or report.
