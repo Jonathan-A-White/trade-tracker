@@ -557,7 +557,7 @@ describe("the YNAB writer: a create whose answer is lost", () => {
     expect(ynab.transactions).toHaveLength(1);
     expect(posts()).toHaveLength(1);
     const lookup = ynab.requests.filter((r) => r.method === "GET")[1];
-    expect(lookup?.path).toBe("/v1/budgets/b1/transactions?since_date=2026-10-30");
+    expect(lookup?.path).toBe("/v1/budgets/b1/transactions?since_date=2026-09-29");
     expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe(ynab.transactions[0]!.id);
     expect(lastStatus()?.state).toBe("sent");
   });
@@ -627,6 +627,54 @@ describe("the YNAB writer: a create whose answer is lost", () => {
     await writer.settled();
     expect(posts()).toHaveLength(0);
     expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe("entered");
+  });
+
+  it.each([
+    [1, "2026-10-29"],
+    [30, "2026-09-30"],
+  ])("another phone's entry with this charge's marker dated earlier than this phone's date is adopted, not posted again: marker dated earlier by %i days (mw-mr4xgrw.152)", async (_days, date) => {
+    await setup();
+    const localId = "alert-1";
+    ynab.transactions.push({ id: "theirs", account_id: "a1", date, amount: -42370, memo: `TT:${localId}` });
+    await writer.create(entry, { localId, lookFirst: true });
+    await writer.settled();
+    expect(posts()).toHaveLength(0);
+    expect(ynab.transactions).toHaveLength(1);
+    expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe("theirs");
+  });
+
+  it("another phone's entry with a marker dated after this phone's date is adopted too (mw-mr4xgrw.152)", async () => {
+    await setup();
+    const localId = "alert-1";
+    ynab.transactions.push({ id: "theirs", account_id: "a1", date: "2026-11-29", amount: -42370, memo: `TT:${localId}` });
+    await writer.create(entry, { localId, lookFirst: true });
+    await writer.settled();
+    expect(posts()).toHaveLength(0);
+    expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe("theirs");
+  });
+
+  it("a refused save after the bank copy was sorted: the retry finds that copy, though it is dated before the charge, and posts nothing (mw-mr4xgrw.152)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await setup();
+    ynab.transactions.push({ ...doubledCharges().bank[0]!, date: "2026-12-01" });
+    const realPut = db.ynabLinks.put.bind(db.ynabLinks);
+    let puts = 0;
+    // the first put notes the create as started; the second, the link to the bank's copy, is refused
+    const put = vi.spyOn(db.ynabLinks, "put").mockImplementation((link) => {
+      puts += 1;
+      return puts === 2 ? (Promise.reject(new Error("QuotaExceededError from the store")) as ReturnType<typeof realPut>) : realPut(link);
+    });
+    const localId = await writer.create(cleaners);
+    await writer.settled();
+    expect(lastStatus()?.state).toBe("waiting");
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    await writer.settled();
+
+    expect(posts()).toHaveLength(0);
+    expect(ynab.transactions).toHaveLength(1);
+    expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe("bank-cleaners");
+    put.mockRestore();
   });
 
   it("posts when the recheck finds nothing (the first try never landed)", async () => {

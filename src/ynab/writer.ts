@@ -11,6 +11,8 @@ import type { YnabTransactionPatch, YnabTransactionWire } from "./types";
 export const YNAB_BUSY_KEY = "tradetracker-ynab-busy-until";
 /** YNAB cuts a memo at 200 characters. */
 const MEMO_MAX = 200;
+/** How far before this charge's date the marker is looked for: another phone, or a bank copy sorted earlier, may have dated it before. */
+const MARKER_DAYS = 31;
 /** The hour's limit resets within an hour; that is the wait when YNAB names none. */
 const BUSY_DEFAULT_MS = 60 * 60_000;
 /** One send may make two calls (the recheck, then the create), each with its own time limit. */
@@ -174,7 +176,7 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
           // an earlier try may have landed without our hearing, or another phone entered it: look for it by its marker before posting again.
           // The marker names this one charge, so whatever carries it is the charge, on any account and for any amount
           const marker = ` TT:${write.localId}`;
-          const marked = (await client.transactionsSince(budgetId, write.transaction.date, call)).filter(
+          const marked = (await client.transactionsSince(budgetId, shiftDay(write.transaction.date, -MARKER_DAYS), call)).filter(
             (t) => typeof t.id === "string" && !t.deleted && ((t.memo ?? "").endsWith(marker) || t.memo === `TT:${write.localId}`),
           );
           // a transfer may carry the memo on both its sides: the side signed like this charge is the one that was entered
