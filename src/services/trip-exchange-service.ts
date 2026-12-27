@@ -8,6 +8,7 @@ import type {
   PendingLookup,
   UnitType,
 } from "@/contracts/types";
+import { dayStart, isDay } from "@/core/local-day";
 import { calculateLineTotal } from "@/core/pricing";
 import { countsTowardTotal } from "@/core/trip-totals";
 import { datePaid, isPrice, tripEndedAt } from "@/db/repositories/price-history-repository";
@@ -359,6 +360,8 @@ export function validateTripImportData(data: unknown): {
 function parseTimestamp(value: unknown): number {
   if (typeof value === "number") return value;
   if (typeof value === "string") {
+    // a day with no time is that day on this phone's calendar; new Date() would read it as UTC midnight, a day early west of UTC
+    if (isDay(value)) return dayStart(value).getTime();
     const parsed = new Date(value).getTime();
     if (!isNaN(parsed)) return parsed;
   }

@@ -747,3 +747,36 @@ describe("a number barcode and the other fields read as text or a number", () =>
     ]);
   });
 });
+
+describe("the day a trip file names", () => {
+  beforeEach(() => {
+    vi.stubEnv("TZ", "America/New_York");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const startingAt = (startedAt: string) =>
+    JSON.stringify({
+      type: "trip-import",
+      store: { name: "Corner Shop" },
+      trip: { startedAt },
+      items: [{ name: "Milk", currentPrice: 3, unitType: "each" }],
+      tripItems: [{ itemIndex: 0, price: 3, quantity: 1 }],
+    });
+
+  it("puts a trip with a day and no time on that day of the phone's calendar", async () => {
+    const { tripId } = await importTripFromAI(startingAt("2026-12-26"));
+
+    const trip = await db.trips.get(tripId);
+    expect(trip?.startedAt).toBe(new Date(2026, 11, 26).getTime());
+    expect(trip?.endedAt).toBe(new Date(2026, 11, 26).getTime());
+  });
+
+  it("reads a string with a time as the instant it names", async () => {
+    const { tripId } = await importTripFromAI(startingAt("2026-12-26T02:30:00Z"));
+
+    expect((await db.trips.get(tripId))?.startedAt).toBe(Date.UTC(2026, 11, 26, 2, 30));
+  });
+});
