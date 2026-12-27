@@ -650,3 +650,100 @@ describe("an imported trip is priced at its own date", () => {
     expect((await db.tripItems.where("tripId").equals(tripId).toArray()).map((l) => l.price)).toEqual([0]);
   });
 });
+
+describe("a number barcode and the other fields read as text or a number", () => {
+  function file(item: object, more: { store?: object; trip?: object; line?: object } = {}) {
+    return JSON.stringify({
+      type: "trip-import",
+      version: 1,
+      store: { name: "Test Store", ...more.store },
+      trip: { startedAt: Date.now(), ...more.trip },
+      items: [{ name: "Oat Milk", currentPrice: 3.49, unitType: "each", ...item }],
+      tripItems: [{ itemIndex: 0, price: 3.49, quantity: 1, onSale: false, ...more.line }],
+    });
+  }
+
+  it("imports an item whose barcode is a number, as its digits", async () => {
+    await importTripFromAI(file({ barcode: 41570052126 }));
+
+    expect((await db.items.toArray()).map((i) => i.barcode)).toEqual(["41570052126"]);
+  });
+
+  it("matches the item on the phone that has a number barcode's digits", async () => {
+    const onPhone = makeItem({ name: "Almond drink", barcode: "41570052126" });
+    await db.items.add(onPhone);
+
+    const result = await importTripFromAI(file({ barcode: 41570052126 }));
+
+    expect(result.itemsMatched).toBe(1);
+    expect((await db.items.toArray()).map((i) => i.id)).toEqual([onPhone.id]);
+  });
+
+  it("matches a number barcode on a reimport too", async () => {
+    const onPhone = makeItem({ name: "Almond drink", barcode: "41570052126" });
+    await db.items.add(onPhone);
+    const { tripId } = await importTripFromAI(file({ barcode: null }));
+
+    await reimportTripFromAI(tripId, file({ barcode: 41570052126 }));
+
+    const [line] = await db.tripItems.where("tripId").equals(tripId).toArray();
+    expect(line.itemId).toBe(onPhone.id);
+  });
+
+  it.each([{}, [], true, -5, 1.5, 1e21])("refuses a number barcode's stand-in %j, naming the item", (barcode) => {
+    const { valid, errors } = validateTripImportData(JSON.parse(file({ barcode })));
+
+    expect(valid).toBe(false);
+    expect(errors).toEqual(['items[0] "Oat Milk": barcode must be text or a whole number']);
+  });
+
+  it("reads a number barcode, category, city, state and note as text", async () => {
+    const { tripId } = await importTripFromAI(
+      file({ category: 7 }, { store: { city: 6, state: 9 }, trip: { note: 12 } }),
+    );
+
+    expect((await db.items.toArray())[0].category).toBe("7");
+    expect((await db.stores.toArray())[0]).toMatchObject({ city: "6", state: "9" });
+    expect((await db.trips.get(tripId))?.note).toBe("12");
+  });
+
+  it("takes a null in a number barcode's place, and in the other optional fields, as not given", async () => {
+    const { tripId } = await importTripFromAI(
+      file(
+        { barcode: null, category: null },
+        { store: { city: null, state: null }, trip: { note: null, actualTotal: null, budget: null }, line: { weightLbs: null } },
+      ),
+    );
+
+    const trip = await db.trips.get(tripId);
+    expect([trip?.note, trip?.actualTotal, trip?.budget]).toEqual([undefined, undefined, undefined]);
+    expect((await db.items.toArray())[0].category).toBeUndefined();
+    const [line] = await db.tripItems.toArray();
+    expect([line.weightLbs, line.lineTotal]).toEqual([undefined, 3.49]);
+  });
+
+  it("refuses fields of the wrong kind beside a number barcode, naming each", () => {
+    const { errors } = validateTripImportData(
+      JSON.parse(
+        file(
+          { barcode: 1, category: { a: 1 } },
+          {
+            store: { city: ["x"], state: true },
+            trip: { note: {}, actualTotal: "45.67", budget: "50" },
+            line: { weightLbs: "1.5" },
+          },
+        ),
+      ),
+    );
+
+    expect(errors).toEqual([
+      "store: city must be text",
+      "store: state must be text",
+      "trip: note must be text",
+      "trip: actualTotal must be a number",
+      "trip: budget must be a number",
+      'items[0] "Oat Milk": category must be text',
+      "tripItems[0]: weightLbs must be a non-negative number",
+    ]);
+  });
+});

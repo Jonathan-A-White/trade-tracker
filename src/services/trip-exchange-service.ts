@@ -100,6 +100,9 @@ interface TripImportResult {
 
 const MANUAL_BARCODE_PREFIX = "manual-";
 
+/** What a screen says of a refused import: each import is one transaction, so nothing of it stays. */
+export const TRIP_NOT_IMPORTED = "The trip was not imported. Nothing on this phone was changed.";
+
 const INSTRUCTIONS = `You are helping import a shopping trip into a grocery price tracking app.
 
 Given a receipt (photo or text), generate a JSON object matching the "trip-import" format below.
@@ -236,6 +239,25 @@ export async function exportTripForAI(tripId: string): Promise<string> {
   return JSON.stringify(data, null, 2);
 }
 
+// The optional fields of a file: null is "not given", and a number serves where text is wanted.
+function isAbsent(value: unknown): value is null | undefined {
+  return value === undefined || value === null;
+}
+
+function isTextField(value: unknown): boolean {
+  return isAbsent(value) || typeof value === "string" || typeof value === "number";
+}
+
+/** A barcode given as a number must have digits to read: a whole one, short enough to be exact. */
+function isBarcodeField(value: unknown): boolean {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value >= 0;
+  return isAbsent(value) || typeof value === "string";
+}
+
+function asText(value: unknown): string | undefined {
+  return isAbsent(value) ? undefined : String(value);
+}
+
 export function validateTripImportData(data: unknown): {
   valid: boolean;
   errors: string[];
@@ -260,10 +282,21 @@ export function validateTripImportData(data: unknown): {
     if (typeof store.name !== "string" || store.name.trim() === "") {
       errors.push("Store must have a non-empty name");
     }
+    for (const field of ["city", "state"]) {
+      if (!isTextField(store[field])) errors.push(`store: ${field} must be text`);
+    }
   }
 
   if (!record.trip || typeof record.trip !== "object") {
     errors.push('Missing or invalid "trip" object');
+  } else {
+    const trip = record.trip as Record<string, unknown>;
+    if (!isTextField(trip.note)) errors.push("trip: note must be text");
+    for (const field of ["actualTotal", "budget"]) {
+      if (!isAbsent(trip[field]) && typeof trip[field] !== "number") {
+        errors.push(`trip: ${field} must be a number`);
+      }
+    }
   }
 
   if (!Array.isArray(record.items)) {
@@ -279,6 +312,13 @@ export function validateTripImportData(data: unknown): {
       }
       if (item.unitType !== "each" && item.unitType !== "per_lb") {
         errors.push(`items[${i}]: unitType must be "each" or "per_lb"`);
+      }
+      const named = typeof item.name === "string" ? ` "${item.name}"` : "";
+      if (!isBarcodeField(item.barcode)) {
+        errors.push(`items[${i}]${named}: barcode must be text or a whole number`);
+      }
+      if (!isTextField(item.category)) {
+        errors.push(`items[${i}]${named}: category must be text`);
       }
     }
   }
@@ -307,6 +347,9 @@ export function validateTripImportData(data: unknown): {
       ) {
         errors.push(`tripItems[${i}]: bottleDeposit must be a non-negative number`);
       }
+      if (!isAbsent(ti.weightLbs) && (typeof ti.weightLbs !== "number" || ti.weightLbs < 0)) {
+        errors.push(`tripItems[${i}]: weightLbs must be a non-negative number`);
+      }
     }
   }
 
@@ -320,6 +363,30 @@ function parseTimestamp(value: unknown): number {
     if (!isNaN(parsed)) return parsed;
   }
   return Date.now();
+}
+
+/** A file's text as the data to write: refused with the validator's list, else each optional field in its own type. */
+function readTripImport(jsonString: string): TripImportData {
+  const parsed: unknown = JSON.parse(jsonString);
+  const validation = validateTripImportData(parsed);
+
+  if (!validation.valid) {
+    throw new Error(`Invalid trip import data: ${validation.errors.join("; ")}`);
+  }
+
+  const data = parsed as TripImportData;
+  return {
+    ...data,
+    store: { name: data.store.name, city: asText(data.store.city), state: asText(data.store.state) },
+    trip: {
+      ...data.trip,
+      note: asText(data.trip.note),
+      actualTotal: data.trip.actualTotal ?? undefined,
+      budget: data.trip.budget ?? undefined,
+    },
+    items: data.items.map((item) => ({ ...item, barcode: asText(item.barcode), category: asText(item.category) })),
+    tripItems: data.tripItems.map((line) => ({ ...line, weightLbs: line.weightLbs ?? undefined })),
+  };
 }
 
 /** Prices that round to the same cent are treated as equal. */
@@ -574,14 +641,7 @@ export async function reimportTripFromAI(
   existingTripId: string,
   jsonString: string,
 ): Promise<TripImportResult & { itemChanges: ItemChange[] }> {
-  const parsed: unknown = JSON.parse(jsonString);
-  const validation = validateTripImportData(parsed);
-
-  if (!validation.valid) {
-    throw new Error(`Invalid trip import data: ${validation.errors.join("; ")}`);
-  }
-
-  const data = parsed as TripImportData;
+  const data = readTripImport(jsonString);
   const now = Date.now();
 
   const existingTrip = await db.trips.get(existingTripId);
@@ -708,14 +768,7 @@ export async function reimportTripFromAI(
 }
 
 export async function importTripFromAI(jsonString: string): Promise<TripImportResult> {
-  const parsed: unknown = JSON.parse(jsonString);
-  const validation = validateTripImportData(parsed);
-
-  if (!validation.valid) {
-    throw new Error(`Invalid trip import data: ${validation.errors.join("; ")}`);
-  }
-
-  const data = parsed as TripImportData;
+  const data = readTripImport(jsonString);
   const now = Date.now();
 
   let storeCreated = false;
