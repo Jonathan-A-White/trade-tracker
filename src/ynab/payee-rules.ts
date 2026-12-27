@@ -285,9 +285,10 @@ export async function undoRuleApproval(approval: YnabRuleApproval, restore: Rest
 /**
  * What removing `rule` can put back: the transactions its Always taps approved (kept on the rule) and those it approved since that
  * Home has not put back (its not-undone RuleApprovals), each with the category it had. Nothing for a rule that approved nothing kept.
+ * A refused read rejects: an answer short of what the rule approved would remove it without asking, or put only some of them back.
  */
 export async function putBackOf(rule: YnabPayeeRule): Promise<YnabRestore[]> {
-  const recent = (await approvals.recent(rule.budgetId).catch(() => [])).filter((a) => a.ruleKey === rule.key);
+  const recent = (await approvals.recent(rule.budgetId)).filter((a) => a.ruleKey === rule.key);
   const out = new Map<string, YnabRestore>();
   for (const r of rule.alwaysRestores ?? []) out.set(r.id, r);
   for (const a of recent) if (!out.has(a.id)) out.set(a.id, { id: a.id, categoryId: a.previousCategoryId });

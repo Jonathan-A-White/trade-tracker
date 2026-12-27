@@ -18,7 +18,7 @@ import { SaveError } from "@/components/feedback/save-error";
 import { PageHeader } from "@/components/layout/page-header";
 import { UndoNotice } from "@/components/undo-notice";
 import { useAskInTurn, type AskOne } from "@/hooks/use-ask-in-turn";
-import { PUT_BACK_FAILED, SAVE_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
+import { PUT_BACK_FAILED, REMOVE_FAILED, SAVE_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
 import { useUndo } from "@/hooks/use-undo";
 import { db } from "@/db/database";
 import { CheckImageRepository } from "@/db/repositories/check-image-repository";
@@ -404,16 +404,25 @@ function PayeeRules({ restore }: { restore: ((restores: readonly YnabRestore[]) 
       clearPutBackError();
       setAsking(null);
     } catch (err) {
+      console.error(err);
       if (sayIfLeft(err, `The rule for ${rule.payee} was not removed.`, write)) return;
       setAsking(null);
-      setError(`Could not put them back: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
+      // only a put back goes to YNAB, whose reason helps him
+      setError(putBack ? `Could not put them back: ${err instanceof Error ? err.message : "YNAB did not answer."}` : REMOVE_FAILED);
     } finally {
       setBusy(false);
     }
   };
   const remove = async (rule: YnabPayeeRule) => {
     setError(null);
-    const count = restore ? (await putBackOf(rule)).length : 0;
+    let count = 0;
+    try {
+      if (restore) count = (await putBackOf(rule)).length;
+    } catch (err) {
+      console.error(err);
+      setError(REMOVE_FAILED);
+      return;
+    }
     if (count === 0) await finish(rule, false);
     else setAsking({ rule, count });
   };

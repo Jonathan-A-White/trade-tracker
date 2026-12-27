@@ -17,7 +17,7 @@ import { createYnabClient } from "@/ynab/api";
 import { accountOf, doubledCharges, fakeYnab, groupOf, type FakeYnab, type FakeYnabTransaction } from "@/ynab/fake-ynab";
 import type { CheckReader } from "@/ynab/check-read";
 import { YNAB_BUSY_KEY, createYnabWriter } from "@/ynab/writer";
-import { PayeeRuleRepository } from "@/ynab/payee-rules";
+import { PayeeRuleRepository, RuleApprovalRepository } from "@/ynab/payee-rules";
 
 // the browser's canvas makes the JPEG; here the picture is kept as it came, and one named "bad.jpg" cannot be used
 vi.mock("@/scanner/capture-still", async (original) => ({
@@ -1795,5 +1795,85 @@ describe("Clean up: a write to YNAB that fails after leaving the page", () => {
     await waitFor(() => expect(screen.queryByText("2 transactions were not approved.")).not.toBeInTheDocument());
     expect(ynab.transactions.find((t) => t.id === "tj1")).toMatchObject({ approved: true });
     expect(screen.queryByRole("group", { name: "Trader Joe's" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Clean up: a payee rule's removal is refused", () => {
+  const full = () => new Error("QuotaExceededError");
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The rules panel with one rule, its Remove button ready. With `approved`, the rule has one charge it could put back. */
+  async function openRules(user: ReturnType<typeof userEvent.setup>, approved: boolean) {
+    await db.ynabPayeeRules.put({
+      key: "chewy",
+      budgetId: "b1",
+      payee: "Chewy",
+      categoryId: "c2",
+      createdAt: 1,
+      approved: approved ? 1 : 0,
+      alwaysRestores: approved ? [{ id: "tj1", categoryId: null }] : [],
+    });
+    renderPage();
+    await screen.findByRole("group", { name: "Trader Joe's" });
+    await user.click(screen.getByRole("button", { name: "Payee rules" }));
+    const list = await screen.findByRole("list", { name: "Payee rules" });
+    return within(list).getByRole("button", { name: "Remove" });
+  }
+
+  async function expectNotRemoved() {
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not removed. Please try again.");
+    expect(screen.queryByText(/put them back|QuotaExceededError/)).not.toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Payee rules" })).toHaveTextContent("Chewy");
+    expect(await db.ynabPayeeRules.count()).toBe(1);
+  }
+
+  it("a plain removal the phone refuses says it was not removed, and the next tap removes it", async () => {
+    const user = userEvent.setup();
+    const remove = await openRules(user, false);
+    vi.spyOn(PayeeRuleRepository.prototype, "remove").mockRejectedValueOnce(full());
+
+    await user.click(remove);
+    await expectNotRemoved();
+
+    await user.click(remove);
+    expect(await screen.findByText("No payee rules yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("'Just remove' the phone refuses says the same", async () => {
+    const user = userEvent.setup();
+    const remove = await openRules(user, true);
+    vi.spyOn(PayeeRuleRepository.prototype, "remove").mockRejectedValueOnce(full());
+
+    await user.click(remove);
+    await user.click(await screen.findByRole("button", { name: "Just remove" }));
+    await expectNotRemoved();
+  });
+
+  it("a refused read before the question says the same, and asks nothing", async () => {
+    const user = userEvent.setup();
+    const remove = await openRules(user, false);
+    vi.spyOn(RuleApprovalRepository.prototype, "recent").mockRejectedValueOnce(full());
+
+    await user.click(remove);
+    await expectNotRemoved();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("a removal with a put back that YNAB refuses still gives YNAB's reason", async () => {
+    const user = userEvent.setup();
+    const remove = await openRules(user, true);
+    ynab.failNextBulk = 500;
+
+    await user.click(remove);
+    await user.click(await screen.findByRole("button", { name: "Yes" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not put them back: .*(YNAB|500)/);
+    expect(await db.ynabPayeeRules.count()).toBe(1);
   });
 });
