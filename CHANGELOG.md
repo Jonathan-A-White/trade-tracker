@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.223
+_2026-12-27_
+- Fixed: When something on your phone fails while you move, sort or clean up, the app now says so in plain words instead of showing technical text.
+
 ## 0.1.222
 _2026-12-27_
 - Fixed: Settings now has a "Backup and CSV" row, so you can back up your data to a file, restore it or export CSV files.
