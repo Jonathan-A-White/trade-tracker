@@ -55,6 +55,8 @@ export class ReceiptRunner {
   private readonly looked = new Set<string>();
   /** txids whose answer the phone would not keep: left alone until the later run. */
   private readonly resting = new Set<string>();
+  /** txids whose answer is being saved: the trip still waits in the store, but nothing more is asked. */
+  private readonly settling = new Set<string>();
   private laterTimer: ReturnType<typeof setTimeout> | null = null;
   private refusals = 0;
   private backingOff = false;
@@ -162,7 +164,7 @@ export class ReceiptRunner {
     for (const trip of trips) {
       const pending = trip.receiptPending!;
       if (receiptTimedOut(pending, now) && this.looked.has(pending.txid)) continue;
-      if (this.waiters.has(trip.id) || this.resting.has(pending.txid)) continue;
+      if (this.waiters.has(trip.id) || this.settling.has(pending.txid) || this.resting.has(pending.txid)) continue;
       if (now >= this.retryAt) this.wait(client, trip.id, pending.txid, pending.sentAt);
     }
     if (next < Infinity) this.armTimer(next);
@@ -184,6 +186,7 @@ export class ReceiptRunner {
     };
     client.awaitAnswer(txid, controller.signal).then(
       async (record: GristAnswer) => {
+        this.settling.add(txid);
         forget();
         this.failures = 0;
         this.setBackingOff(false);
@@ -194,6 +197,10 @@ export class ReceiptRunner {
           console.error("Failed to settle the receipt:", err);
           this.resting.add(txid);
           this.laterRun();
+        } finally {
+          this.settling.delete(txid);
+          // a pass made meanwhile left it alone
+          this.kick();
         }
       },
       (err: unknown) => {

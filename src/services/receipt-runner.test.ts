@@ -391,6 +391,42 @@ describe("ReceiptRunner", () => {
     expect((await db.tripItems.get(line.id))?.price).toBe(3.99);
   });
 
+  it("starts no second wait for a receipt while its answer is being saved", async () => {
+    const { trip, line } = await seed();
+    const { client, waiting } = fakeClient();
+    await sendReceipt(client, trip.id, []);
+    const runner = makeRunner(client);
+    await waitFor(() => expect(waiting.has("direct:tx1")).toBe(true));
+    const transaction = db.transaction.bind(db) as (...args: unknown[]) => Promise<unknown>;
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    // settleReceipt's write is the next transaction: it waits for the test
+    const write = vi
+      .spyOn(db, "transaction")
+      .mockImplementationOnce(((...args: unknown[]) => held.then(() => transaction(...args))) as never);
+    const update = vi.spyOn(db.trips, "update");
+    waiting.get("direct:tx1")!({
+      re: "direct:tx1",
+      status: "answered",
+      answer: receipt(line.id, 4.29, 4.29),
+      grind,
+    });
+    await waitFor(() => expect(write).toHaveBeenCalled());
+
+    // a whole pass over the trips while the answer is not yet on the phone
+    const read = vi.spyOn(db.trips, "toArray");
+    runner.kick();
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    await read.mock.results[0].value;
+    await new Promise((r) => setTimeout(r, 0));
+    letGo();
+
+    await waitFor(async () => expect((await db.trips.get(trip.id))?.receiptPending).toBeUndefined());
+    expect((await db.tripItems.get(line.id))?.price).toBe(4.29);
+    expect(client.awaitAnswer).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls.filter((call) => "receiptReconcile" in (call[1] as object))).toHaveLength(1);
+  });
+
   describe("when the answer cannot be kept", () => {
     /** Refuses the answer's write and the failed mark, each while its flag says so, as a full phone does. */
     function fullPhone(refuses: { apply: () => boolean; mark: () => boolean }) {
