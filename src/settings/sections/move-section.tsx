@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useAlive } from "pwa-kit/alive";
+import { localDay } from "@/core/local-day";
 import { packCounts, packPhone, type PackCounts } from "@/move/pack";
 import { turnNotifyOff } from "@/move/notify-off";
 import { UnpackFile, UnpackedNote } from "@/move/unpack-file";
@@ -27,7 +28,7 @@ export function MoveSection() {
     setNotifyKept(false);
     try {
       const pack = await packPhone();
-      const day = pack.when.split("T")[0];
+      const day = localDay(new Date(pack.when));
       downloadAsFile(JSON.stringify(pack), `tradetracker-move-${day}.json`, "application/json");
       const off = await turnNotifyOff();
       if (!alive()) return;
