@@ -1,6 +1,7 @@
 import { Blob } from "node:buffer";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import Dexie from "dexie";
 import { MemoryRouter, useLocation, useRoutes } from "react-router";
 import { tapSettings } from "pwa-kit/tap";
 import { ASYNC_WAIT_MS } from "pwa-kit/test-preset";
@@ -27,6 +28,7 @@ import { LEARNED_KEY, readHistory, recordCharge, type SortChargeAnswer, type Sor
 import { KEPT_FEED_KEY, PENDING_CLAIMS_KEY, TAKE_TIMEOUT_MS } from "./useAlerts";
 import { cardBook } from "@/family/cards";
 import { SORTED_KEY, chargeDate, handOff, waitingCharges } from "./waiting";
+import * as unsaved from "./unsaved";
 import { UNSAVED_KEY } from "./unsaved";
 
 vi.mock("@/scanner/capture-still", async (importOriginal) => ({
@@ -528,6 +530,78 @@ describe("the Sort sheet: a payment YNAB already holds as a transfer is shown as
 });
 
 // mw-6ww.148.70: one judge for the sheet and Home's Waiting
+describe("the Sort sheet: a transaction not kept in plain words (mw-mr4xgrw.209)", () => {
+  const PLAIN = "This phone could not keep the transaction. Try again.";
+  const INTERNAL = "DatabaseClosedError: Database has been closed";
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const doneOnDunkin = async () => {
+    const user = userEvent.setup();
+    const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: new Date().toISOString() });
+    renderPhone(`/sort/${alert.id}`);
+    const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+    await user.click(await within(sheet).findByRole("radio", { name: /Eating Out/ }));
+    const done = within(sheet).getByRole("button", { name: "Done" });
+    await waitFor(() => expect(done).toBeEnabled());
+    await user.click(done);
+    return { user, sheet };
+  };
+  const noInternals = () => {
+    expect(document.body).not.toHaveTextContent("Database");
+    expect(console.error).toHaveBeenCalled();
+  };
+
+  it("says so on the sheet when the database refuses the outbox write, and keeps the plain words as the reason", async () => {
+    create.mockRejectedValueOnce(new Dexie.DatabaseClosedError(INTERNAL));
+    const { user, sheet } = await doneOnDunkin();
+    expect(await within(sheet).findByText(PLAIN)).toBeInTheDocument();
+    noInternals();
+    expect(localStorage.getItem(UNSAVED_KEY)).not.toContain("Database");
+    await user.click(within(sheet).getByRole("button", { name: "Later" }));
+    const line = await screen.findByRole("region", { name: "Not saved" });
+    expect(within(line).getByText(PLAIN)).toBeInTheDocument();
+  });
+
+  it("says so on the sheet when the database refuses the note of what was written", async () => {
+    vi.spyOn(unsaved, "noteWritten").mockRejectedValueOnce(new Dexie.DatabaseClosedError(INTERNAL));
+    const { sheet } = await doneOnDunkin();
+    expect(await within(sheet).findByText(PLAIN)).toBeInTheDocument();
+    noInternals();
+  });
+
+  it("keeps the earlier reason when the database refuses Try again", async () => {
+    create.mockRejectedValueOnce(new Error("YNAB did not accept this one."));
+    const { user, sheet } = await doneOnDunkin();
+    await within(sheet).findByText("YNAB did not accept this one.");
+    await user.click(within(sheet).getByRole("button", { name: "Later" }));
+    const line = await screen.findByRole("region", { name: "Not saved" });
+    create.mockRejectedValueOnce(new Dexie.DatabaseClosedError(INTERNAL));
+    await user.click(within(line).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(within(line).getByRole("button", { name: "Try again" })).toBeEnabled());
+    expect(within(line).getByText("YNAB did not accept this one.")).toBeInTheDocument();
+    noInternals();
+  });
+
+  it("says database failure in plain words when the balances cannot be kept", async () => {
+    const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: new Date().toISOString() });
+    renderPhone(`/sort/${alert.id}`, {
+      refreshBalances: async () => {
+        throw new Dexie.DatabaseClosedError(INTERNAL);
+      },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+    expect(await within(sheet).findByText("YNAB could not be reached. These balances are from before.")).toBeInTheDocument();
+    noInternals();
+  });
+});
+
 describe("a card payment is judged a Transfer by one rule: the sheet and Waiting agree (mw-6ww.148.70)", () => {
   const PAID = new Date(2026, 10, 18, 21, 47).toISOString();
   const keepTally = (payees: Record<string, Record<string, number>>, transfers: { from: string; to: string; date: string; amount: number }[] = []) =>

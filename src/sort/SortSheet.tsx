@@ -8,6 +8,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { openWithin, LaunchTimeout } from "pwa-kit/launch-gate";
 import type { LaunchTiming } from "pwa-kit/launch-gate";
 import { useSettled, useTapGuard } from "pwa-kit/tap";
+import { ownWords } from "@/core/own-words";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import type { YnabCategory, YnabTransactionInput } from "@/contracts/types";
 import { ANYONE } from "@/family/cards";
@@ -148,10 +149,11 @@ function useBalances(enabled: boolean, refresh: () => Promise<void>, timing: Lau
       (err: unknown) => {
         if (!current) return;
         setPhase("failed");
+        console.error(err);
         setError(
           err instanceof LaunchTimeout
             ? `YNAB did not answer in ${seconds(timeoutMs)}; these balances are from before.`
-            : `${err instanceof Error && err.message ? err.message : "YNAB could not be reached."} These balances are from before.`,
+            : `${ownWords(err, "YNAB could not be reached.")} These balances are from before.`,
         );
       },
     );
@@ -630,7 +632,8 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
       try {
         if (write) await write.writer.create(write.input, { localId: `alert-${alert.id}`, ...(lookFirst ? { lookFirst } : {}) });
       } catch (err) {
-        const why = err instanceof Error && err.message ? err.message : "This phone could not keep the transaction. Try again.";
+        console.error(err);
+        const why = ownWords(err, "This phone could not keep the transaction. Try again.");
         // the charge has been taken, and this sheet may be gone by now: the write is kept, and Home says so. What the claim's
         // answer, however late, has said of it since stands
         if (write) keepUnsaved({ ...after, ...findUnsaved(alert.id), ...toNote, input: write.input, reason: why });
@@ -643,7 +646,8 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
         // he may have tapped Later and opened another charge while this one was being taken: that sheet is not this Done's to close
         if (stillOpen()) onClose();
       } catch (err) {
-        setSaveError(err instanceof Error && err.message ? err.message : "This phone could not keep the transaction. Try again.");
+        console.error(err);
+        setSaveError(ownWords(err, "This phone could not keep the transaction. Try again."));
         setSaving(false);
       }
     } finally {

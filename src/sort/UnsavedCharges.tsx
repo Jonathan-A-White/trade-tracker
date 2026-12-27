@@ -2,6 +2,7 @@
 // Try again makes the write (the same write under the same local id, so never twice) or Dismiss forgets it. Home draws them all; the
 // sheet of a charge that has gone from the feed draws its own.
 import { useState } from "react";
+import { ownWords } from "@/core/own-words";
 import type { FamilyFeed } from "./sort-context";
 import { findUnsaved, forgetUnsaved, keepUnsaved, noteWritten, type UnsavedWrite } from "./unsaved";
 import { money } from "./waiting";
@@ -29,8 +30,9 @@ async function tryAgain(entry: UnsavedWrite, family: FamilyFeed): Promise<void> 
     try {
       await family.writer.create(input, { localId: `alert-${id}`, ...(lookFirst ? { lookFirst } : {}) });
     } catch (err) {
+      console.error(err);
       // what the claim's answer, however late, has said of it since stands
-      keepUnsaved({ ...entry, claimed, ...findUnsaved(id), reason: err instanceof Error && err.message ? err.message : reason });
+      keepUnsaved({ ...entry, claimed, ...findUnsaved(id), reason: ownWords(err, reason) });
       return;
     }
     await noteWritten({ ...kept, claimed }, family.sortedHere);
