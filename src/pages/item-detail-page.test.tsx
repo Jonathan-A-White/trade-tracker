@@ -1,5 +1,5 @@
 import { Blob } from "node:buffer";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { ItemDetailPage } from "./item-detail-page";
@@ -12,6 +12,24 @@ import { TripItemRepository } from "@/db/repositories/trip-item-repository";
 import { applyReceiptAnswer } from "@/services/receipt-reconcile";
 import { exportAllData, exportItemsData } from "@/services/export-service";
 import { importAllData, importItemsData } from "@/services/import-service";
+import type * as PriceChartModule from "@/components/data-display/price-chart";
+
+// jsdom gives the chart no size, so it draws no points: the points the page hands it are listed beside it
+vi.mock("@/components/data-display/price-chart", async (importOriginal) => {
+  const { PriceChart } = await importOriginal<typeof PriceChartModule>();
+  return {
+    PriceChart: (props: Parameters<typeof PriceChart>[0]) => (
+      <>
+        <ul data-testid="chart-points">
+          {props.data.map((point, i) => (
+            <li key={i}>{`$${point.price.toFixed(2)}`}</li>
+          ))}
+        </ul>
+        <PriceChart {...props} />
+      </>
+    ),
+  };
+});
 
 const itemRepo = new ItemRepository();
 const lookups = new PendingLookupRepository();
@@ -239,5 +257,74 @@ describe("ItemDetailPage a typed price", () => {
 
     expect((await importItemsData(file)).added).toBe(1);
     expect((await db.items.get(milk.id))?.currentPrice).toBe(3);
+  });
+});
+
+describe("ItemDetailPage a stored price of 0", () => {
+  const DAY = 24 * 60 * 60_000;
+
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+    localStorage.setItem("tradetracker-theme", "light");
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Milk with these entries, oldest first: what an old import wrote is a row like any other. */
+  async function withHistory(prices: { price: number; storeId: string }[]) {
+    const now = Date.now();
+    await db.stores.bulkPut([
+      { id: "s1", name: "Corner Shop", createdAt: now, updatedAt: now },
+      { id: "s2", name: "Old Market", createdAt: now, updatedAt: now },
+    ]);
+    const milk = await seedItem();
+    await db.priceHistory.bulkPut(
+      prices.map(({ price, storeId }, i) => ({
+        id: `p${i}`,
+        itemId: milk.id,
+        storeId,
+        tripItemId: `line${i}`,
+        price,
+        recordedAt: now - (prices.length - i) * DAY,
+      })),
+    );
+    return milk;
+  }
+
+  it("leaves it out of the chart, the store filter and Price History", async () => {
+    const milk = await withHistory([
+      { price: 4, storeId: "s1" },
+      { price: 0, storeId: "s2" },
+    ]);
+    renderPage(milk.id);
+
+    expect(await screen.findByRole("option", { name: "Corner Shop" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Old Market" })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("chart-points")).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "$4.00",
+    ]);
+    expect(screen.queryByText("$0.00")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View Full Price History Report" })).toBeInTheDocument();
+
+    // the row itself stays as it was stored
+    expect((await db.priceHistory.get("p1"))?.price).toBe(0);
+    expect(await db.priceHistory.count()).toBe(2);
+  });
+
+  it("shows no Price History section when that is the only entry", async () => {
+    const milk = await withHistory([{ price: 0, storeId: "s1" }]);
+    renderPage(milk.id);
+
+    expect(await screen.findByText("Barcode")).toBeInTheDocument();
+    // the same read as the page's, asked after it: it answers after the page's own has
+    await act(async () => {
+      await db.priceHistory.where("itemId").equals(milk.id).sortBy("recordedAt");
+    });
+    expect(screen.queryByRole("heading", { name: "Price History" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "View Full Price History Report" })).not.toBeInTheDocument();
+    expect((await db.priceHistory.get("p0"))?.price).toBe(0);
   });
 });

@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useParams } from "react-router";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/db/database";
+import { isPrice } from "@/db/repositories/price-history-repository";
 import { formatCurrency } from "@/core/pricing";
 import { PageHeader } from "@/components/layout/page-header";
 import { StatCard } from "@/components/data-display/stat-card";
@@ -16,10 +17,13 @@ export default function PriceHistoryReportPage() {
     [itemId],
   );
 
+  // a stored 0 (an old import wrote some) is no price: the row stays, the screen leaves it out
   const priceHistory = useLiveQuery(
-    () =>
+    async () =>
       itemId
-        ? db.priceHistory.where("itemId").equals(itemId).sortBy("recordedAt")
+        ? (await db.priceHistory.where("itemId").equals(itemId).sortBy("recordedAt")).filter(
+            (ph) => isPrice(ph.price),
+          )
         : [],
     [itemId],
   );
