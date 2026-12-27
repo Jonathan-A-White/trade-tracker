@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useParams, useNavigate } from "react-router";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/db/database";
+import { isPrice } from "@/db/repositories/price-history-repository";
 import { formatCurrency } from "@/core/pricing";
 import { PageHeader } from "@/components/layout/page-header";
 import { PriceChart } from "@/components/data-display/price-chart";
@@ -32,12 +33,14 @@ export function ItemDetailPage() {
     return db.items.get(id);
   }, [id]);
 
-  const priceHistory = useLiveQuery(() => {
+  // a stored 0 (an old import wrote some) is no price: the row stays, the screen leaves it out
+  const priceHistory = useLiveQuery(async () => {
     if (!id) return [];
-    return db.priceHistory
+    const rows = await db.priceHistory
       .where("itemId")
       .equals(id)
       .sortBy("recordedAt");
+    return rows.filter((entry) => isPrice(entry.price));
   }, [id]);
 
   const stores = useLiveQuery(() => db.stores.toArray());
@@ -261,45 +264,47 @@ export function ItemDetailPage() {
               </div>
             </div>
 
-            <section>
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">
-                  Price History
-                </h2>
-                {relevantStores.length > 0 && (
-                  <select
-                    value={storeFilter}
-                    onChange={(e) => setStoreFilter(e.target.value)}
-                    className="rounded-lg border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            {chartData.length > 0 && (
+              <>
+                <section>
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">
+                      Price History
+                    </h2>
+                    {relevantStores.length > 0 && (
+                      <select
+                        value={storeFilter}
+                        onChange={(e) => setStoreFilter(e.target.value)}
+                        className="rounded-lg border border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      >
+                        <option value="">All Stores</option>
+                        {relevantStores.map((store) => (
+                          <option key={store.id} value={store.name}>
+                            {store.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="bg-white dark:bg-gray-800 rounded-lg border dark:border-gray-700 p-4">
+                    <PriceChart
+                      data={chartData}
+                      storeFilter={storeFilter || undefined}
+                    />
+                  </div>
+                </section>
+
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/items/${id}/price-history`)}
+                    className="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 font-medium cursor-pointer"
                   >
-                    <option value="">All Stores</option>
-                    {relevantStores.map((store) => (
-                      <option key={store.id} value={store.name}>
-                        {store.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
-
-              <div className="bg-white dark:bg-gray-800 rounded-lg border dark:border-gray-700 p-4">
-                <PriceChart
-                  data={chartData}
-                  storeFilter={storeFilter || undefined}
-                />
-              </div>
-            </section>
-
-            {(priceHistory ?? []).length > 0 && (
-              <div className="text-center">
-                <button
-                  type="button"
-                  onClick={() => navigate(`/items/${id}/price-history`)}
-                  className="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 font-medium cursor-pointer"
-                >
-                  View Full Price History Report
-                </button>
-              </div>
+                    View Full Price History Report
+                  </button>
+                </div>
+              </>
             )}
           </>
         )}
