@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.209
+_2026-12-27_
+- Fixed: The date range's To box no longer shows tomorrow, and exports made in the evening carry today's date instead of the next day's.
+
 ## 0.1.208
 _2026-12-27_
 - Fixed: importing trips onto a phone that lacks some of the items now brings their names and price history along, instead of showing "Unknown Item".
