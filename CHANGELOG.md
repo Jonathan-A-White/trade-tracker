@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.215
+_2026-12-27_
+- Fixed: If your phone cannot save during a Merge in Clean up, it now says so and you can tap Merge again without the charge losing track of its YNAB entry.
+
 ## 0.1.213
 _2026-12-27_
 - Fixed: if an import, an undo, a receipt change or Clear All Data fails, the app now says so, even after you have moved to another screen.
