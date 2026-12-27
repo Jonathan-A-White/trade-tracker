@@ -30,8 +30,12 @@ export async function exportTripsData(): Promise<string> {
     db.priceHistory.toArray(),
   ]);
 
+  // the items the lines and prices name by id, so a phone without them can add them
+  const itemIds = new Set([...tripItems, ...priceHistory].map((row) => row.itemId));
+  const items = await db.items.where("id").anyOf([...itemIds]).toArray();
+
   return JSON.stringify(
-    { type: "trips", stores, trips, tripItems, priceHistory },
+    { type: "trips", stores, items, trips, tripItems, priceHistory },
     null,
     2,
   );

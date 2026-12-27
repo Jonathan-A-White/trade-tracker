@@ -1,6 +1,6 @@
 import { db } from "@/db/database";
 import { ItemRepository } from "@/db/repositories/item-repository";
-import { newManualBarcode } from "@/services/trip-exchange-service";
+import { isManualBarcode, newManualBarcode } from "@/services/trip-exchange-service";
 import type {
   Store,
   Item,
@@ -25,6 +25,8 @@ interface ImportItemsData {
 interface ImportTripsData {
   type: "trips";
   stores: Store[];
+  /** The items the lines and price history name; a file from an older version has none. */
+  items?: Item[];
   trips: Trip[];
   tripItems: TripItem[];
   priceHistory: PriceHistoryEntry[];
@@ -152,7 +154,16 @@ export function validateTripsImportData(data: unknown): {
     }
   }
 
+  if ("items" in record && !Array.isArray(record.items)) {
+    errors.push('"items" must be an array');
+  }
+
   return { valid: errors.length === 0, errors };
+}
+
+// String(): a hand-edited file may hold a number, or no barcode at all
+function barcodeOrMadeUp(item: Item): string {
+  return String(item.barcode ?? "").trim() ? item.barcode : newManualBarcode();
 }
 
 /** An item of the file that was not added, and the item that already has its barcode. */
@@ -189,8 +200,7 @@ export async function importItemsData(jsonString: string): Promise<ItemsImportRe
         skipped++;
         continue;
       }
-      // String(): a hand-edited file may hold a number, or no barcode at all
-      const barcode = String(item.barcode ?? "").trim() ? item.barcode : newManualBarcode();
+      const barcode = barcodeOrMadeUp(item);
       const holder = await items.holderOfBarcode(barcode);
       if (holder) {
         leftOut.push({ name: item.name, holderName: holder.name });
@@ -216,9 +226,30 @@ export async function importTripsData(jsonString: string): Promise<{ added: numb
   let added = 0;
   let skipped = 0;
 
+  const items = new ItemRepository();
+  const fileItems = new Map((data.items ?? []).map((item) => [item.id, item]));
+
+  /**
+   * The id a line or price of the file is added under: its own when the phone has
+   * that item, else the id of the item holding its barcode, else the file's item,
+   * added first. A made-up barcode never matches another item.
+   */
+  async function itemIdHere(id: string): Promise<string> {
+    const fileItem = fileItems.get(id);
+    if (!fileItem || (await db.items.get(id))) return id;
+    let barcode = barcodeOrMadeUp(fileItem);
+    const holder = await items.holderOfBarcode(barcode);
+    if (holder) {
+      if (!isManualBarcode(String(barcode))) return holder.id;
+      barcode = newManualBarcode();
+    }
+    await db.items.add({ ...fileItem, barcode });
+    return id;
+  }
+
   await db.transaction(
     "rw",
-    [db.stores, db.trips, db.tripItems, db.priceHistory],
+    [db.stores, db.items, db.trips, db.tripItems, db.priceHistory],
     async () => {
       // Import stores (skip existing)
       for (const store of data.stores) {
@@ -243,7 +274,7 @@ export async function importTripsData(jsonString: string): Promise<{ added: numb
       for (const tripItem of data.tripItems) {
         const existing = await db.tripItems.get(tripItem.id);
         if (!existing) {
-          await db.tripItems.add(tripItem);
+          await db.tripItems.add({ ...tripItem, itemId: await itemIdHere(tripItem.itemId) });
         }
       }
 
@@ -251,7 +282,7 @@ export async function importTripsData(jsonString: string): Promise<{ added: numb
       for (const entry of data.priceHistory) {
         const existing = await db.priceHistory.get(entry.id);
         if (!existing) {
-          await db.priceHistory.add(entry);
+          await db.priceHistory.add({ ...entry, itemId: await itemIdHere(entry.itemId) });
         }
       }
     },
