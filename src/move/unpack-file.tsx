@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useAlive } from "pwa-kit/alive";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
+import { ownWords } from "@/core/own-words";
 import { db } from "@/db/database";
 import { storedPublicKeyHex } from "@/services/factory-service";
 import { SuccessNote } from "@/settings/parts";
@@ -53,7 +54,8 @@ export function UnpackFile({ trigger }: { trigger: (open: () => void, busy: bool
       rememberUnpacked(await restoreFromPack(file));
       reloadPage();
     } catch (err) {
-      if (alive()) setError(err instanceof Error ? err.message : "This file could not be unpacked.");
+      console.error(err);
+      if (alive()) setError(ownWords(err, "This file could not be unpacked."));
     } finally {
       if (alive()) setBusy(false);
     }
@@ -70,7 +72,8 @@ export function UnpackFile({ trigger }: { trigger: (open: () => void, busy: bool
         await restore(pack);
       }
     } catch (err) {
-      if (alive()) setError(err instanceof Error ? err.message : "This file could not be read.");
+      console.error(err);
+      if (alive()) setError(ownWords(err, "This file could not be read."));
     }
   }
 

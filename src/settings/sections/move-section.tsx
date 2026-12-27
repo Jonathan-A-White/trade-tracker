@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useAlive } from "pwa-kit/alive";
 import { localDay } from "@/core/local-day";
+import { ownWords } from "@/core/own-words";
 import { packCounts, packPhone, type PackCounts } from "@/move/pack";
 import { turnNotifyOff } from "@/move/notify-off";
 import { UnpackFile, UnpackedNote } from "@/move/unpack-file";
@@ -35,7 +36,8 @@ export function MoveSection() {
       setPacked(packCounts(pack));
       setNotifyKept(!off);
     } catch (err) {
-      if (alive()) setError(err instanceof Error ? err.message : "This phone could not be packed.");
+      console.error(err);
+      if (alive()) setError(ownWords(err, "This phone could not be packed."));
     } finally {
       if (alive()) setPacking(false);
     }

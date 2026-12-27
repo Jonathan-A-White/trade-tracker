@@ -1,6 +1,7 @@
 import { Blob as NodeBlob } from "node:buffer";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import Dexie from "dexie";
 import { db } from "@/db/database";
 import { reloadPage } from "@/move/reload";
 import { MoveSection } from "./move-section";
@@ -113,6 +114,56 @@ describe("MoveSection", () => {
     await userEvent.setup({ advanceTimers: () => {} }).click(screen.getByRole("button", { name: "Pack up this phone" }));
     await waitFor(() => expect(screen.getByText(/^Packed: 0 stores/)).toBeInTheDocument());
     expect(screen.getByText(/could not turn notifications off/i)).toBeInTheDocument();
+  });
+
+  describe("pack refused in plain words", () => {
+    const INTERNAL = "DatabaseClosedError: Database has been closed";
+    const refusal = () => new Dexie.DatabaseClosedError(INTERNAL);
+    const otherPack = () =>
+      new File(
+        [JSON.stringify({ version: 1, app: "trade-tracker", from: "http://old.example", when: "2026-11-05T20:00:00.000Z", db: { schema: db.verno, tables: {} }, storage: {} })],
+        "move.json",
+        { type: "application/json" },
+      );
+    const upload = (file: File) => userEvent.setup({ advanceTimers: () => {} }).upload(screen.getByLabelText("Pack file"), file);
+    const says = async (words: string) => {
+      const line = await screen.findByText(words);
+      expect(line).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent("Database");
+      expect(console.error).toHaveBeenCalled();
+    };
+
+    beforeEach(() => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    it("when the database refuses the pack", async () => {
+      vi.spyOn(db, "transaction").mockRejectedValue(refusal());
+      render(<MoveSection />);
+      await userEvent.setup({ advanceTimers: () => {} }).click(screen.getByRole("button", { name: "Pack up this phone" }));
+      await says("This phone could not be packed.");
+    });
+
+    it("when the database refuses the look at what the phone holds", async () => {
+      vi.spyOn(db.Table.prototype, "count").mockRejectedValue(refusal());
+      render(<MoveSection />);
+      await upload(otherPack());
+      await says("This file could not be read.");
+    });
+
+    it("when the database refuses the restore", async () => {
+      vi.spyOn(db, "transaction").mockRejectedValue(refusal());
+      render(<MoveSection />);
+      await upload(otherPack());
+      await says("This file could not be unpacked.");
+    });
+
+    it("but the pack's own refusal is still said", async () => {
+      render(<MoveSection />);
+      await upload(new File(["{nope"], "x.json", { type: "application/json" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("This file is not a Trade Tracker pack.");
+      expect(console.error).toHaveBeenCalled();
+    });
   });
 
   describe("Unpack from a file", () => {
