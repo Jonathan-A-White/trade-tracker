@@ -1,7 +1,7 @@
 import { useState, useRef } from "react";
 import { SaveError } from "@/components/feedback/save-error";
 import { localDay } from "@/core/local-day";
-import { EXPORT_FAILED, useSave } from "@/hooks/use-save";
+import { EXPORT_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
 import { exportTripsData, downloadAsFile } from "@/services/export-service";
 import { validateTripsImportData, importTripsData } from "@/services/import-service";
 import {
@@ -23,6 +23,7 @@ export function TripsTransferSection() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const { save: tryExport, error: exportError } = useSave();
+  const sayIfLeft = useSayIfLeft();
 
   function handleExport() {
     void tryExport(
@@ -61,17 +62,20 @@ export function TripsTransferSection() {
   }
 
   async function handleConfirmImport() {
-    if (!pendingData) return;
+    const data = pendingData;
+    if (!data) return;
     setImporting(true);
     setShowConfirm(false);
     try {
-      const imported = await importTripsData(pendingData);
+      const imported = await importTripsData(data);
       setResult(imported);
       setPendingData(null);
     } catch (err) {
       console.error(err);
       // the import is one transaction, so a refusal leaves the phone as it was
-      setError("The trips were not imported. Nothing on this phone was changed.");
+      if (!sayIfLeft(err, "The trips were not imported.", () => importTripsData(data))) {
+        setError("The trips were not imported. Nothing on this phone was changed.");
+      }
     } finally {
       setImporting(false);
       if (fileRef.current) fileRef.current.value = "";

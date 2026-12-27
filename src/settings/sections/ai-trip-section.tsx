@@ -2,6 +2,7 @@ import { useState, useRef } from "react";
 import { Link, useNavigate } from "react-router";
 import { link } from "pwa-kit/settings";
 import { useAiAllowed } from "@/factory";
+import { useSayIfLeft } from "@/hooks/use-save";
 import { SETTINGS_PATH } from "../registry";
 import { validateTripImportData, importTripFromAI, TRIP_NOT_IMPORTED } from "@/services/trip-exchange-service";
 import { ErrorNote, SectionCard, SectionNote } from "../parts";
@@ -9,6 +10,7 @@ import { ErrorNote, SectionCard, SectionNote } from "../parts";
 export function AiTripSection() {
   const navigate = useNavigate();
   const allowed = useAiAllowed();
+  const sayIfLeft = useSayIfLeft();
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{
@@ -40,7 +42,10 @@ export function AiTripSection() {
           setResult(await importTripFromAI(text));
         } catch (err) {
           console.error(err);
-          setError(TRIP_NOT_IMPORTED);
+          // one transaction, so Try again cannot make the trip twice
+          if (!sayIfLeft(err, "The trip from the AI file was not imported.", () => importTripFromAI(text))) {
+            setError(TRIP_NOT_IMPORTED);
+          }
         } finally {
           setImporting(false);
           if (fileRef.current) fileRef.current.value = "";
