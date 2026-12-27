@@ -2,8 +2,10 @@
 // amount, date and category, and an Undo that puts it back through the YNAB writer's restore(). The rule is kept unless he taps "Stop this rule".
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import { SaveError } from "@/components/feedback/save-error";
 import { db } from "@/db/database";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
+import { REMOVE_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
 import { useYnabOn } from "@/settings/connections";
 import { PayeeRuleRepository, RuleApprovalRepository, undoRuleApproval } from "@/ynab/payee-rules";
 import { useCleanupDeps } from "./sort-context";
@@ -24,6 +26,8 @@ export function ApprovedForYou() {
   const { restore } = useCleanupDeps();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const sayIfLeft = useSayIfLeft();
+  const { save: tryStop, error: stopError } = useSave();
   const approvals = useLiveQuery(async () => {
     const connection = await new YnabRepository().getConnection();
     return connection ? new RuleApprovalRepository().recent(connection.budgetId) : [];
@@ -43,7 +47,10 @@ export function ApprovedForYou() {
     try {
       await undoRuleApproval(approval, restore);
     } catch (err) {
-      setError(`Could not undo that: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
+      const again = () => undoRuleApproval(approval, restore);
+      if (!sayIfLeft(err, `The approval of ${approval.payee} was not undone.`, again)) {
+        setError(`Could not undo that: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
+      }
     } finally {
       setBusy(null);
     }
@@ -57,6 +64,7 @@ export function ApprovedForYou() {
           {error}
         </p>
       )}
+      <SaveError error={stopError} />
       <ul aria-label="Approved for you" className="space-y-2">
         {approvals.map((a) => (
           <li key={a.id} className={ROW}>
@@ -77,7 +85,13 @@ export function ApprovedForYou() {
                 Undo
               </button>
               {standing.has(a.ruleKey) && (
-                <button type="button" onClick={() => void new PayeeRuleRepository().remove(a.ruleKey)} className={SMALL_BUTTON}>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void tryStop(() => new PayeeRuleRepository().remove(a.ruleKey), { failed: REMOVE_FAILED, left: `The rule for ${a.payee} was not removed.` })
+                  }
+                  className={SMALL_BUTTON}
+                >
                   Stop this rule
                 </button>
               )}
