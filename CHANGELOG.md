@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.220
+_2026-12-27_
+- Fixed: Importing a trips file again now gives lines showing "Unknown Item" their item back, and the import box says items are added too.
+
 ## 0.1.219
 _2026-12-27_
 - Fixed: The "View Full Price History Report" button on an item now opens its price report instead of a missing page.
