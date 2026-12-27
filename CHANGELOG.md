@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.221
+_2026-12-27_
+- Fixed: The move file is named with your own day, a trip file with only a date lands on that day, and clearing a date box no longer breaks the Spending page.
+
 ## 0.1.220
 _2026-12-27_
 - Fixed: Importing a trips file again now gives lines showing "Unknown Item" their item back, and the import box says items are added too.
