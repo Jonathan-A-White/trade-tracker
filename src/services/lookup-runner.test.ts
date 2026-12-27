@@ -1509,3 +1509,40 @@ describe("LookupRunner when the answer is refused by the phone", () => {
     expect(fake.client.awaitAnswer).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("LookupRunner while an answer is saved", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("starts no second wait for a lookup while its answer is being saved", async () => {
+    const trip = await startTrip();
+    const lookup = await queueLookup(trip.id);
+    const fake = fakeClient();
+    const apply = PendingLookupRepository.prototype.applyAnswer;
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    const applied = vi
+      .spyOn(PendingLookupRepository.prototype, "applyAnswer")
+      .mockImplementation(async function (this: PendingLookupRepository, ...args) {
+        await held;
+        return apply.apply(this, args);
+      });
+    const runner = makeRunner(fake.client);
+    await waitFor(() => expect(fake.waiting.has("direct:tx1")).toBe(true));
+    fake.waiting.get("direct:tx1")!.resolve(answered("direct:tx1", goodAnswer));
+    await waitFor(() => expect(applied).toHaveBeenCalled());
+
+    // a whole pass over the queue while the answer is not yet on the phone
+    const read = vi.spyOn(PendingLookupRepository.prototype, "listRunnable");
+    runner.kick();
+    await waitFor(() => expect(read).toHaveBeenCalled());
+    await read.mock.results[0].value;
+    await new Promise((r) => setTimeout(r, 0));
+    letGo();
+
+    await waitFor(async () => expect((await lookups.getById(lookup.id))?.status).toBe("applied"));
+    expect(fake.client.awaitAnswer).toHaveBeenCalledTimes(1);
+    expect(applied).toHaveBeenCalledTimes(1);
+  });
+});

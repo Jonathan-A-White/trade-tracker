@@ -134,6 +134,8 @@ export class LookupRunner {
   private readonly waiters = new Map<string, Waiter>();
   /** Lookups whose limit is being dealt with (sent again, or marked not come back): not waited on until that is done. */
   private readonly atLimit = new Set<string>();
+  /** Lookups whose answer is being saved: still at-the-factory in the store, not waited on until that is done. */
+  private readonly settling = new Set<string>();
   private backingOff = false;
   /** Sends the phone has not saved, by lookup id. */
   private readonly owed = new Map<string, OwedMark>();
@@ -260,7 +262,8 @@ export class LookupRunner {
     if (this.visible && !this.stopped && Date.now() >= this.retryAt) {
       for (const lookup of lookups) {
         if (lookup.status !== "at-the-factory" || !lookup.gristTxid) continue;
-        if (this.waiters.has(lookup.id) || this.atLimit.has(lookup.id) || this.resting.has(lookup.id)) continue;
+        const busy = this.atLimit.has(lookup.id) || this.settling.has(lookup.id);
+        if (busy || this.waiters.has(lookup.id) || this.resting.has(lookup.id)) continue;
         this.wait(client, lookup);
       }
     }
@@ -384,10 +387,17 @@ export class LookupRunner {
     };
     client.awaitAnswer(txid, controller.signal).then(
       async (record) => {
-        forget();
-        this.failures = 0;
-        this.setBackingOff(false);
-        await this.settle(id, record);
+        this.settling.add(id);
+        try {
+          forget();
+          this.failures = 0;
+          this.setBackingOff(false);
+          await this.settle(id, record);
+        } finally {
+          this.settling.delete(id);
+          // a pass made meanwhile left it alone
+          this.kick();
+        }
       },
       (err: unknown) => {
         forget();
