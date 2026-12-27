@@ -10,7 +10,8 @@ import { ReceiptReconcileCard } from "./receipt-reconcile-card";
 import { FactoryProvider, useFactory } from "@/contexts/factory-context";
 import { db } from "@/db/database";
 import type { PasskeyPort } from "@/services/passkey";
-import { sendReceipt, type ReceiptClient } from "@/services/receipt-reconcile";
+import { addReceiptLineAsItem, sendReceipt, type ReceiptClient } from "@/services/receipt-reconcile";
+import { holdToRefuse, leaveThenRefuse, renderToLeave, tryAgain } from "@/test/leaving";
 import type { TripItem } from "@/contracts/types";
 
 // a test that sends puts a stand-in here; left null, the card has the real factory's door
@@ -24,6 +25,13 @@ vi.mock("@/hooks/use-receipt-client", async (importOriginal) => {
     },
   };
 });
+
+// a chosen photo is handed over as it is: there is no canvas here to redraw it on
+const still = vi.hoisted(() => ({ blob: null as Blob | null }));
+vi.mock("@/scanner/capture-still", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/scanner/capture-still")>()),
+  stillFromFile: async () => still.blob,
+}));
 
 const PRF_SECRET = new Uint8Array(32).fill(7);
 const checkedAt = "2026-10-05T00:00:00.000Z";
@@ -359,5 +367,101 @@ describe("Check against the receipt: a refused Send again", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(vi.mocked(client.send).mock.calls.map((call) => call[0].photos.length)).toEqual([1, 1]);
     expect((await db.trips.get("t-post"))?.receiptPending?.error).toBeUndefined();
+  });
+});
+
+describe("Check against the receipt: a write that fails after leaving the page", () => {
+  const lines = [
+    { text: "BREAD", price: 2.5, quantity: 1, weightLbs: null, tripItemId: null, confidence: "low" as const },
+    { text: "JAM", price: 4, quantity: 1, weightLbs: null, tripItemId: null, confidence: "low" as const },
+  ];
+
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await db.trips.put({
+      id: "t-left",
+      storeId: "s1",
+      status: "completed",
+      startedAt: 1,
+      scannedSubtotal: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      receiptReconcile: { changes: [], unmatched: lines, matchedTripItemIds: [], added: [], total: 6.5, unreadable: null },
+    });
+  });
+  afterEach(() => {
+    door.getClient = null;
+    still.blob = null;
+    vi.restoreAllMocks();
+  });
+
+  function renderLeft() {
+    return renderToLeave(
+      <MemoryRouter>
+        <FactoryProvider checkLicence={async () => held} passkeyPort={fakePort()}>
+          <ReceiptReconcileCard tripId="t-left" onTotal={() => {}} />
+        </FactoryProvider>
+      </MemoryRouter>,
+    );
+  }
+
+  const unmatched = async () => (await db.trips.get("t-left"))?.receiptReconcile?.unmatched.map((line) => line.text);
+
+  it("fails after leaving: the receipt line is named, and Try again places that line though another moved it", async () => {
+    const user = userEvent.setup();
+    renderLeft();
+    await screen.findByText("JAM");
+    const write = holdToRefuse(db, "transaction");
+    await user.click(screen.getAllByRole("button", { name: "Add as new item" })[1]!);
+
+    const words = "The receipt line JAM was not placed.";
+    await leaveThenRefuse(user, write, words);
+    await addReceiptLineAsItem("t-left", 0);
+    await tryAgain(user, words);
+    expect(await unmatched()).toEqual([]);
+    expect((await db.items.toArray()).map((item) => item.name).sort()).toEqual(["BREAD", "JAM"]);
+  });
+
+  function fakeClient() {
+    return {
+      send: vi.fn(async () => "direct:tx1"),
+      awaitAnswer: vi.fn(() => new Promise<never>(() => {})),
+    } satisfies ReceiptClient;
+  }
+
+  it("fails after leaving: a receipt sent again is named, and Try again sends it", async () => {
+    const client = fakeClient();
+    await sendReceipt(client, "t-left", [{ bytes: new Uint8Array([1]), mime: "image/jpeg" }]);
+    const pending = (await db.trips.get("t-left"))!.receiptPending!;
+    await db.trips.update("t-left", { receiptPending: { ...pending, error: "Too dark." } });
+    door.getClient = () => client;
+    const user = userEvent.setup();
+    renderLeft();
+    const write = holdToRefuse(client, "send");
+    await user.click(await screen.findByRole("button", { name: "Send again" }));
+
+    const words = "The receipt could not be sent: no room";
+    await leaveThenRefuse(user, write, words);
+    await tryAgain(user, words);
+    expect((await db.trips.get("t-left"))?.receiptPending?.error).toBeUndefined();
+  });
+
+  it("fails after leaving: a receipt whose photo cannot be read is named, and Try again sends it", async () => {
+    const client = fakeClient();
+    door.getClient = () => client;
+    still.blob = new Blob([new Uint8Array([1])], { type: "image/jpeg" });
+    still.blob.arrayBuffer = async () => new Uint8Array([1]).buffer;
+    const user = userEvent.setup();
+    renderLeft();
+    await user.upload(await screen.findByTestId("receipt-file-input"), new File(["x"], "r.jpg", { type: "image/jpeg" }));
+    const write = holdToRefuse(still.blob, "arrayBuffer");
+    await user.click(await screen.findByRole("button", { name: "Send receipt" }));
+
+    const words = "The receipt was not sent.";
+    await leaveThenRefuse(user, write, words);
+    await tryAgain(user, words);
+    expect(client.send).toHaveBeenCalledTimes(1);
   });
 });

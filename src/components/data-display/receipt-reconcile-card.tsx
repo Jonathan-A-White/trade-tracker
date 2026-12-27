@@ -20,7 +20,7 @@ import {
   receiptTimedOut,
   sendReceipt,
 } from "@/services/receipt-reconcile";
-import type { ReceiptChange } from "@/contracts/types";
+import type { ReceiptChange, ReceiptReconcileAnswerLine } from "@/contracts/types";
 
 /** The grind takes one to three photos of a receipt. */
 export const MAX_RECEIPT_PHOTOS = 3;
@@ -33,6 +33,15 @@ interface ReceiptReconcileCardProps {
 
 async function toPhoto(blob: Blob): Promise<Photo> {
   return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: blob.type };
+}
+
+/** Try again for a receipt line: the line is found afresh, since placing another one moves those after it. */
+async function placeAgain(tripId: string, line: ReceiptReconcileAnswerLine, action: (index: number) => Promise<boolean>) {
+  const unmatched = (await db.trips.get(tripId))?.receiptReconcile?.unmatched ?? [];
+  const index = unmatched.findIndex((other) => JSON.stringify(other) === JSON.stringify(line));
+  // gone: placed since, or a new receipt's answer replaced it
+  if (index < 0) return;
+  if (!(await action(index))) throw new Error("The receipt line was not placed.");
 }
 
 function formatSentTime(sentAt: number): string {
@@ -144,6 +153,14 @@ export function ReceiptReconcileCard({ tripId, onTotal }: ReceiptReconcileCardPr
     if (photos.length + 1 >= MAX_RECEIPT_PHOTOS) setCameraOpen(false);
   }
 
+  /** The send as the notice's Try again makes it, with no card left to draw: rejects so the notice stays. */
+  async function post(sentPhotos: Photo[]) {
+    const client = getClient();
+    if (!client) throw new Error("The factory is not ready.");
+    const outcome = await sendReceipt(client, tripId, sentPhotos);
+    if (!outcome.ok) throw new Error(outcome.error);
+  }
+
   async function send(sentPhotos: Photo[]) {
     const client = getClient();
     if (!client) {
@@ -156,7 +173,7 @@ export function ReceiptReconcileCard({ tripId, onTotal }: ReceiptReconcileCardPr
     try {
       const outcome = await sendReceipt(client, tripId, sentPhotos);
       if (!outcome.ok) {
-        setError(outcome.error);
+        if (!sayIfLeft(outcome, outcome.error, () => post(sentPhotos))) setError(outcome.error);
         return;
       }
       setMatching(null);
@@ -167,11 +184,14 @@ export function ReceiptReconcileCard({ tripId, onTotal }: ReceiptReconcileCardPr
   }
 
   async function handleSend() {
+    const read = () => Promise.all(photos.map(toPhoto));
     try {
-      await send(await Promise.all(photos.map(toPhoto)));
+      await send(await read());
     } catch (err) {
       console.error("Failed to send the receipt:", err);
-      setError("The receipt could not be sent. Please try again.");
+      if (!sayIfLeft(err, "The receipt was not sent.", async () => post(await read()))) {
+        setError("The receipt could not be sent. Please try again.");
+      }
     }
   }
 
@@ -215,13 +235,16 @@ export function ReceiptReconcileCard({ tripId, onTotal }: ReceiptReconcileCardPr
     }
   }
 
-  async function place(action: () => Promise<boolean>) {
+  async function place(line: ReceiptReconcileAnswerLine, index: number, action: (at: number) => Promise<boolean>) {
     setError(null);
     try {
-      await action();
+      await action(index);
     } catch (err) {
       console.error("Failed to place the receipt line:", err);
-      setError("That receipt line could not be placed. Please try again.");
+      const again = () => placeAgain(tripId, line, action);
+      if (!sayIfLeft(err, `The receipt line ${line.text} was not placed.`, again)) {
+        setError("That receipt line could not be placed. Please try again.");
+      }
     } finally {
       setMatching(null);
     }
@@ -410,7 +433,7 @@ export function ReceiptReconcileCard({ tripId, onTotal }: ReceiptReconcileCardPr
                           <button
                             key={tripLine.id}
                             type="button"
-                            onClick={() => place(() => matchReceiptLine(tripId, index, tripLine.id))}
+                            onClick={() => place(line, index, (at) => matchReceiptLine(tripId, at, tripLine.id))}
                             className={`${secondary} block w-full text-left`}
                           >
                             {tripLine.name} ({formatCurrency(tripLine.price)})
@@ -427,7 +450,7 @@ export function ReceiptReconcileCard({ tripId, onTotal }: ReceiptReconcileCardPr
                         </button>
                         <button
                           type="button"
-                          onClick={() => place(() => addReceiptLineAsItem(tripId, index))}
+                          onClick={() => place(line, index, (at) => addReceiptLineAsItem(tripId, at))}
                           className={secondary}
                         >
                           Add as new item
