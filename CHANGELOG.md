@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.222
+_2026-12-27_
+- Fixed: Settings now has a "Backup and CSV" row, so you can back up your data to a file, restore it or export CSV files.
+
 ## 0.1.221
 _2026-12-27_
 - Fixed: The move file is named with your own day, a trip file with only a date lands on that day, and clearing a date box no longer breaks the Spending page.
