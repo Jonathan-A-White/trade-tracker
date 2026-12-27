@@ -1,9 +1,13 @@
 import { Blob } from "node:buffer";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useRoutes } from "react-router";
 import { ItemDetailPage } from "./item-detail-page";
+import { ActiveTripProvider } from "@/contexts/active-trip-context";
+import { FactoryProvider } from "@/contexts/factory-context";
 import { ThemeProvider } from "@/contexts/theme-context";
+import { ToastProvider } from "@/contexts/toast-context";
+import { appRoutes } from "@/routes";
 import { db } from "@/db/database";
 import { ItemRepository } from "@/db/repositories/item-repository";
 import { PendingLookupRepository } from "@/db/repositories/pending-lookup-repository";
@@ -38,6 +42,10 @@ const tripRepo = new TripRepository();
 function Where() {
   const loc = useLocation();
   return <p data-testid="where">{loc.pathname + loc.search}</p>;
+}
+
+function AppRoutes() {
+  return useRoutes(appRoutes);
 }
 
 function renderPage(id: string) {
@@ -323,5 +331,54 @@ describe("ItemDetailPage a stored price of 0", () => {
     expect(screen.queryByRole("heading", { name: "Price History" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "View Full Price History Report" })).not.toBeInTheDocument();
     expect((await db.priceHistory.get("p0"))?.price).toBe(0);
+  });
+});
+
+describe("ItemDetailPage View Full Price History Report", () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+    localStorage.setItem("tradetracker-theme", "light");
+  });
+
+  async function withOnePrice() {
+    const now = Date.now();
+    await db.stores.put({ id: "s1", name: "Corner Shop", createdAt: now, updatedAt: now });
+    const milk = await seedItem();
+    await db.priceHistory.put({ id: "p0", itemId: milk.id, storeId: "s1", tripItemId: "line0", price: 4, recordedAt: now });
+    return milk;
+  }
+
+  it("opens the item's price report", async () => {
+    const milk = await withOnePrice();
+    const user = userEvent.setup();
+    renderPage(milk.id);
+
+    await user.click(await screen.findByRole("button", { name: "View Full Price History Report" }));
+
+    expect(screen.getByTestId("where")).toHaveTextContent(`/reports/price/${milk.id}`);
+  });
+
+  it("lands on the price report in the app's own routes, not the not-found page", async () => {
+    const milk = await withOnePrice();
+    const user = userEvent.setup();
+    render(
+      <ThemeProvider>
+        <ActiveTripProvider>
+          <ToastProvider>
+            <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "x" })}>
+              <MemoryRouter initialEntries={[`/items/${milk.id}`]}>
+                <AppRoutes />
+              </MemoryRouter>
+            </FactoryProvider>
+          </ToastProvider>
+        </ActiveTripProvider>
+      </ThemeProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "View Full Price History Report" }));
+
+    expect(await screen.findByRole("heading", { name: "All Price Records" })).toBeInTheDocument();
+    expect(screen.queryByText("This page doesn't exist.")).not.toBeInTheDocument();
   });
 });

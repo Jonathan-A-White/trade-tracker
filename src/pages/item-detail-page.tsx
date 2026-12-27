@@ -298,7 +298,7 @@ export function ItemDetailPage() {
                 <div className="text-center">
                   <button
                     type="button"
-                    onClick={() => navigate(`/items/${id}/price-history`)}
+                    onClick={() => navigate(`/reports/price/${id}`)}
                     className="text-sm text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 font-medium cursor-pointer"
                   >
                     View Full Price History Report
