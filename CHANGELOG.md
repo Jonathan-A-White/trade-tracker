@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.217
+_2026-12-27_
+- Fixed: A price of $0.00 saved by an old import no longer shows in an item's price history, chart or report.
+
 ## 0.1.216
 _2026-12-27_
 - Fixed: A charge already entered in YNAB under an earlier date is no longer entered a second time.
