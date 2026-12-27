@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent 
 import { Link } from "react-router";
 import type { CheckImage, YnabCategory, YnabPayeeRule, YnabRestore } from "@/contracts/types";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
+import { ownWords } from "@/core/own-words";
 import { SaveError } from "@/components/feedback/save-error";
 import { PageHeader } from "@/components/layout/page-header";
 import { UndoNotice } from "@/components/undo-notice";
@@ -408,7 +409,7 @@ function PayeeRules({ restore }: { restore: ((restores: readonly YnabRestore[]) 
       if (sayIfLeft(err, `The rule for ${rule.payee} was not removed.`, write)) return;
       setAsking(null);
       // only a put back goes to YNAB, whose reason helps him
-      setError(putBack ? `Could not put them back: ${err instanceof Error ? err.message : "YNAB did not answer."}` : REMOVE_FAILED);
+      setError(putBack ? `Could not put them back: ${ownWords(err, "YNAB did not answer.")}` : REMOVE_FAILED);
     } finally {
       setBusy(false);
     }
@@ -578,7 +579,8 @@ export default function CleanupPage() {
         setWriteError(null);
         setPhase({ state: "ready" });
       } catch (err) {
-        if (!cancelled) setPhase({ state: "failed", error: err instanceof Error ? err.message : "YNAB could not be read." });
+        console.error(err);
+        if (!cancelled) setPhase({ state: "failed", error: ownWords(err, "YNAB could not be read.") });
       }
     })();
     return () => {
@@ -700,7 +702,8 @@ export default function CleanupPage() {
       note(item.id, !read ? "The image was read, but it said nothing to go by." : keepChoice ? "The image was read. Your category is kept." : null, READING);
     } catch (err) {
       if (!(await onCard())) return;
-      const why = run.signal.aborted ? "The factory took too long." : err instanceof Error && err.message ? err.message : "The factory did not answer.";
+      console.error(err);
+      const why = run.signal.aborted ? "The factory took too long." : ownWords(err, "The factory did not answer.");
       note(item.id, `The image is kept, but it could not be read: ${why}`, READING);
     } finally {
       clearTimeout(deadline);
@@ -780,8 +783,9 @@ export default function CleanupPage() {
       setStart((s) => Math.max(0, s - before));
       setUndoable({ kind: "always", done, items: targets, categoryName });
     } catch (err) {
+      console.error(err);
       if (sayIfLeft(err, `${group.payee} was not set to always go to ${categoryName}.`, write)) return;
-      setWriteError(`Could not approve these: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
+      setWriteError(`Could not approve these: ${ownWords(err, "YNAB did not answer.")}`);
     } finally {
       setSaving(false);
     }
@@ -799,8 +803,9 @@ export default function CleanupPage() {
       setStart(0);
       setUndoable(null);
     } catch (err) {
+      console.error(err);
       if (sayIfLeft(err, "Your approvals were not undone.", write)) return;
-      setWriteError(`Could not undo: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
+      setWriteError(`Could not undo: ${ownWords(err, "YNAB did not answer.")}`);
     } finally {
       setSaving(false);
     }
@@ -824,8 +829,9 @@ export default function CleanupPage() {
       setPairs((all) => all.filter((p) => !done.has(p.id)));
       setMerged(merges.length);
     } catch (err) {
+      console.error(err);
       if (sayIfLeft(err, "The transactions were not merged.", write)) return;
-      setWriteError(`Could not merge these: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
+      setWriteError(`Could not merge these: ${ownWords(err, "YNAB did not answer.")}`);
     } finally {
       setSaving(false);
     }
@@ -855,8 +861,9 @@ export default function CleanupPage() {
       });
       setStart((s) => Math.max(0, s - before));
     } catch (err) {
+      console.error(err);
       if (sayIfLeft(err, `The ${item.payee} charge was not dropped.`, write)) return;
-      setWriteError(`Could not drop this: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
+      setWriteError(`Could not drop this: ${ownWords(err, "YNAB did not answer.")}`);
     } finally {
       setSaving(false);
     }
@@ -878,8 +885,9 @@ export default function CleanupPage() {
       // kept for Undo, as the YNAB writer's restore() takes them; a split or transfer keeps the category Approve never touched
       setUndoable({ kind: "page", restores: picked.map((i) => ({ id: i.id, ...(i.fixedLabel ? {} : { categoryId: i.ynabCategoryId }), ...(i.writeMemo ? { memo: i.memo } : {}) })), items: picked });
     } catch (err) {
+      console.error(err);
       if (sayIfLeft(err, picked.length === 1 ? "1 transaction was not approved." : `${picked.length} transactions were not approved.`, write)) return;
-      setWriteError(`Could not approve these: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
+      setWriteError(`Could not approve these: ${ownWords(err, "YNAB did not answer.")}`);
     } finally {
       setSaving(false);
     }

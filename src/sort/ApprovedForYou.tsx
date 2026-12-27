@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { SaveError } from "@/components/feedback/save-error";
+import { ownWords } from "@/core/own-words";
 import { db } from "@/db/database";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { REMOVE_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
@@ -47,9 +48,10 @@ export function ApprovedForYou() {
     try {
       await undoRuleApproval(approval, restore);
     } catch (err) {
+      console.error(err);
       const again = () => undoRuleApproval(approval, restore);
       if (!sayIfLeft(err, `The approval of ${approval.payee} was not undone.`, again)) {
-        setError(`Could not undo that: ${err instanceof Error ? err.message : "YNAB did not answer."}`);
+        setError(`Could not undo that: ${ownWords(err, "YNAB did not answer.")}`);
       }
     } finally {
       setBusy(null);

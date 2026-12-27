@@ -1,5 +1,6 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import Dexie from "dexie";
 import { FactoryProvider } from "@/contexts/factory-context";
 import { db } from "@/db/database";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
@@ -67,6 +68,36 @@ describe("Approved for you: a write that fails after leaving Home", () => {
     await leaveThenRefuse(user, write, words);
     await tryAgain(user, words);
     expect(await new PayeeRuleRepository().get("chewy")).toBeUndefined();
+  });
+
+  it("says a database failure in plain words when the Undo is refused", async () => {
+    const writer = {
+      create: vi.fn(),
+      restore: vi.fn(async () => {
+        throw new Dexie.DatabaseClosedError("DatabaseClosedError: Database has been closed");
+      }),
+    } satisfies SortWriter;
+    const user = userEvent.setup();
+    renderList(writer);
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not undo that: YNAB did not answer\.$/);
+    expect(console.error).toHaveBeenCalled();
+  });
+
+  it("says a database failure in plain words only for the database: a YNAB refusal's own words stay", async () => {
+    const writer = {
+      create: vi.fn(),
+      restore: vi.fn(async () => {
+        throw new Error("YNAB did not accept these (400).");
+      }),
+    } satisfies SortWriter;
+    const user = userEvent.setup();
+    renderList(writer);
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not undo that: YNAB did not accept these (400).");
+    expect(console.error).toHaveBeenCalled();
   });
 
   it("a refused Stop this rule while he is on Home: says so on the page", async () => {

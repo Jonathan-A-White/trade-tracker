@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import Dexie from "dexie";
 import { MemoryRouter, useRoutes } from "react-router";
 import { tapSettings } from "pwa-kit/tap";
 import { FactoryProvider } from "@/contexts/factory-context";
@@ -1875,5 +1876,178 @@ describe("Clean up: a payee rule's removal is refused", () => {
     await user.click(await screen.findByRole("button", { name: "Yes" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not put them back: .*(YNAB|500)/);
     expect(await db.ynabPayeeRules.count()).toBe(1);
+  });
+});
+
+describe("Clean up: a database failure in plain words (mw-mr4xgrw.209)", () => {
+  const INTERNAL = "DatabaseClosedError: Database has been closed";
+  const refused = async (): Promise<never> => {
+    throw new Dexie.DatabaseClosedError(INTERNAL);
+  };
+  // YNAB saying no in its own words, for one method only
+  const yNabSaysNo = (method: string) => {
+    const real = ynab.fetch;
+    ynab.fetch = async (input, init) => ((init?.method ?? "GET") === method ? new Response("{}", { status: 401 }) : real(input, init));
+  };
+  const writerWith = (over: Partial<ReturnType<typeof createYnabWriter>>) => ({
+    writer: { ...createYnabWriter({ getClient: async () => createYnabClient("good", ynab.fetch) }), ...over },
+  });
+  const says = async (words: string) => {
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(words));
+    expect(document.body).not.toHaveTextContent("Database");
+    expect(console.error).toHaveBeenCalled();
+  };
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reading YNAB", async () => {
+    renderPage({ ynabClient: refused });
+    await says("YNAB could not be read.");
+  });
+
+  it("reading YNAB: a refusal's own words stay", async () => {
+    yNabSaysNo("GET");
+    renderPage();
+    await says("YNAB did not accept this token.");
+  });
+
+  it("the payee rules' approval on opening", async () => {
+    await db.ynabPayeeRules.put({ key: "shell", budgetId: "b1", payee: "Shell", categoryId: "c2", createdAt: 1, approved: 0 });
+    renderPage(writerWith({ approve: refused }));
+    await says("Could not approve 1 from payee rules: YNAB did not answer.");
+  });
+
+  it("approve", async () => {
+    const user = userEvent.setup();
+    renderPage(writerWith({ approve: refused }));
+    await screen.findByRole("group", { name: "Trader Joe's" });
+    await user.click(screen.getByRole("button", { name: "Approve 2" }));
+    await says("Could not approve these: YNAB did not answer.");
+  });
+
+  it("Always", async () => {
+    const user = userEvent.setup();
+    renderPage(writerWith({ approve: refused }));
+    const tj = await screen.findByRole("group", { name: "Trader Joe's" });
+    await user.click(within(tj).getByRole("button", { name: "Always Groceries" }));
+    await says("Could not approve these: YNAB did not answer.");
+  });
+
+  it("approve: a refusal's own words stay", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("group", { name: "Trader Joe's" });
+    ynab.failNextBulk = 400;
+    await user.click(screen.getByRole("button", { name: "Approve 2" }));
+    await says("Could not approve these: YNAB did not accept these (400).");
+  });
+
+  it("undo", async () => {
+    const user = userEvent.setup();
+    renderPage(writerWith({ restore: refused }));
+    await screen.findByRole("group", { name: "Trader Joe's" });
+    await user.click(screen.getByRole("button", { name: "Approve 2" }));
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await says("Could not undo: YNAB did not answer.");
+  });
+
+  it("undo: a refusal's own words stay", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("group", { name: "Trader Joe's" });
+    await user.click(screen.getByRole("button", { name: "Approve 2" }));
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    ynab.failNextBulk = 400;
+    await user.click(undo);
+    await says("Could not undo: YNAB did not accept these (400).");
+  });
+
+  const removePuttingBack = async (user: ReturnType<typeof userEvent.setup>) => {
+    const tj = await screen.findByRole("group", { name: "Trader Joe's" });
+    await user.click(within(tj).getByRole("button", { name: "Always Groceries" }));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Payee rules" }));
+    const item = within(await screen.findByRole("list", { name: "Payee rules" })).getByRole("listitem");
+    await user.click(within(item).getByRole("button", { name: "Remove" }));
+    await user.click(await screen.findByRole("button", { name: "Yes" }));
+  };
+
+  it("put back, the database's refusal and then YNAB's own", async () => {
+    const user = userEvent.setup();
+    const real = createYnabWriter({ getClient: async () => createYnabClient("good", ynab.fetch) });
+    renderPage(writerWith({ restore: vi.fn(real.restore).mockImplementationOnce(refused) }));
+    await removePuttingBack(user);
+    await says("Could not put them back: YNAB did not answer.");
+
+    // the rule still stands: he removes it again, and this time it is YNAB that says no
+    ynab.failNextBulk = 400;
+    await user.click(within(screen.getByRole("list", { name: "Payee rules" })).getByRole("button", { name: "Remove" }));
+    await user.click(await screen.findByRole("button", { name: "Yes" }));
+    await says("Could not put them back: YNAB did not accept these (400).");
+  });
+
+  describe("charges in YNAB twice", () => {
+    beforeEach(() => {
+      const { bank, tracker } = doubledCharges("a1");
+      ynab.transactions.push(...bank, ...tracker);
+    });
+
+    it("merge", async () => {
+      const user = userEvent.setup();
+      renderPage(writerWith({ mergePairs: refused }));
+      await user.click(await screen.findByRole("button", { name: "Merge all 2" }));
+      await says("Could not merge these: YNAB did not answer.");
+    });
+
+    it("merge: a refusal's own words stay", async () => {
+      const user = userEvent.setup();
+      renderPage();
+      await screen.findByRole("button", { name: "Merge all 2" });
+      ynab.failNextBulk = 400;
+      await user.click(screen.getByRole("button", { name: "Merge all 2" }));
+      await says("Could not merge these: YNAB did not accept these (400).");
+    });
+  });
+
+  describe("a possible duplicate hold", () => {
+    beforeEach(() => {
+      ynab.transactions.push(unapproved("NORWALK HOS DANBURY USA", null, "2026-11-21", { id: "dh3", amount: -10 }));
+    });
+
+    const dropIt = async (user: ReturnType<typeof userEvent.setup>) => {
+      const small = await screen.findByRole("group", { name: "NORWALK HOS DANBURY USA" });
+      await user.click(within(small).getByRole("button", { name: "Drop $0.01 on 2026-11-21" }));
+      await user.click(within((await screen.findByRole("heading", { name: "Drop this charge?" })).parentElement!).getByRole("button", { name: "Drop" }));
+    };
+
+    it("drop", async () => {
+      const user = userEvent.setup();
+      renderPage(writerWith({ drop: refused }));
+      await dropIt(user);
+      await says("Could not drop this: YNAB did not answer.");
+    });
+
+    it("drop: a refusal's own words stay", async () => {
+      const user = userEvent.setup();
+      yNabSaysNo("DELETE");
+      renderPage();
+      await dropIt(user);
+      await says("Could not drop this: YNAB did not delete it (YNAB did not accept this token.).");
+    });
+  });
+
+  it("the read of a check image", async () => {
+    ynab.transactions.push(unapproved("CHECK 1089 *8368", null, "2026-01-22", { id: "ck1", amount: -15_000 }));
+    const user = userEvent.setup();
+    renderPage({ readCheck: refused });
+    const card = await screen.findByRole("group", { name: "CHECK 1089 *8368" });
+    await user.upload(within(card).getByTestId("check-file-input"), new File([new Uint8Array([1])], "check.jpg", { type: "image/jpeg" }));
+    expect(await within(card).findByText("The image is kept, but it could not be read: The factory did not answer.")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("Database");
   });
 });

@@ -1,6 +1,7 @@
 // Payee rules: Clean up's "Always <category>" on a payee card approves every unapproved transaction of that payee into that category
 // and keeps a rule, so the payee's new unapproved transactions are approved as they are read, before Clean up lists anything.
 // Every write goes through the YNAB writer's approve() and restore() (src/ynab/writer.ts), passed in; nothing here calls YNAB's write API.
+import { ownWords } from "@/core/own-words";
 import type { YnabApproval, YnabPayeeRule, YnabRestore, YnabRuleApproval } from "@/contracts/types";
 import { db } from "@/db/database";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
@@ -181,7 +182,8 @@ export function unapprovedWithRules(client: YnabClient, budgetId: string, approv
     try {
       await approve(picks.map((p) => ({ id: p.row.id!, categoryId: p.rule.categoryId })));
     } catch (err) {
-      const why = err instanceof Error ? err.message : "YNAB did not answer.";
+      console.error(err);
+      const why = ownWords(err, "YNAB did not answer.");
       return { rows, approved: 0, error: `Could not approve ${picks.length} from payee rules: ${why}`, held };
     }
     const counts = new Map<string, number>();

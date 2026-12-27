@@ -4,6 +4,7 @@
 // his reason is kept for later ideas, src/ynab/budget-idea-reply.ts). Drawn only while YNAB is On and the budget has the fallback category.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import { ownWords } from "@/core/own-words";
 import { db } from "@/db/database";
 import { useAskInTurn, type AskOne } from "@/hooks/use-ask-in-turn";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
@@ -207,7 +208,8 @@ export function BudgetIdeas() {
       setAdded(`Added ${idea.name} to YNAB in the group ${forgot.groupName}, with a target of ${amountLine(idea)}.`);
       await refreshCache(client).catch(() => undefined);
     } catch (err) {
-      setError(`Could not add it in YNAB (${err instanceof Error ? err.message : "YNAB did not answer"}). ${howToAdd(idea, forgot.groupName)}`);
+      console.error(err);
+      setError(`Could not add it in YNAB (${ownWords(err, "YNAB did not answer")}). ${howToAdd(idea, forgot.groupName)}`);
     } finally {
       setBusy(null);
     }

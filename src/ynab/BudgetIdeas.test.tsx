@@ -1,4 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import Dexie from "dexie";
 import { FactoryProvider } from "@/contexts/factory-context";
 import { db } from "@/db/database";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
@@ -8,6 +10,7 @@ import { SortProvider, type SortSeams } from "@/sort/sort-context";
 import type { SortChargeAsk } from "@/sort/suggest";
 import { BudgetIdeas } from "./BudgetIdeas";
 import { CHARGES_KEY, monthsBefore, readKinds, type IdeaCharge } from "./budget-ideas";
+import { YnabRefusedError } from "./api";
 import { groupOf } from "./fake-ynab";
 import { day } from "./tally";
 
@@ -141,5 +144,30 @@ describe("Budget ideas: each payee is asked what it is for (mw-mr4xgrw.84)", () 
     await waitFor(() => expect([...readKinds().keys()]).toEqual(["aa"]));
     await pause();
     expect(asked).toEqual(["Cc", "Bb", "Aa"]);
+  });
+});
+
+describe("Budget ideas: Add with a database failure in plain words (mw-mr4xgrw.209)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["the database refuses", new Dexie.DatabaseClosedError("DatabaseClosedError: Database has been closed"), "Could not add it in YNAB (YNAB did not answer)."],
+    ["YNAB refuses in its own words", new YnabRefusedError(), "Could not add it in YNAB (YNAB did not accept this token.)."],
+  ])("when %s", async (_name, refusal, words) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    keepCharges(["Aa", "Bb", "Cc", "Dd"]);
+    await draw({
+      suggest: null,
+      ynabClient: async () => {
+        throw refusal;
+      },
+    });
+    const idea = await screen.findByRole("listitem", { name: "Yearly extras" });
+    await userEvent.setup().click(within(idea).getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(words);
+    expect(document.body).not.toHaveTextContent("Database");
+    expect(console.error).toHaveBeenCalled();
   });
 });
