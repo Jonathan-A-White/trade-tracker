@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.212
+_2026-12-27_
+- Fixed: when an export or the removal of a payee rule fails, the app now says so in plain words.
+
 ## 0.1.211
 _2026-12-27_
 - Fixed: An answer from the server that stops halfway is now given up on after 30 seconds instead of being waited for for ever.
