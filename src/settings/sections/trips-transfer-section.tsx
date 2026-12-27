@@ -60,7 +60,9 @@ export function TripsTransferSection() {
       setResult(imported);
       setPendingData(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Import failed");
+      console.error(err);
+      // the import is one transaction, so a refusal leaves the phone as it was
+      setError("The trips were not imported. Nothing on this phone was changed.");
     } finally {
       setImporting(false);
       if (fileRef.current) fileRef.current.value = "";

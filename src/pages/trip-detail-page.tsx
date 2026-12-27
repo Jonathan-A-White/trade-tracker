@@ -19,6 +19,7 @@ import {
   exportTripForAI,
   isManualBarcode,
   reimportTripFromAI,
+  TRIP_NOT_IMPORTED,
   snapshotTrip,
   restoreTripSnapshot,
   type TripSnapshot,
@@ -174,6 +175,7 @@ export default function TripDetailPage() {
   async function undoReimport() {
     const snapshot = replacedTrip;
     if (!snapshot) return;
+    setReimportError(null);
     setReimporting(true);
     const write = () => restoreTripSnapshot(snapshot);
     try {
@@ -181,8 +183,10 @@ export default function TripDetailPage() {
       replaced.drop(REPLACED);
       setReimportSuccess("Trip put back as it was.");
     } catch (err) {
+      console.error(err);
       if (sayIfLeft(err, "The trip was not put back as it was.", write)) return;
-      setReimportError(err instanceof Error ? err.message : "Undo failed");
+      // the put back is one transaction, so a refusal leaves the phone as it was
+      setReimportError("The trip was not put back as it was. Nothing on this phone was changed.");
     } finally {
       setReimporting(false);
     }
@@ -204,8 +208,9 @@ export default function TripDetailPage() {
       if (result.itemsMissingBarcode > 0) parts.push(`${result.itemsMissingBarcode} need barcodes`);
       setReimportSuccess(`Trip reimported! ${parts.join(", ")}`);
     } catch (err) {
+      console.error(err);
       if (sayIfLeft(err, "The trip was not reimported.", write)) return;
-      setReimportError(err instanceof Error ? err.message : "Reimport failed");
+      setReimportError(TRIP_NOT_IMPORTED);
     } finally {
       setReimporting(false);
       if (reimportFileRef.current) reimportFileRef.current.value = "";

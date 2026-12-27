@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router";
 import { link } from "pwa-kit/settings";
 import { useAiAllowed } from "@/factory";
 import { SETTINGS_PATH } from "../registry";
-import { validateTripImportData, importTripFromAI } from "@/services/trip-exchange-service";
+import { validateTripImportData, importTripFromAI, TRIP_NOT_IMPORTED } from "@/services/trip-exchange-service";
 import { ErrorNote, SectionCard, SectionNote } from "../parts";
 
 export function AiTripSection() {
@@ -39,7 +39,8 @@ export function AiTripSection() {
         try {
           setResult(await importTripFromAI(text));
         } catch (err) {
-          setError(err instanceof Error ? err.message : "Trip import failed");
+          console.error(err);
+          setError(TRIP_NOT_IMPORTED);
         } finally {
           setImporting(false);
           if (fileRef.current) fileRef.current.value = "";

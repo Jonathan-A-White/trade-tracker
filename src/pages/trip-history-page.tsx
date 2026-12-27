@@ -11,6 +11,7 @@ import { DateRangePicker } from "@/components/forms/date-range-picker";
 import {
   validateTripImportData,
   importTripFromAI,
+  TRIP_NOT_IMPORTED,
 } from "@/services/trip-exchange-service";
 
 const tripRepo = new TripRepository();
@@ -101,10 +102,9 @@ export default function TripHistoryPage() {
             const result = await importTripFromAI(text);
             setTripImportResult(result);
           } catch (err) {
+            console.error(err);
             if (sayIfLeft(err, "The trip file was not imported.", () => importTripFromAI(text))) return;
-            setTripImportError(
-              err instanceof Error ? err.message : "Trip import failed",
-            );
+            setTripImportError(TRIP_NOT_IMPORTED);
           } finally {
             setTripImporting(false);
             if (tripFileInputRef.current) {
