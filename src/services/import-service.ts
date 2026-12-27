@@ -214,7 +214,14 @@ export async function importItemsData(jsonString: string): Promise<ItemsImportRe
   return { added, skipped, leftOut };
 }
 
-export async function importTripsData(jsonString: string): Promise<{ added: number; skipped: number }> {
+export interface TripsImportResult {
+  added: number;
+  skipped: number;
+  /** Lines already on the phone that got their item back; absent when none did. */
+  mended?: number;
+}
+
+export async function importTripsData(jsonString: string): Promise<TripsImportResult> {
   const parsed: unknown = JSON.parse(jsonString);
   const validation = validateTripsImportData(parsed);
 
@@ -225,6 +232,7 @@ export async function importTripsData(jsonString: string): Promise<{ added: numb
   const data = parsed as ImportTripsData;
   let added = 0;
   let skipped = 0;
+  let mended = 0;
 
   const items = new ItemRepository();
   const fileItems = new Map((data.items ?? []).map((item) => [item.id, item]));
@@ -251,6 +259,18 @@ export async function importTripsData(jsonString: string): Promise<{ added: numb
     "rw",
     [db.stores, db.items, db.trips, db.tripItems, db.priceHistory],
     async () => {
+      // the file's items this phone lacks, read before any is added here
+      const fileIds = [...fileItems.keys()];
+      const here = await db.items.bulkGet(fileIds);
+      const lacked = new Set(fileIds.filter((_, i) => !here[i]));
+
+      /** The id a row already on the phone gets its item back under; undefined leaves the row alone. */
+      async function mendedItemId(id: string): Promise<string | undefined> {
+        // a line waiting for a lookup holds a placeholder, not an item
+        if (!lacked.has(id) || id.startsWith("pending:")) return undefined;
+        return itemIdHere(id);
+      }
+
       // Import stores (skip existing)
       for (const store of data.stores) {
         const existing = await db.stores.get(store.id);
@@ -270,23 +290,34 @@ export async function importTripsData(jsonString: string): Promise<{ added: numb
         }
       }
 
-      // Import trip items (skip existing)
+      // Import trip items (skip existing, giving one its item back if it has none)
       for (const tripItem of data.tripItems) {
         const existing = await db.tripItems.get(tripItem.id);
         if (!existing) {
           await db.tripItems.add({ ...tripItem, itemId: await itemIdHere(tripItem.itemId) });
+          continue;
+        }
+        const itemId = await mendedItemId(existing.itemId);
+        if (itemId !== undefined) {
+          await db.tripItems.update(existing.id, { itemId });
+          mended++;
         }
       }
 
-      // Import price history (skip existing)
+      // Import price history (the same; a mended entry is not counted)
       for (const entry of data.priceHistory) {
         const existing = await db.priceHistory.get(entry.id);
         if (!existing) {
           await db.priceHistory.add({ ...entry, itemId: await itemIdHere(entry.itemId) });
+          continue;
+        }
+        const itemId = await mendedItemId(existing.itemId);
+        if (itemId !== undefined) {
+          await db.priceHistory.update(existing.id, { itemId });
         }
       }
     },
   );
 
-  return { added, skipped };
+  return mended > 0 ? { added, skipped, mended } : { added, skipped };
 }

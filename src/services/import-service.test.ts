@@ -163,3 +163,111 @@ describe("trips file and the items its lines use", () => {
     expect(await everything()).toEqual(after);
   });
 });
+
+describe("trips import mends a line already imported", () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+  });
+
+  /** The phone as an older version left it: the trip, its line and price, but no item. */
+  async function importedWithoutItems(...items: Item[]) {
+    const files = await phoneAFiles(...items);
+    const old = JSON.parse(files.trips) as Record<string, unknown>;
+    delete old.items;
+    await importTripsData(JSON.stringify(old));
+    return { trips: files.trips, old: JSON.stringify(old) };
+  }
+
+  const rows = async (id: string) => [await db.tripItems.get(`line-${id}`), await db.priceHistory.get(id)];
+
+  it("gives the line and its price the file's item, and changes nothing else of them", async () => {
+    const bread = item("a", "Bread", "222");
+    const files = await importedWithoutItems(bread);
+    const before = await rows("a");
+
+    expect(await importTripsData(files.trips)).toEqual({ added: 0, skipped: 1, mended: 1 });
+
+    expect(await db.items.toArray()).toEqual([bread]);
+    expect(await rows("a")).toEqual(before);
+    expect(await missingItems()).toBe(0);
+  });
+
+  it("gives them the item here that holds the barcode, and leaves it as it was", async () => {
+    const files = await importedWithoutItems(item("a", "Milk", "111"));
+    const mine = item("phone", "Oat Milk", "111");
+    await db.items.add(mine);
+    const before = await rows("a");
+
+    expect(await importTripsData(files.trips)).toEqual({ added: 0, skipped: 1, mended: 1 });
+
+    expect(await rows("a")).toEqual(before.map((row) => ({ ...row, itemId: "phone" })));
+    expect(await db.items.toArray()).toEqual([mine]);
+  });
+
+  it("counts both lines of one item, and no price entry", async () => {
+    const files = await importedWithoutItems(item("a", "Milk", "111"));
+    await db.tripItems.add(line("line-again", "a"));
+    const twice = JSON.parse(files.trips) as { tripItems: TripItem[] };
+    twice.tripItems.push(line("line-again", "a"));
+
+    expect(await importTripsData(JSON.stringify(twice))).toEqual({ added: 0, skipped: 1, mended: 2 });
+    expect(await missingItems()).toBe(0);
+  });
+
+  it("mends an old line when the same import adds a new line of its item first", async () => {
+    const files = await importedWithoutItems(item("a", "Milk", "111"));
+    const more = JSON.parse(files.trips) as { tripItems: TripItem[] };
+    more.tripItems.unshift(line("line-new", "a"));
+
+    expect(await importTripsData(JSON.stringify(more))).toEqual({ added: 0, skipped: 1, mended: 1 });
+  });
+
+  it("leaves a row whose item is on this phone, whatever the file says", async () => {
+    const files = await importedWithoutItems(item("a", "Milk", "111"));
+    await db.items.add(item("other", "Figs", "999"));
+    await db.tripItems.update("line-a", { itemId: "other" });
+    await db.priceHistory.update("a", { itemId: "other" });
+    const before = await everything();
+
+    expect(await importTripsData(files.trips)).toEqual({ added: 0, skipped: 1 });
+
+    expect(await everything()).toEqual(before);
+  });
+
+  it("leaves a line that waits for a lookup", async () => {
+    const files = await importedWithoutItems(item("a", "Milk", "111"));
+    await db.tripItems.update("line-a", { itemId: "pending:x", pending: true });
+    await db.priceHistory.clear();
+    const file = JSON.parse(files.trips) as { items: Item[]; priceHistory: PriceHistoryEntry[] };
+    file.items.push(item("pending:x", "Not Yet", "555"));
+    file.priceHistory = [];
+    const before = await everything();
+
+    expect(await importTripsData(JSON.stringify(file))).toEqual({ added: 0, skipped: 1 });
+
+    expect(await everything()).toEqual(before);
+  });
+
+  it("mends nothing from a file with no items list", async () => {
+    const files = await importedWithoutItems(item("a", "Milk", "111"));
+    const before = await everything();
+
+    expect(await importTripsData(files.old)).toEqual({ added: 0, skipped: 1 });
+
+    expect(await everything()).toEqual(before);
+  });
+
+  it.each([
+    ["no other item", []],
+    ["another item with the barcode", [item("phone", "Oat Milk", "111")]],
+  ])("changes nothing the second time, with %s", async (_, mine) => {
+    const files = await importedWithoutItems(item("a", "Milk", "111"));
+    await db.items.bulkAdd(mine);
+    await importTripsData(files.trips);
+    const after = await everything();
+
+    expect(await importTripsData(files.trips)).toEqual({ added: 0, skipped: 1 });
+
+    expect(await everything()).toEqual(after);
+  });
+});
