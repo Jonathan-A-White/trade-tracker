@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.213
+_2026-12-27_
+- Fixed: if an import, an undo, a receipt change or Clear All Data fails, the app now says so, even after you have moved to another screen.
+
 ## 0.1.212
 _2026-12-27_
 - Fixed: when an export or the removal of a payee rule fails, the app now says so in plain words.
