@@ -170,7 +170,7 @@ export const ROWS: readonly SettingsRow<SectionId>[] = rowsInOrder<SectionId, Se
     section: "trips-transfer",
     label: "Export / Import Trips",
     hint: "Save all trips, stores and price history to a JSON file, or add them from one.",
-    help: "Importing adds new trips without overwriting existing ones.",
+    help: "Importing adds the trips, stores and items this phone lacks, and overwrites nothing you already have.",
   },
   {
     key: "ai-trip",

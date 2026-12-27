@@ -3,7 +3,7 @@ import { SaveError } from "@/components/feedback/save-error";
 import { localDay } from "@/core/local-day";
 import { EXPORT_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
 import { exportTripsData, downloadAsFile } from "@/services/export-service";
-import { validateTripsImportData, importTripsData } from "@/services/import-service";
+import { validateTripsImportData, importTripsData, type TripsImportResult } from "@/services/import-service";
 import {
   AddedSummary,
   ConfirmModal,
@@ -16,7 +16,7 @@ import {
 
 export function TripsTransferSection() {
   const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<{ added: number; skipped: number } | null>(null);
+  const [result, setResult] = useState<TripsImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingData, setPendingData] = useState<string | null>(null);
@@ -93,7 +93,8 @@ export function TripsTransferSection() {
       <SectionCard title="Export / Import Trips">
         <SectionNote>
           Export all trip data (trips, stores, and price history) as a JSON file, or import from a
-          previously exported file. Importing will add new trips without overwriting existing ones.
+          previously exported file. Importing adds the trips, stores and items this phone lacks, and
+          overwrites nothing you already have.
         </SectionNote>
         <div className="flex gap-3">
           <button
@@ -125,6 +126,13 @@ export function TripsTransferSection() {
               noun="trip"
               skippedTail="already imported"
             />
+            {result.mended && (
+              <p>
+                {result.mended === 1
+                  ? "1 line already on this phone got its item back."
+                  : `${result.mended} lines already on this phone got their item back.`}
+              </p>
+            )}
           </SuccessNote>
         )}
       </SectionCard>
@@ -132,7 +140,7 @@ export function TripsTransferSection() {
       {showConfirm && (
         <ConfirmModal
           title="Import Trips?"
-          message="New trips and their associated stores will be added. Existing trips with the same ID will be skipped."
+          message="Trips, stores and items this phone lacks will be added, and nothing you already have will be overwritten."
           confirmLabel="Import"
           confirmClass="bg-blue-600 hover:bg-blue-700"
           onCancel={handleCancelImport}
