@@ -11,6 +11,7 @@ const dayNumber = (date: string): number => Math.round(Date.parse(`${date}T00:00
 
 /** `date` (YYYY-MM-DD) moved by a number of days. */
 export function shiftDay(date: string, days: number): string {
+  // eslint-disable-next-line pwa-kit-day/no-utc-day -- a true UTC key: the day is read as UTC midnight and written back in UTC, so no zone enters
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 }
 
