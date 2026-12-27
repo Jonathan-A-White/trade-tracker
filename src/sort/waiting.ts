@@ -1,6 +1,7 @@
 // The charges waiting to be sorted, and the ones sorted today, as this phone sees them. The feed is the family's (every phone
 // sees every alert); what is this phone's own is kept on the device: whose phone it is, what it handed to the other person,
 // and what it sorted.
+import { localDay } from "@/core/local-day";
 import { ANYONE, type CardBook } from "@/family/cards";
 import type { FamilyAlert } from "@/family/alerts-client";
 import type { FamilyCard, YnabCategory } from "@/contracts/types";
@@ -213,9 +214,7 @@ export function ownLastFours(cards: readonly FamilyCard[], me: string | null): s
 /** The YNAB date (YYYY-MM-DD, this phone's day) of a charge: when the alert says it happened, or today. */
 export function chargeDate(when: string | undefined, now: Date = new Date()): string {
   const at = when ? new Date(when) : now;
-  const day = Number.isNaN(at.getTime()) ? now : at;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+  return localDay(Number.isNaN(at.getTime()) ? now : at);
 }
 
 /** When a charge happened, in words: '2:14 PM' today, 'Yesterday 2:14 PM', 'Oct 28, 2:14 PM'. */

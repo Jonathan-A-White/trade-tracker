@@ -1,6 +1,7 @@
 // The tally behind the Sort sheet's suggestion: how many of each payee's charges in YNAB went to each category, over the last two
 // years. It is read from YNAB by the phone, which holds the token (no server of ours ever does), in one call, kept in localStorage,
 // and read again only once it is TALLY_FRESH_MS old, so it costs at most one of YNAB's 200 calls an hour.
+import { localDay } from "@/core/local-day";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import type { YnabClient } from "./api";
 import type { YnabTransactionWire } from "./types";
@@ -184,10 +185,7 @@ export function forgetTally(): void {
 }
 
 /** A day as YNAB writes it, YYYY-MM-DD, on this phone's calendar. */
-export function day(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
+export const day: (ms: number) => string = localDay;
 
 /**
  * Reads the tally of the connected budget from YNAB when the one kept is of another budget or TALLY_FRESH_MS old: one call, for the
