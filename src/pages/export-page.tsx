@@ -3,7 +3,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useNavigate } from "react-router";
 import { localDay } from "@/core/local-day";
 import { db } from "@/db/database";
-import { useSayIfLeft } from "@/hooks/use-save";
+import { SaveError } from "@/components/feedback/save-error";
+import { EXPORT_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
 import { PageHeader } from "@/components/layout/page-header";
 import { exportAllData, downloadAsFile } from "@/services/export-service";
 import { importAllData, validateImportData } from "@/services/import-service";
@@ -39,20 +40,33 @@ export default function ExportPage() {
   const itemCount = useLiveQuery(() => db.items.count());
   const tripCount = useLiveQuery(() => db.trips.count());
 
-  async function handleExportJson() {
-    const json = await exportAllData();
-    const timestamp = localDay(new Date());
-    downloadAsFile(json, `tradetracker-backup-${timestamp}.json`, "application/json");
+  const { save: tryExportJson, error: jsonError } = useSave();
+  const { save: tryExportCsv, error: csvError } = useSave();
+
+  function handleExportJson() {
+    void tryExportJson(
+      async () => {
+        const json = await exportAllData();
+        const timestamp = localDay(new Date());
+        downloadAsFile(json, `tradetracker-backup-${timestamp}.json`, "application/json");
+      },
+      { failed: EXPORT_FAILED, left: "The backup was not exported." },
+    );
   }
 
-  async function handleExportCsv() {
-    const [itemsCsv, tripsCsv] = await Promise.all([
-      exportItemsAsCsv(),
-      exportTripsAsCsv(),
-    ]);
-    const timestamp = localDay(new Date());
-    downloadAsFile(itemsCsv, `tradetracker-items-${timestamp}.csv`, "text/csv");
-    downloadAsFile(tripsCsv, `tradetracker-trips-${timestamp}.csv`, "text/csv");
+  function handleExportCsv() {
+    void tryExportCsv(
+      async () => {
+        const [itemsCsv, tripsCsv] = await Promise.all([
+          exportItemsAsCsv(),
+          exportTripsAsCsv(),
+        ]);
+        const timestamp = localDay(new Date());
+        downloadAsFile(itemsCsv, `tradetracker-items-${timestamp}.csv`, "text/csv");
+        downloadAsFile(tripsCsv, `tradetracker-trips-${timestamp}.csv`, "text/csv");
+      },
+      { failed: EXPORT_FAILED, left: "The CSV files were not exported." },
+    );
   }
 
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -204,6 +218,7 @@ export default function ExportPage() {
             </svg>
             Export Backup (JSON)
           </button>
+          <SaveError error={jsonError} />
           <button
             type="button"
             onClick={handleExportCsv}
@@ -225,6 +240,7 @@ export default function ExportPage() {
             </svg>
             Export CSV
           </button>
+          <SaveError error={csvError} />
         </div>
 
         {/* Trip Import from AI */}

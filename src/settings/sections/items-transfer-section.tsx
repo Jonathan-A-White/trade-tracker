@@ -1,5 +1,7 @@
 import { useState, useRef } from "react";
+import { SaveError } from "@/components/feedback/save-error";
 import { localDay } from "@/core/local-day";
+import { EXPORT_FAILED, useSave } from "@/hooks/use-save";
 import { exportItemsData, downloadAsFile } from "@/services/export-service";
 import { validateItemsImportData, importItemsData, type ItemsImportResult } from "@/services/import-service";
 import {
@@ -20,10 +22,17 @@ export function ItemsTransferSection() {
   const [pendingData, setPendingData] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  async function handleExport() {
-    const json = await exportItemsData();
-    const timestamp = localDay(new Date());
-    downloadAsFile(json, `tradetracker-items-${timestamp}.json`, "application/json");
+  const { save: tryExport, error: exportError } = useSave();
+
+  function handleExport() {
+    void tryExport(
+      async () => {
+        const json = await exportItemsData();
+        const timestamp = localDay(new Date());
+        downloadAsFile(json, `tradetracker-items-${timestamp}.json`, "application/json");
+      },
+      { failed: EXPORT_FAILED, left: "The items were not exported." },
+    );
   }
 
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -102,6 +111,7 @@ export function ItemsTransferSection() {
             />
           </label>
         </div>
+        <SaveError error={exportError} />
         {error && <ErrorNote>{error}</ErrorNote>}
         {result && (
           <SuccessNote>

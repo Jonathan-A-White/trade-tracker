@@ -32,7 +32,7 @@ import { FixUnknownItemModal } from "@/components/forms/fix-unknown-item-modal";
 import { UndoNotice } from "@/components/undo-notice";
 import { useUndo } from "@/hooks/use-undo";
 import { SaveError } from "@/components/feedback/save-error";
-import { DELETE_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
+import { DELETE_FAILED, EXPORT_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
 
 const tripRepo = new TripRepository();
 const tripItemRepo = new TripItemRepository();
@@ -107,6 +107,7 @@ export default function TripDetailPage() {
   // the receipt card gives the total once, so a refused one is kept here for him to save again
   const { save: trySaveTotal, error: totalError } = useSave();
   const [unsavedTotal, setUnsavedTotal] = useState<{ tripId: string; total: number } | null>(null);
+  const { save: tryExport, error: exportError } = useSave();
 
   // a refusal is nothing to say when the trip holds that total: the receipt runner writes it with the answer
   const writeTotal = async (tripId: string, total: number) => {
@@ -508,14 +509,19 @@ export default function TripDetailPage() {
         {/* Export for AI */}
         <button
           type="button"
-          onClick={async () => {
+          onClick={() => {
             if (!id) return;
-            const json = await exportTripForAI(id);
-            const timestamp = localDay(new Date());
-            downloadAsFile(
-              json,
-              `trip-export-${timestamp}.json`,
-              "application/json",
+            void tryExport(
+              async () => {
+                const json = await exportTripForAI(id);
+                const timestamp = localDay(new Date());
+                downloadAsFile(
+                  json,
+                  `trip-export-${timestamp}.json`,
+                  "application/json",
+                );
+              },
+              { failed: EXPORT_FAILED, left: "The trip was not exported." },
             );
           }}
           className="w-full flex items-center justify-center gap-2 rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 px-4 py-3 text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-700 active:bg-gray-100 transition-colors cursor-pointer"
@@ -537,6 +543,7 @@ export default function TripDetailPage() {
           </svg>
           Export for AI
         </button>
+        <SaveError error={exportError} />
 
         {/* Import from AI */}
         <label
