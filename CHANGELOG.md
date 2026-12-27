@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.211
+_2026-12-27_
+- Fixed: An answer from the server that stops halfway is now given up on after 30 seconds instead of being waited for for ever.
+
 ## 0.1.210
 _2026-12-27_
 - Fixed: a trip file with a number for a barcode now imports, and a trip import that fails says so in plain words.
