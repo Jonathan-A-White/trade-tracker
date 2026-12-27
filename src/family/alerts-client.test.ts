@@ -1,4 +1,4 @@
-import { vault } from "bsv-kit/bsv";
+import { door, vault } from "bsv-kit/bsv";
 import { fakeAlerts } from "./fake-alerts";
 import { isRefusal, makeAlertsClient } from "./alerts-client";
 
@@ -84,5 +84,48 @@ describe("makeAlertsClient", () => {
     expect(isRefusal(await failureOf(() => Promise.reject(new TypeError("Failed to fetch"))))).toBe(false);
     const dropped: typeof fetch = (input, init) => (init?.method === "DELETE" ? Promise.reject(new TypeError("Failed to fetch")) : backend.fetch(input, init));
     expect(isRefusal(await failureOf(dropped))).toBe(false);
+  });
+});
+
+describe("an answer of the backend's that begins and then stalls (mw-x5xxa3a)", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["address()", (client: ReturnType<typeof makeAlertsClient>) => client.address()],
+    ["list()", (client: ReturnType<typeof makeAlertsClient>) => client.list(0)],
+  ])("%s gives up on the body after 30 s, as no answer and not a refusal", async (_name, call) => {
+    let reach: (signal: AbortSignal) => void = () => {};
+    const reached = new Promise<AbortSignal>((resolve) => {
+      reach = resolve;
+    });
+    // Headers arrive and the body never ends; aborting the request errors it, as a browser's fetch does.
+    const stalls: typeof fetch = async (input, init) => {
+      if (String(input).endsWith("/api/challenge")) return new Response(JSON.stringify({ nonce: "ab".repeat(16) }));
+      const signal = init!.signal!;
+      reach(signal);
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            signal.addEventListener("abort", () => controller.error(new DOMException("Aborted.", "AbortError")), { once: true });
+          },
+        }),
+      );
+    };
+    let seen: unknown = "waiting";
+    void call(makeAlertsClient(BACKEND, key, stalls)).then(
+      (value) => (seen = value),
+      (err: unknown) => (seen = err),
+    );
+    const signal = await reached;
+
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(seen).toBe("waiting");
+    expect(signal.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seen).toBeInstanceOf(door.ApiTimeoutError);
+    expect(isRefusal(seen)).toBe(false);
+    expect(signal.aborted).toBe(true);
   });
 });

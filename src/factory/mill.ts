@@ -3,6 +3,7 @@
 // through bsv-kit's createMill, which throws NotAllowed (reason 'checking' or 'unlicensed') before it touches anything.
 import { door, vault } from "bsv-kit/bsv";
 import { grist } from "bsv-kit/grist";
+import { doorJson } from "@/services/door-json";
 import { FACTORY_COLLECTION } from "@/services/factory-service";
 
 export type Photo = grist.Photo;
@@ -63,15 +64,21 @@ export function openMill(backendUrl: string, key: Uint8Array, licence: () => Mil
   const d = new door.Door({ baseUrl: backendUrl, key });
   const mill = grist.createMill({ door: d, key, licence });
 
-  /** A call of the door's own, refused as the mill refuses one while the AI is not allowed; an abort is an AwaitAbortedError. */
-  const ask = async (path: string, signal?: AbortSignal): Promise<Response> => {
+  /**
+   * The JSON a call of the door's own answers, read within the door's time limit; refused as the mill refuses one while the AI
+   * is not allowed. The caller's abort is an AwaitAbortedError.
+   */
+  const ask = async (path: string, signal?: AbortSignal): Promise<unknown> => {
     const state = licence();
     if (state !== "licensed") throw new grist.NotAllowed(state);
     if (signal?.aborted) throw new grist.AwaitAbortedError();
     try {
-      const response = await d.fetch(path, { signal });
-      if (!response.ok) throw new Error(`The backend answered ${response.status} to /api${path.split("?")[0]}.`);
-      return response;
+      return await doorJson(
+        d,
+        path,
+        { signal },
+        (status) => new Error(`The backend answered ${status} to /api${path.split("?")[0]}.`),
+      );
     } catch (err) {
       if (signal?.aborted) throw new grist.AwaitAbortedError();
       throw err;
@@ -85,10 +92,10 @@ export function openMill(backendUrl: string, key: Uint8Array, licence: () => Mil
    * (mw-31qug1.19). From the start only when the backend does not name the grist.
    */
   const startOf = async (txid: string, signal?: AbortSignal): Promise<{ millKey: string; since: number }> => {
-    const me = (await (await ask("/me", signal)).json()) as { mill?: unknown };
+    const me = (await ask("/me", signal)) as { mill?: unknown };
     const millKey = typeof me.mill === "string" ? me.mill.trim() : "";
     if (!millKey) throw new Error("The backend names no mill key, so there is no answer to wait for.");
-    const body = (await (await ask(`/messages?txid=${encodeURIComponent(txid)}`, signal)).json()) as {
+    const body = (await ask(`/messages?txid=${encodeURIComponent(txid)}`, signal)) as {
       records?: { seq?: unknown; txid?: unknown }[];
     };
     const places = (body.records ?? [])

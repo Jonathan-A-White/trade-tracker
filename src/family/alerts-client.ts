@@ -1,6 +1,7 @@
 // The phone's side of the backend's alerts routes (Postern docs/protocol.md 26): the family's address, its feed, and a claim. Every call
 // is signed by the unlocked key through bsv-kit's door, as the mill's are; the backend answers them only for a licensed key.
 import { door } from "bsv-kit/bsv";
+import { doorJson } from "@/services/door-json";
 
 /** How often the open Family row asks the feed for Gmail's confirmation. */
 export const ALERT_POLL_MS = 5000;
@@ -78,18 +79,14 @@ export function makeAlertsClient(backendUrl: string, key: Uint8Array, fetchImpl?
   const gate = new door.Door({ baseUrl: backendUrl, key, fetch: fetchImpl });
   return {
     async address() {
-      const response = await gate.fetch("/alerts/address", { method: "POST" });
-      if (!response.ok) throw refusal(response.status);
-      const body = (await response.json()) as { address?: unknown };
+      const body = (await doorJson(gate, "/alerts/address", { method: "POST" }, refusal)) as { address?: unknown };
       if (typeof body.address !== "string" || !body.address.includes("@")) {
         throw new Error("The backend sent an address this app cannot read.");
       }
       return body.address;
     },
     async list(since) {
-      const response = await gate.fetch(`/alerts?since=${since}`);
-      if (!response.ok) throw refusal(response.status);
-      const body = (await response.json()) as { alerts?: unknown; next?: unknown };
+      const body = (await doorJson(gate, `/alerts?since=${since}`, {}, refusal)) as { alerts?: unknown; next?: unknown };
       if (!Array.isArray(body.alerts) || typeof body.next !== "number") {
         throw new Error("The backend sent a list of alerts this app cannot read.");
       }
