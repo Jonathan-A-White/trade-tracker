@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.208
+_2026-12-27_
+- Fixed: importing trips onto a phone that lacks some of the items now brings their names and price history along, instead of showing "Unknown Item".
+
 ## 0.1.207
 _2026-12-26_
 - Fixed: importing a trip no longer records $0.00 as a price you paid, Undo also removes a category the import filled in, and exporting an old imported trip gives its real date.
