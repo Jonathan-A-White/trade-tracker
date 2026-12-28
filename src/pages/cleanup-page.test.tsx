@@ -14,6 +14,7 @@ import type { PasskeyPort } from "@/services/passkey";
 import { setYnabOn } from "@/settings/connections";
 import { SortProvider, type SortSeams } from "@/sort/sort-context";
 import type { SortChargeAsk } from "@/sort/suggest";
+import { holdToRefuse, tryAgain } from "@/test/leaving";
 import { createYnabClient } from "@/ynab/api";
 import { accountOf, doubledCharges, fakeYnab, groupOf, type FakeYnab, type FakeYnabTransaction } from "@/ynab/fake-ynab";
 import type { CheckReader } from "@/ynab/check-read";
@@ -2049,5 +2050,154 @@ describe("Clean up: a database failure in plain words (mw-mr4xgrw.209)", () => {
     await user.upload(within(card).getByTestId("check-file-input"), new File([new Uint8Array([1])], "check.jpg", { type: "image/jpeg" }));
     expect(await within(card).findByText("The image is kept, but it could not be read: The factory did not answer.")).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("Database");
+  });
+});
+
+describe("Clean up: YNAB takes a write and the phone then refuses (mw-mr4xgrw.220)", () => {
+  const full = () => new Error("QuotaExceededError");
+  const rules = () => new PayeeRuleRepository();
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The rules panel with one rule that has tj1 to put back, up to the question's Yes. */
+  async function askToPutBack(user: ReturnType<typeof userEvent.setup>) {
+    await db.ynabPayeeRules.put({ key: "chewy", budgetId: "b1", payee: "Chewy", categoryId: "c2", createdAt: 1, approved: 1, alwaysRestores: [{ id: "tj1", categoryId: null }] });
+    renderPage();
+    await screen.findByRole("group", { name: "Trader Joe's" });
+    await user.click(screen.getByRole("button", { name: "Payee rules" }));
+    const list = await screen.findByRole("list", { name: "Payee rules" });
+    await user.click(within(list).getByRole("button", { name: "Remove" }));
+    return screen.findByRole("button", { name: "Yes" });
+  }
+
+  it("Remove: the phone refuses after the put back, so he reads they were put back, and Just remove sends YNAB nothing more", async () => {
+    const user = userEvent.setup();
+    const yes = await askToPutBack(user);
+    vi.spyOn(PayeeRuleRepository.prototype, "remove").mockRejectedValueOnce(full());
+
+    await user.click(yes);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^They were put back, but the rule was not removed\. Tap Remove, then Just remove\.$/);
+    expect(document.body).not.toHaveTextContent("QuotaExceededError");
+    expect(console.error).toHaveBeenCalled();
+    expect(patches()).toHaveLength(1);
+    expect(await rules().get("chewy")).toBeDefined();
+
+    await user.click(within(screen.getByRole("list", { name: "Payee rules" })).getByRole("button", { name: "Remove" }));
+    await user.click(await screen.findByRole("button", { name: "Just remove" }));
+    expect(await screen.findByText("No payee rules yet.")).toBeInTheDocument();
+    expect(patches()).toHaveLength(1);
+  });
+
+  it("Remove, left while the phone is saving: the notice says they were put back, and Try again only removes the rule", async () => {
+    const user = userEvent.setup();
+    const yes = await askToPutBack(user);
+    const write = holdToRefuse(PayeeRuleRepository.prototype, "remove");
+    await user.click(yes);
+    await waitFor(() => expect(write.spy).toHaveBeenCalled());
+    await user.click(screen.getAllByRole("link", { name: "Home" })[0]!);
+    await act(async () => write.refuse());
+
+    const words = "They were put back, but the rule for Chewy was not removed.";
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    await tryAgain(user, words);
+    expect(await rules().get("chewy")).toBeUndefined();
+    expect(patches()).toHaveLength(1);
+  });
+
+  it("Always: says YNAB approved them and the rule was not saved, and a second tap saves it", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const tj = await screen.findByRole("group", { name: "Trader Joe's" });
+    vi.spyOn(PayeeRuleRepository.prototype, "put").mockRejectedValueOnce(full());
+    await user.click(within(tj).getByRole("button", { name: "Always Groceries" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^YNAB approved these, but this phone could not save the rule for Trader Joe's\. Tap Always Groceries again to save it\.$/,
+    );
+    expect(document.body).not.toHaveTextContent("QuotaExceededError");
+    expect(ynab.transactions.find((t) => t.id === "tj1")?.approved).toBe(true);
+
+    await user.click(within(screen.getByRole("group", { name: "Trader Joe's" })).getByRole("button", { name: "Always Groceries" }));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Trader Joe's" })).not.toBeInTheDocument());
+    expect(await rules().get("trader joe's")).toMatchObject({ categoryId: "c1", alwaysRestores: [{ id: "tj1", categoryId: null }, { id: "tj2", categoryId: null }] });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("Always, left while the phone is saving: the notice's Try again saves the rule and sends YNAB nothing more", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const tj = await screen.findByRole("group", { name: "Trader Joe's" });
+    const write = holdToRefuse(PayeeRuleRepository.prototype, "put");
+    await user.click(within(tj).getByRole("button", { name: "Always Groceries" }));
+    await waitFor(() => expect(write.spy).toHaveBeenCalled());
+    await user.click(screen.getAllByRole("link", { name: "Home" })[0]!);
+    await act(async () => write.refuse());
+
+    const words = "Trader Joe's was not set to always go to Groceries.";
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    await tryAgain(user, words);
+    expect(await rules().get("trader joe's")).toBeDefined();
+    expect(patches()).toHaveLength(1);
+  });
+
+  async function alwaysTraderJoes(user: ReturnType<typeof userEvent.setup>) {
+    const tj = await screen.findByRole("group", { name: "Trader Joe's" });
+    await user.click(within(tj).getByRole("button", { name: "Always Groceries" }));
+    return screen.findByRole("button", { name: "Undo" });
+  }
+
+  it("Undo of Always: says they were put back and the rule was not removed, and shows them again", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const undo = await alwaysTraderJoes(user);
+    vi.spyOn(PayeeRuleRepository.prototype, "remove").mockRejectedValueOnce(full());
+    await user.click(undo);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^They were put back, but the rule for Trader Joe's was not removed\. Open Payee rules, tap Remove, then Just remove\.$/,
+    );
+    expect(document.body).not.toHaveTextContent("QuotaExceededError");
+    expect(screen.getByRole("group", { name: "Trader Joe's" })).toBeInTheDocument();
+    // a second Undo would send the same put back again
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    expect(patches()).toHaveLength(2);
+    expect(await rules().get("trader joe's")).toBeDefined();
+  });
+
+  it("Undo of Always over an earlier rule: says they were put back and the rule was not changed back", async () => {
+    // an earlier rule into a category no longer on offer: it approves nothing, so the charges are listed
+    await db.ynabPayeeRules.put({ key: "trader joe's", budgetId: "b1", payee: "Trader Joe's", categoryId: "gone", createdAt: 1, approved: 4 });
+    const user = userEvent.setup();
+    renderPage();
+    const undo = await alwaysTraderJoes(user);
+    vi.spyOn(PayeeRuleRepository.prototype, "put").mockRejectedValueOnce(full());
+    await user.click(undo);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^They were put back, but the rule for Trader Joe's was not changed back: it still says Groceries\. Check it under Payee rules\.$/,
+    );
+    expect(screen.getByRole("group", { name: "Trader Joe's" })).toBeInTheDocument();
+  });
+
+  it("Undo of Always, left while the phone is saving: the notice says they were put back, and Try again only removes the rule", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const undo = await alwaysTraderJoes(user);
+    const write = holdToRefuse(PayeeRuleRepository.prototype, "remove");
+    await user.click(undo);
+    await waitFor(() => expect(write.spy).toHaveBeenCalled());
+    await user.click(screen.getAllByRole("link", { name: "Home" })[0]!);
+    await act(async () => write.refuse());
+
+    const words = "Your approvals were undone, but the rule for Trader Joe's was not removed.";
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    await tryAgain(user, words);
+    expect(await rules().get("trader joe's")).toBeUndefined();
+    expect(patches()).toHaveLength(2);
   });
 });

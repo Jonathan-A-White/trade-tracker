@@ -109,4 +109,48 @@ describe("Approved for you: a write that fails after leaving Home", () => {
     expect(await screen.findByText("Not removed. Please try again.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
   });
+
+  // YNAB takes the put back and the phone then refuses to mark it (mw-mr4xgrw.220)
+  const refuseTheMark = () => vi.spyOn(RuleApprovalRepository.prototype, "markUndone").mockRejectedValueOnce(new Error("QuotaExceededError"));
+
+  it("Undo: says YNAB put it back and the phone could not save that, and a second tap saves it", async () => {
+    const restore = vi.fn(async () => {});
+    refuseTheMark();
+    const user = userEvent.setup();
+    renderList({ create: vi.fn(), restore });
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^YNAB put it back, but this phone could not save that, so the rule for Chewy may approve it again\. Tap Undo again\.$/,
+    );
+    expect(document.body).not.toHaveTextContent("QuotaExceededError");
+    expect(console.error).toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await vi.waitFor(async () => expect((await db.ynabRuleApprovals.get("t1"))?.undone).toBe(true));
+  });
+
+  it("Undo of one whose rule is gone: says nothing of the rule", async () => {
+    await new PayeeRuleRepository().remove("chewy");
+    refuseTheMark();
+    const user = userEvent.setup();
+    renderList({ create: vi.fn(), restore: vi.fn(async () => {}) });
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^YNAB put it back, but this phone could not save that\. Tap Undo again\.$/);
+  });
+
+  it("Undo, left while the phone is saving: the notice says it was undone in YNAB, and Try again only saves that", async () => {
+    const restore = vi.fn(async () => {});
+    const write = holdToRefuse(RuleApprovalRepository.prototype, "markUndone");
+    const user = userEvent.setup();
+    renderList({ create: vi.fn(), restore });
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+
+    const words = "The approval of Chewy was undone in YNAB, but this phone could not save that.";
+    await leaveThenRefuse(user, write, words);
+    await tryAgain(user, words);
+    expect((await db.ynabRuleApprovals.get("t1"))?.undone).toBe(true);
+    expect(restore).toHaveBeenCalledTimes(1);
+  });
 });
