@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.229
+_2026-12-28_
+- Fixed: A backup or move file holding an old, badly saved value can be restored again, and a refused file now shows only its first three problems.
+
 ## 0.1.228
 _2026-12-28_
 - Fixed: When the connection drops half way through an answer from YNAB, the app now says the answer did not arrive whole instead of saying it cannot read it.
