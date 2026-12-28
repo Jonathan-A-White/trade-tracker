@@ -14,6 +14,7 @@ export type SectionId =
   | "storage"
   | "move"
   | "backup"
+  | "stores"
   | "plu-codes"
   | "tj-barcodes"
   | "tj-receipt"
@@ -37,6 +38,7 @@ export const SECTIONS: readonly SettingsSection<SectionId>[] = [
   { id: "storage", title: "Storage Usage" },
   { id: "move", title: "Move" },
   { id: "backup", title: "Backup and CSV" },
+  { id: "stores", title: "Stores" },
   { id: "plu-codes", title: "Produce PLU Codes" },
   { id: "tj-barcodes", title: "Trader Joe's Barcodes" },
   { id: "tj-receipt", title: "TJ's Receipt (03/14/2026)" },
@@ -56,7 +58,7 @@ export const GROUPS: readonly SettingsGroup<SectionId, GroupId>[] = [
     id: "data",
     title: "Your data",
     hint: "Storage, moving, price lists, backups, imports and clearing.",
-    sections: ["storage", "move", "backup", "plu-codes", "tj-barcodes", "tj-receipt", "items-transfer", "trips-transfer", "ai-trip", "danger-zone"],
+    sections: ["storage", "move", "backup", "stores", "plu-codes", "tj-barcodes", "tj-receipt", "items-transfer", "trips-transfer", "ai-trip", "danger-zone"],
   },
   { id: "about", title: "About", hint: "Version and credits.", sections: ["about"] },
 ];
@@ -144,6 +146,12 @@ export const ROWS: readonly SettingsRow<SectionId>[] = rowsInOrder<SectionId, Se
     section: "backup",
     label: "Backup and CSV",
     hint: "Back up stores, items, trips and prices to one file, restore it, or export CSV files.",
+  },
+  {
+    key: "stores",
+    section: "stores",
+    label: "Stores",
+    hint: "The shops you buy at: add one, correct its name or delete it.",
   },
   {
     key: "plu-codes",

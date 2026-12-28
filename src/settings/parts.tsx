@@ -1,4 +1,7 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
+import { Link, useNavigate } from "react-router";
+import { link } from "pwa-kit/settings";
+import { SETTINGS_PATH } from "./registry";
 
 export const CARD_CLASS = "bg-white dark:bg-gray-800 rounded-lg border dark:border-gray-700 p-4";
 
@@ -25,6 +28,41 @@ export function SectionCard({
 
 export function SectionNote({ children }: { children: ReactNode }) {
   return <p className="text-xs text-gray-500 dark:text-gray-400">{children}</p>;
+}
+
+/** A whole card that is the way to another screen. */
+export function ScreenLinkCard({
+  rowKey,
+  to,
+  title,
+  note,
+}: {
+  /** This card's row in registry.ts. */
+  rowKey: string;
+  to: string;
+  title: string;
+  note: string;
+}) {
+  const navigate = useNavigate();
+
+  // Settings is one long page, so this screen's history entry is first made to name this row: Back then lands here, not at the top.
+  async function open(event: MouseEvent) {
+    event.preventDefault();
+    await navigate(link(rowKey, SETTINGS_PATH), { replace: true });
+    await navigate(to);
+  }
+
+  return (
+    <Link to={to} onClick={(event) => void open(event)} className={`flex items-center gap-3 ${CARD_CLASS}`}>
+      <div className="flex-1 min-w-0 space-y-1">
+        <h2 className="text-sm font-medium text-gray-700 dark:text-gray-300">{title}</h2>
+        <SectionNote>{note}</SectionNote>
+      </div>
+      <span aria-hidden="true" className="text-xl text-gray-400 dark:text-gray-500">
+        ›
+      </span>
+    </Link>
+  );
 }
 
 export function SuccessNote({ children }: { children: ReactNode }) {

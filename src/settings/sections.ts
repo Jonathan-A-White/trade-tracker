@@ -12,6 +12,7 @@ import { ItemsTransferSection } from "./sections/items-transfer-section";
 import { MoveSection } from "./sections/move-section";
 import { PluCodesSection } from "./sections/plu-codes-section";
 import { StorageSection } from "./sections/storage-section";
+import { StoresSection } from "./sections/stores-section";
 import { TjBarcodesSection } from "./sections/tj-barcodes-section";
 import { TjReceiptSection } from "./sections/tj-receipt-section";
 import { TripsTransferSection } from "./sections/trips-transfer-section";
@@ -32,6 +33,7 @@ const COMPONENTS: Record<SectionId, () => JSX.Element> = {
   storage: StorageSection,
   move: MoveSection,
   backup: BackupSection,
+  stores: StoresSection,
   "plu-codes": PluCodesSection,
   "tj-barcodes": TjBarcodesSection,
   "tj-receipt": TjReceiptSection,

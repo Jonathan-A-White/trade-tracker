@@ -16,6 +16,7 @@ test("Settings: groups in order, search finds Backend, Needs a licence leads to 
     "Storage Usage",
     "Move",
     "Backup and CSV",
+    "Stores",
     "Produce PLU Codes",
     "Trader Joe's Barcodes",
     "TJ's Receipt (03/14/2026)",

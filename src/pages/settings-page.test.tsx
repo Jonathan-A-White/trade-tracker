@@ -72,6 +72,7 @@ describe("SettingsPage layout", () => {
       "Storage Usage",
       "Move",
       "Backup and CSV",
+      "Stores",
       "Produce PLU Codes",
       "Trader Joe's Barcodes",
       "TJ's Receipt (03/14/2026)",
