@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.230
+_2026-12-28_
+- Fixed: a budget idea or reply that fails after you leave Home is now reported, and a charge your phone could not note is shown as entered in YNAB and is not entered twice.
+
 ## 0.1.229
 _2026-12-28_
 - Fixed: A backup or move file holding an old, badly saved value can be restored again, and a refused file now shows only its first three problems.
