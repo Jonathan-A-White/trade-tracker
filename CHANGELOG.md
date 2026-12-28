@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.234
+_2026-12-28_
+- Fixed: Restoring a backup and importing items now say exactly what they replace and what they leave out.
+
 ## 0.1.233
 _2026-12-28_
 - Fixed: An item that has no price yet now says so instead of showing $0.00.
