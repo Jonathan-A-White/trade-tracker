@@ -36,9 +36,13 @@ describe("import barcode clash", () => {
   it("says any other refused import in plain words, not the database's", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
 
-    // no id: the database refuses the lookup with its own error text
-    await importFile([{ name: "No id" }]);
+    // a good file, and the database refuses the write with its own error text
+    const add = vi.spyOn(db.items, "add").mockRejectedValue(new Error("ConstraintError: key already exists"));
+
+    await importFile([item("a", "Bread", "222")]);
 
     expect(await screen.findByText("Not imported. Nothing on this phone was changed.")).toBeInTheDocument();
+    expect(screen.queryByText(/Constraint|key/i)).not.toBeInTheDocument();
+    add.mockRestore();
   });
 });
