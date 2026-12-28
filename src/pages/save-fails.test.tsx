@@ -434,7 +434,7 @@ describe("photos whose save fails after leaving the camera page", () => {
     // refused once more: the notice stays
     create.mockRejectedValueOnce(full());
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText(/still not saved/i)).toBeInTheDocument();
+    expect(await screen.findByText(/still not done/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByText(/was not saved/i)).not.toBeInTheDocument());
