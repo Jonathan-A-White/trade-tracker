@@ -131,3 +131,41 @@ describe("useAlerts: the family's feed on two phones", () => {
     await waitFor(() => expect(result.current.phase).toBe("ready"));
   });
 });
+
+describe("useAlerts: a phone list refused (mw-mr4xgrw.283)", () => {
+  const refuse = (key: string) => {
+    const real = Storage.prototype.setItem;
+    return vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name: string, value: string) {
+      if (name === key) throw new DOMException("full", "QuotaExceededError");
+      real.call(this, name, value);
+    });
+  };
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("forget() with the kept list refused still takes the charge off, and throws nothing", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const alert = backend.receive({ kind: "charge", amount: "5.00", merchant: "CVS", last4: "1234" });
+    const phone = renderHook(() => useAlerts(his, { pollMs: 60_000 }));
+    await waitFor(() => expect(phone.result.current.phase).toBe("ready"));
+    refuse(KEPT_FEED_KEY);
+    act(() => phone.result.current.forget(alert.id));
+    expect(phone.result.current.alerts).toEqual([]);
+  });
+
+  it("a claim the backend did not take, which the phone cannot keep, is held and sent again before the next read", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const alert = backend.receive({ kind: "charge", amount: "5.00", merchant: "CVS", last4: "1234" });
+    const phone = renderHook(() => useAlerts(his, { pollMs: 60_000 }));
+    await waitFor(() => expect(phone.result.current.phase).toBe("ready"));
+    const spy = refuse(PENDING_CLAIMS_KEY);
+    const claim = vi.spyOn(his, "claim").mockRejectedValueOnce(new Error("offline"));
+    await act(() => phone.result.current.claim(alert.id));
+    spy.mockRestore();
+    act(() => phone.result.current.refresh());
+    await waitFor(() => expect(claim).toHaveBeenCalledTimes(2), { timeout: ASYNC_WAIT_MS });
+    await waitFor(() => expect(backend.feed).toEqual([]));
+    expect(phone.result.current.alerts).toEqual([]);
+  });
+});

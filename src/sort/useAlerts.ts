@@ -72,13 +72,22 @@ const isAlert = (v: unknown): v is FamilyAlert =>
   typeof v === "object" && v !== null && typeof (v as FamilyAlert).id === "string" && typeof (v as FamilyAlert).seq === "number";
 const isId = (v: unknown): v is string => typeof v === "string";
 
-function pendingClaims(): string[] {
-  return readList(PENDING_CLAIMS_KEY, isId) ?? [];
+/** The claims a hook holds when the phone's storage would not take the list: they then last as long as it does. */
+type HeldClaims = { current: string[] | null };
+
+function pendingClaims(held: HeldClaims): string[] {
+  return held.current ?? readList(PENDING_CLAIMS_KEY, isId) ?? [];
 }
 
-function setPendingClaims(ids: string[]): void {
-  if (ids.length === 0) localStorage.removeItem(PENDING_CLAIMS_KEY);
-  else localStorage.setItem(PENDING_CLAIMS_KEY, JSON.stringify(ids));
+function setPendingClaims(held: HeldClaims, ids: string[]): void {
+  try {
+    if (ids.length === 0) localStorage.removeItem(PENDING_CLAIMS_KEY);
+    else localStorage.setItem(PENDING_CLAIMS_KEY, JSON.stringify(ids));
+    held.current = null;
+  } catch (err) {
+    console.error(err);
+    held.current = ids;
+  }
 }
 
 function messageOf(err: unknown, timing: Required<LaunchTiming>): string {
@@ -106,6 +115,7 @@ export function useAlerts(client: AlertsClient | null, options: UseAlertsOptions
     onRead.current = options.onRead;
   });
   const last = useRef<FamilyAlert[] | null>(alerts);
+  const heldClaims = useRef<string[] | null>(null);
 
   const refresh = useCallback(() => setWake((n) => n + 1), []);
 
@@ -126,7 +136,7 @@ export function useAlerts(client: AlertsClient | null, options: UseAlertsOptions
       setPhase("opening");
       try {
         // claims made while the backend could not be reached go first, so the list read after has them gone
-        const claims = pendingClaims();
+        const claims = pendingClaims(heldClaims);
         if (claims.length > 0) {
           const left: string[] = [];
           for (const id of claims) {
@@ -136,7 +146,7 @@ export function useAlerts(client: AlertsClient | null, options: UseAlertsOptions
               left.push(id);
             }
           }
-          setPendingClaims(left);
+          setPendingClaims(heldClaims, left);
         }
         const page = await openWithin(() => client.list(0), {
           slowAfterMs,
@@ -148,7 +158,7 @@ export function useAlerts(client: AlertsClient | null, options: UseAlertsOptions
           },
         });
         if (!current) return;
-        const stillPending = new Set(pendingClaims());
+        const stillPending = new Set(pendingClaims(heldClaims));
         const fresh = page.alerts.filter((a) => !stillPending.has(a.id)).sort((a, b) => a.seq - b.seq);
         const before = last.current;
         if (before) {
@@ -201,7 +211,12 @@ export function useAlerts(client: AlertsClient | null, options: UseAlertsOptions
     last.current = drop(last.current);
     setAlerts((list) => {
       const next = drop(list);
-      if (next) localStorage.setItem(KEPT_FEED_KEY, JSON.stringify(next));
+      // the kept list is only for a start without the network: a refused write leaves it old until the next read
+      try {
+        if (next) localStorage.setItem(KEPT_FEED_KEY, JSON.stringify(next));
+      } catch (err) {
+        console.error(err);
+      }
       return next;
     });
     closeNotification(id);
@@ -214,7 +229,7 @@ export function useAlerts(client: AlertsClient | null, options: UseAlertsOptions
         if (!client) throw new Error("no client");
         await client.claim(id);
       } catch {
-        setPendingClaims([...new Set([...pendingClaims(), id])]);
+        setPendingClaims(heldClaims, [...new Set([...pendingClaims(heldClaims), id])]);
       }
     },
     [client, forget],
