@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.233
+_2026-12-28_
+- Fixed: An item that has no price yet now says so instead of showing $0.00.
+
 ## 0.1.232
 _2026-12-28_
 - Fixed: the price report of an item you have no price for no longer shows zero as its lowest, highest, average and current price.
