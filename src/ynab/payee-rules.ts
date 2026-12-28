@@ -85,6 +85,29 @@ function inTurn<T>(job: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/**
+ * YNAB took the write and the phone then refused to keep what follows from it, so the screen must never say that YNAB failed.
+ * Any other rejection of these writes means YNAB did not take it. `retry` makes only the phone's part again: nothing more is sent
+ * to YNAB, where he may have sorted since.
+ */
+export class AfterYnabError extends Error {
+  readonly retry: () => Promise<unknown>;
+
+  constructor(cause: unknown, retry: () => Promise<unknown>) {
+    super("YNAB took it, but this phone could not save.", { cause });
+    this.retry = retry;
+  }
+}
+
+/** Runs the phone's part of a write that YNAB has already taken: a refusal is an AfterYnabError. */
+async function afterYnab<T>(keep: () => Promise<T>): Promise<T> {
+  try {
+    return await keep();
+  } catch (err) {
+    throw new AfterYnabError(err, () => inTurn(keep));
+  }
+}
+
 /** Whether a rule may approve the transaction: a plain, undeleted, unapproved one that has a payee (a split or a transfer is left to him). */
 const ruleable = (row: YnabTransactionWire): boolean =>
   typeof row.id === "string" && !row.deleted && row.approved !== true && !row.transfer_account_id && !(row.subtransactions && row.subtransactions.length > 0) && !!row.payee_name?.trim();
@@ -253,34 +276,44 @@ export interface AlwaysDone {
   previous: YnabPayeeRule | null;
 }
 
-/** Approves the items into the category in one PATCH, and only then keeps the rule: a failed write rejects and leaves no rule. */
+/**
+ * Approves the items into the category in one PATCH, and only then keeps the rule: a failed write rejects and leaves no rule. A
+ * rule the phone refuses after YNAB approved them rejects with AfterYnabError.
+ */
 export async function setAlways(input: AlwaysInput, approve: Approve): Promise<AlwaysDone> {
   return inTurn(async () => {
     const { budgetId, payee, key, categoryId, items } = input;
     await approve(items.map((i) => ({ id: i.id, categoryId })));
-    const previous = (await repo.get(key)) ?? null;
-    const restores = items.map((i) => ({ id: i.id, categoryId: i.ynabCategoryId }));
-    // kept with the rule, so Remove can offer to put them back after the Undo is gone; what an earlier Always of the payee approved stays
-    const kept = [...(previous?.alwaysRestores ?? []).filter((r) => !restores.some((n) => n.id === r.id)), ...restores];
-    await repo.put({ key, budgetId, payee, categoryId, createdAt: previous?.createdAt ?? Date.now(), approved: (previous?.approved ?? 0) + items.length, alwaysRestores: kept });
-    return { payee, key, categoryId, restores, previous };
+    return afterYnab(async () => {
+      const previous = (await repo.get(key)) ?? null;
+      const restores = items.map((i) => ({ id: i.id, categoryId: i.ynabCategoryId }));
+      // kept with the rule, so Remove can offer to put them back after the Undo is gone; what an earlier Always of the payee approved stays
+      const kept = [...(previous?.alwaysRestores ?? []).filter((r) => !restores.some((n) => n.id === r.id)), ...restores];
+      await repo.put({ key, budgetId, payee, categoryId, createdAt: previous?.createdAt ?? Date.now(), approved: (previous?.approved ?? 0) + items.length, alwaysRestores: kept });
+      return { payee, key, categoryId, restores, previous };
+    });
   });
 }
 
-/** Puts the transactions back as they were in one PATCH, then the rule as it was; a failed write rejects and changes nothing. */
+/**
+ * Puts the transactions back as they were in one PATCH, then the rule as it was; a failed write rejects and changes nothing. A
+ * rule the phone refuses to change after YNAB put them back rejects with AfterYnabError.
+ */
 export async function undoAlways(done: AlwaysDone, restore: Restore): Promise<void> {
   return inTurn(async () => {
     await restore(done.restores);
-    if (done.previous) await repo.put(done.previous);
-    else await repo.remove(done.key);
+    await afterYnab(() => (done.previous ? repo.put(done.previous) : repo.remove(done.key)));
   });
 }
 
-/** Home's Undo: puts the transaction back (unapproved, in the category it had) in one PATCH, then marks it so the rule leaves it alone. The rule is kept. */
+/**
+ * Home's Undo: puts the transaction back (unapproved, in the category it had) in one PATCH, then marks it so the rule leaves it
+ * alone. The rule is kept. A mark the phone refuses after YNAB put it back rejects with AfterYnabError.
+ */
 export async function undoRuleApproval(approval: YnabRuleApproval, restore: Restore): Promise<void> {
   return inTurn(async () => {
     await restore([{ id: approval.id, categoryId: approval.previousCategoryId }]);
-    await approvals.markUndone(approval.id);
+    await afterYnab(() => approvals.markUndone(approval.id));
   });
 }
 
@@ -299,7 +332,8 @@ export async function putBackOf(rule: YnabPayeeRule): Promise<YnabRestore[]> {
 
 /**
  * Removes the rule. With a `restore` writer it first puts back what the rule approved (`putBackOf`) in one PATCH: a failed write
- * rejects and leaves the rule. Without one, it only stops the rule and changes nothing already written.
+ * rejects and leaves the rule. Without one, it only stops the rule and changes nothing already written. A rule the phone refuses
+ * to remove after YNAB took the put back rejects with AfterYnabError.
  */
 export async function removeRule(rule: YnabPayeeRule, restore: Restore | null): Promise<void> {
   return inTurn(async () => {
@@ -311,6 +345,8 @@ export async function removeRule(rule: YnabPayeeRule, restore: Restore | null): 
         const ids = new Set(back.map((r) => r.id));
         const listed = (await approvals.recent(rule.budgetId).catch(() => [])).filter((a) => ids.has(a.id));
         await Promise.all(listed.map((a) => approvals.markUndone(a.id))).catch(() => {});
+        await afterYnab(() => repo.remove(rule.key));
+        return;
       }
     }
     await repo.remove(rule.key);

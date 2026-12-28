@@ -2,7 +2,7 @@ import { db } from "@/db/database";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { createYnabClient } from "./api";
 import { fakeYnab, groupOf, type FakeYnab, type FakeYnabTransaction } from "./fake-ynab";
-import { PayeeRuleRepository, RuleApprovalRepository, RULE_APPROVAL_DAYS, SHORT_RULE_KEY, putBackOf, readShortMode, removeRule, setAlways, undoAlways, undoRuleApproval, unapprovedWithRules, writeShortMode } from "./payee-rules";
+import { AfterYnabError, PayeeRuleRepository, RuleApprovalRepository, RULE_APPROVAL_DAYS, SHORT_RULE_KEY, putBackOf, readShortMode, removeRule, setAlways, undoAlways, undoRuleApproval, unapprovedWithRules, writeShortMode } from "./payee-rules";
 import { createYnabWriter, type YnabWriter } from "./writer";
 
 const groups = [groupOf("gi", "Internal Master Category", [["unc", "Uncategorized"], ["rta", "Inflow: Ready to Assign"]]), groupOf("g1", "Food", [["c1", "Groceries"], ["c2", "Eating Out"]])];
@@ -419,5 +419,58 @@ describe("a rule's category that lacks the money (his words, 2026-11-12)", () =>
     ynab.transactions.push(tx("t1", "Shell", { amount: 40_000 }));
     const read = await unapprovedWithRules(client(), "b1", writer.approve);
     expect(read.approved).toBe(1);
+  });
+});
+
+describe("YNAB takes a write and the phone then refuses (mw-mr4xgrw.220)", () => {
+  const approvals = new RuleApprovalRepository();
+  const no = () => new Error("no room");
+  const refusal = (write: Promise<unknown>) => write.then(() => expect.unreachable(), (err: unknown) => err);
+  const items = [{ id: "t1", ynabCategoryId: null }];
+  const always = () => setAlways({ budgetId: "b1", payee: "Chewy", key: "chewy", categoryId: "c1", items }, writer.approve);
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("is told apart from YNAB's own refusal", async () => {
+    ynab.transactions.push(tx("t1", "Chewy"));
+    ynab.failNextBulk = 500;
+    expect(await refusal(always())).not.toBeInstanceOf(AfterYnabError);
+
+    vi.spyOn(PayeeRuleRepository.prototype, "put").mockRejectedValueOnce(no());
+    const err = await refusal(always());
+    expect(err).toBeInstanceOf(AfterYnabError);
+    expect((err as AfterYnabError).cause).toEqual(no());
+  });
+
+  it("retries only the phone's part, for each of the four", async () => {
+    ynab.transactions.push(tx("t1", "Chewy"));
+    const retried = async (write: Promise<unknown>) => {
+      const err = await refusal(write);
+      expect(err).toBeInstanceOf(AfterYnabError);
+      const sent = patches().length;
+      await (err as AfterYnabError).retry();
+      expect(patches()).toHaveLength(sent);
+    };
+
+    vi.spyOn(PayeeRuleRepository.prototype, "put").mockRejectedValueOnce(no());
+    await retried(always());
+    expect((await rules.get("chewy"))?.alwaysRestores).toEqual([{ id: "t1", categoryId: null }]);
+
+    vi.spyOn(PayeeRuleRepository.prototype, "remove").mockRejectedValueOnce(no());
+    await retried(undoAlways({ payee: "Chewy", key: "chewy", categoryId: "c1", restores: [{ id: "t1", categoryId: null }], previous: null }, writer.restore));
+    expect(await rules.get("chewy")).toBeUndefined();
+
+    await rule("chewy");
+    await unapprovedWithRules(client(), "b1", writer.approve);
+    vi.spyOn(RuleApprovalRepository.prototype, "markUndone").mockRejectedValueOnce(no());
+    await retried(undoRuleApproval((await approvals.recent("b1"))[0]!, writer.restore));
+    expect(await approvals.recent("b1")).toEqual([]);
+
+    await always();
+    vi.spyOn(PayeeRuleRepository.prototype, "remove").mockRejectedValueOnce(no());
+    await retried(removeRule((await rules.get("chewy"))!, writer.restore));
+    expect(await rules.get("chewy")).toBeUndefined();
   });
 });

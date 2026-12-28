@@ -32,7 +32,7 @@ import { keepCharge, money } from "@/sort/waiting";
 import { refreshCache } from "@/ynab/cache";
 import { resolveCheckRead } from "@/ynab/check-read";
 import { applyCheckRead, compareItems, groupPage, isInflowCategory, loadCleanup, pageAfter, withHeldNotes, type CleanupGroup, type CleanupItem, type CleanupPair, type Confidence } from "@/ynab/cleanup";
-import { PayeeRuleRepository, putBackOf, removeRule, setAlways, undoAlways, unapprovedWithRules, type AlwaysDone } from "@/ynab/payee-rules";
+import { AfterYnabError, PayeeRuleRepository, putBackOf, removeRule, setAlways, undoAlways, unapprovedWithRules, type AlwaysDone } from "@/ynab/payee-rules";
 import { readTally } from "@/ynab/tally";
 
 const BUTTON = "min-h-12 rounded-lg px-4 text-base font-medium";
@@ -406,10 +406,14 @@ function PayeeRules({ restore }: { restore: ((restores: readonly YnabRestore[]) 
       setAsking(null);
     } catch (err) {
       console.error(err);
-      if (sayIfLeft(err, `The rule for ${rule.payee} was not removed.`, write)) return;
+      // YNAB has the put back and only the rule is left: never say it failed, and never send it again
+      const taken = err instanceof AfterYnabError ? err : null;
+      const left = taken ? `They were put back, but the rule for ${rule.payee} was not removed.` : `The rule for ${rule.payee} was not removed.`;
+      if (sayIfLeft(err, left, taken?.retry ?? write)) return;
       setAsking(null);
       // only a put back goes to YNAB, whose reason helps him
-      setError(putBack ? `Could not put them back: ${ownWords(err, "YNAB did not answer.")}` : REMOVE_FAILED);
+      if (taken) setError("They were put back, but the rule was not removed. Tap Remove, then Just remove.");
+      else setError(putBack ? `Could not put them back: ${ownWords(err, "YNAB did not answer.")}` : REMOVE_FAILED);
     } finally {
       setBusy(false);
     }
@@ -784,8 +788,15 @@ export default function CleanupPage() {
       setUndoable({ kind: "always", done, items: targets, categoryName });
     } catch (err) {
       console.error(err);
-      if (sayIfLeft(err, `${group.payee} was not set to always go to ${categoryName}.`, write)) return;
-      setWriteError(`Could not approve these: ${ownWords(err, "YNAB did not answer.")}`);
+      const taken = err instanceof AfterYnabError ? err : null;
+      // true either way: with no rule kept, the payee is not set to go anywhere
+      if (sayIfLeft(err, `${group.payee} was not set to always go to ${categoryName}.`, taken?.retry ?? write)) return;
+      // the card stays, so the same tap saves the rule
+      setWriteError(
+        taken
+          ? `YNAB approved these, but this phone could not save the rule for ${group.payee}. Tap Always ${categoryName} again to save it.`
+          : `Could not approve these: ${ownWords(err, "YNAB did not answer.")}`,
+      );
     } finally {
       setSaving(false);
     }
@@ -796,14 +807,30 @@ export default function CleanupPage() {
     setSaving(true);
     setWriteError(null);
     const write = () => (undoable.kind === "always" ? undoAlways(undoable.done, restore) : restore(undoable.restores));
-    try {
-      await write();
+    // YNAB holds them unapproved again: back on the cards, and no Undo left to send the same put back twice
+    const showBack = () => {
       const back = undoable.items;
       setItems((all) => [...all, ...back].sort(compareItems));
       setStart(0);
       setUndoable(null);
+    };
+    try {
+      await write();
+      showBack();
     } catch (err) {
       console.error(err);
+      if (err instanceof AfterYnabError && undoable.kind === "always") {
+        const { payee, previous } = undoable.done;
+        const unchanged = previous ? "changed back" : "removed";
+        if (sayIfLeft(err, `Your approvals were undone, but the rule for ${payee} was not ${unchanged}.`, err.retry)) return;
+        showBack();
+        setWriteError(
+          previous
+            ? `They were put back, but the rule for ${payee} was not changed back: it still says ${undoable.categoryName}. Check it under Payee rules.`
+            : `They were put back, but the rule for ${payee} was not removed. Open Payee rules, tap Remove, then Just remove.`,
+        );
+        return;
+      }
       if (sayIfLeft(err, "Your approvals were not undone.", write)) return;
       setWriteError(`Could not undo: ${ownWords(err, "YNAB did not answer.")}`);
     } finally {

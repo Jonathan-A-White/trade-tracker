@@ -8,7 +8,7 @@ import { db } from "@/db/database";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { REMOVE_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
 import { useYnabOn } from "@/settings/connections";
-import { PayeeRuleRepository, RuleApprovalRepository, undoRuleApproval } from "@/ynab/payee-rules";
+import { AfterYnabError, PayeeRuleRepository, RuleApprovalRepository, undoRuleApproval } from "@/ynab/payee-rules";
 import { useCleanupDeps } from "./sort-context";
 import { money } from "./waiting";
 
@@ -49,6 +49,14 @@ export function ApprovedForYou() {
       await undoRuleApproval(approval, restore);
     } catch (err) {
       console.error(err);
+      if (err instanceof AfterYnabError) {
+        // unmarked, a standing rule would approve it again on the next read
+        const risk = standing.has(approval.ruleKey) ? `, so the rule for ${approval.payee} may approve it again` : "";
+        if (!sayIfLeft(err, `The approval of ${approval.payee} was undone in YNAB, but this phone could not save that.`, err.retry)) {
+          setError(`YNAB put it back, but this phone could not save that${risk}. Tap Undo again.`);
+        }
+        return;
+      }
       const again = () => undoRuleApproval(approval, restore);
       if (!sayIfLeft(err, `The approval of ${approval.payee} was not undone.`, again)) {
         setError(`Could not undo that: ${ownWords(err, "YNAB did not answer.")}`);
