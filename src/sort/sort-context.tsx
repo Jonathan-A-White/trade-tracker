@@ -429,7 +429,7 @@ export function useFamilyFeed(): FamilyFeed {
   const unsaved = useMemo(() => {
     void inHand;
     // a write this run is still making and that has not failed is not one to show
-    return parseUnsaved(unsavedRaw).filter((u): u is UnsavedWrite => u.input !== null && (u.reason !== "" || !hands.holds.has(u.charge.alert.id)));
+    return parseUnsaved(unsavedRaw).filter((u): u is UnsavedWrite => (u.input !== null || !!u.written) && (u.reason !== "" || !hands.holds.has(u.charge.alert.id)));
   }, [unsavedRaw, inHand, hands]);
 
   // the cards answer after the first draw: until then `other` is null because nothing is read, not because they do not say
@@ -454,9 +454,9 @@ export function useFamilyFeed(): FamilyFeed {
       const mine = new Set(readSorted().map((r) => r.id));
       // a charge this phone took, or asked for and never heard, and has not written was sorted by nobody; one it never took, now
       // gone, another phone sorted
-      for (const { charge, claimed, asked } of readUnsaved()) {
+      for (const { charge, claimed, asked, written } of readUnsaved()) {
         if (!gone.some((alert) => alert.id === charge.alert.id)) continue;
-        if (claimed || asked) mine.add(charge.alert.id);
+        if (claimed || asked || written) mine.add(charge.alert.id);
         else forgetUnsaved(charge.alert.id);
       }
       const by = meRef.current.other ?? "Another phone";
@@ -476,11 +476,11 @@ export function useFamilyFeed(): FamilyFeed {
   // no longer lists has nothing left to remember
   const onRead = useCallback(
     (listed: FamilyAlert[]) => {
-      for (const { charge, claimed, asked, input } of readUnsaved()) {
+      for (const { charge, claimed, asked, input, written } of readUnsaved()) {
         const id = charge.alert.id;
         const still = listed.some((alert) => alert.id === id);
         if (asked && !claimed && !hands.asked.has(id) && still) patchUnsaved(id, { asked: false });
-        if (input === null && !still && !hands.holds.has(id)) {
+        if (input === null && !written && !still && !hands.holds.has(id)) {
           if (claimed || asked) hands.tookUnwritten.add(id);
           forgetUnsaved(id);
         }
@@ -491,9 +491,14 @@ export function useFamilyFeed(): FamilyFeed {
 
   const feed = useAlerts(client, { pollMs: seams.pollMs, timing: seams.feedTiming, onGone, onRead });
   const sortedIds = useMemo(() => new Set(records.map((r) => r.id)), [records]);
+  // a charge YNAB has and this phone could not note is not waiting either: Done would write it again
+  const unnoted = useMemo(() => new Set(unsaved.filter((u) => u.written).map((u) => u.charge.alert.id)), [unsaved]);
   const waiting = useMemo(
-    () => (on ? waitingCharges(feed.alerts ?? [], book, me, handed, sortedIds, { dropped, kept: notDuplicate, sortedRecords: records }) : []),
-    [on, feed.alerts, book, me, handed, sortedIds, dropped, notDuplicate, records],
+    () =>
+      on
+        ? waitingCharges(feed.alerts ?? [], book, me, handed, sortedIds, { dropped, kept: notDuplicate, sortedRecords: records }).filter((c) => !unnoted.has(c.alert.id))
+        : [],
+    [on, feed.alerts, book, me, handed, sortedIds, dropped, notDuplicate, records, unnoted],
   );
   const holds = useMemo(() => (on ? temporaryHolds(feed.alerts ?? []) : []), [on, feed.alerts]);
   const sorted = useMemo(() => (on ? sortedToday(records) : []), [on, records]);

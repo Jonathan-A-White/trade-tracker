@@ -2,11 +2,13 @@
 // Add (the app creates the category and its target in YNAB and says so; when it cannot, it says exactly what to add by hand),
 // Not now (hidden 90 days), Never, and Reply (his words go to the budget-idea-reply grind: the idea is revised, retired or explained, and
 // his reason is kept for later ideas, src/ynab/budget-idea-reply.ts). Drawn only while YNAB is On and the budget has the fallback category.
+// An Add or a reply that fails once he has left Home is said by the app's notice, whose Try again makes it (useSayIfLeft).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ownWords } from "@/core/own-words";
 import { db } from "@/db/database";
 import { useAskInTurn, type AskOne } from "@/hooks/use-ask-in-turn";
+import { useSayIfLeft } from "@/hooks/use-save";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { NotAllowed } from "@/factory/mill";
 import { useYnabOn } from "@/settings/connections";
@@ -16,6 +18,7 @@ import { money, wholeMoney } from "@/sort/waiting";
 import { ReplyBox, NO_ANSWER } from "@/components/forms/reply-box";
 import { refreshCache } from "./cache";
 import {
+  type IdeaReplyAsk,
   addReason,
   applyRevisions,
   buildReplyRequest,
@@ -73,6 +76,7 @@ export function BudgetIdeas() {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [farewell, setFarewell] = useState<string | null>(null);
   const asked = useRef(new Set<string>());
+  const sayIfLeft = useSayIfLeft();
 
   const forgot = useMemo(() => (categories ? fallbackCategory(categories) : undefined), [categories]);
   const hasForgot = forgot !== undefined;
@@ -149,18 +153,17 @@ export function BudgetIdeas() {
     setDismissed(readDismissed());
   }, []);
 
-  /** His words about one idea go to the grind; null when the answer was used, else what to tell him (the card stays as it was). */
-  async function reply(idea: BudgetIdea, words: string): Promise<string | null> {
-    if (!replyIdea) return "Hold the licence to send a reply.";
+  /** Sends his words about one idea to the grind and uses the answer; throws when none came that can be used. */
+  async function sendReply(idea: BudgetIdea, words: string, ask: IdeaReplyAsk): Promise<void> {
     const names = (categories ?? []).filter((c) => !c.hidden).map((c) => c.name);
     const run = new AbortController();
     const deadline = setTimeout(() => run.abort(), replyTimeoutMs);
     try {
-      const result = resolveReply(await replyIdea(buildReplyRequest(idea, words, names), run.signal), idea, names);
-      if (!result) return NO_ANSWER;
+      const result = resolveReply(await ask(buildReplyRequest(idea, words, names), run.signal), idea, names);
+      if (!result) throw new Error("The answer to the reply could not be used.");
       if (result.kind === "explain") {
         setNotes((was) => ({ ...was, [idea.key]: result.say }));
-        return null;
+        return;
       }
       // only a payee this idea was made from can be ruled out
       const mine = new Set(idea.payees.map((p) => p.trim().toLowerCase()));
@@ -180,12 +183,47 @@ export function BudgetIdeas() {
         setDismissed(readDismissed());
         setFarewell(`${result.say}${reason ? ` Your reason, kept for later ideas: "${reason}"` : ""}`);
       }
-      return null;
-    } catch {
-      return NO_ANSWER;
     } finally {
       clearTimeout(deadline);
     }
+  }
+
+  /** null when the answer was used, else what to tell him (the card stays as it was). */
+  async function reply(idea: BudgetIdea, words: string): Promise<string | null> {
+    if (!replyIdea) return "Hold the licence to send a reply.";
+    const send = () => sendReply(idea, words, replyIdea);
+    try {
+      await send();
+      return null;
+    } catch (err) {
+      console.error(err);
+      sayIfLeft(err, `Your reply about the budget idea ${idea.name} got no answer.`, send);
+      return NO_ANSWER;
+    }
+  }
+
+  /**
+   * Makes the idea's category in YNAB and keeps that the idea is answered. The group is read first: one of the same name there
+   * means it is made already (YNAB made it and its answer was lost, or he added it by hand), and no second one is made.
+   */
+  async function makeCategory(idea: BudgetIdea, groupId: string): Promise<void> {
+    const client = await getClient();
+    const connection = await new YnabRepository().getConnection();
+    if (!connection) throw new Error("YNAB is not connected.");
+    const { rows } = await client.categoryGroups(connection.budgetId);
+    const name = idea.name.trim().toLowerCase();
+    const made = rows.find((g) => g.id === groupId)?.categories.some((c) => !c.deleted && c.name.trim().toLowerCase() === name);
+    if (!made) {
+      await client.createCategory(connection.budgetId, {
+        name: idea.name,
+        groupId,
+        target: { dollars: idea.amount, frequency: idea.cadence === "monthly" ? "monthly" : "yearly", ...(idea.dueDate ? { dueDate: idea.dueDate } : {}) },
+      });
+    }
+    // the idea is answered for good: it is in his budget now
+    dismiss(idea.key, "never");
+    setDismissed(readDismissed());
+    await refreshCache(client).catch(() => undefined);
   }
 
   async function add(idea: BudgetIdea) {
@@ -194,21 +232,11 @@ export function BudgetIdeas() {
     setError(null);
     setAdded(null);
     try {
-      const client = await getClient();
-      const connection = await new YnabRepository().getConnection();
-      if (!connection) throw new Error("YNAB is not connected.");
-      await client.createCategory(connection.budgetId, {
-        name: idea.name,
-        groupId: forgot.groupId,
-        target: { dollars: idea.amount, frequency: idea.cadence === "monthly" ? "monthly" : "yearly", ...(idea.dueDate ? { dueDate: idea.dueDate } : {}) },
-      });
-      // the idea is answered for good: it is in his budget now
-      dismiss(idea.key, "never");
-      setDismissed(readDismissed());
+      await makeCategory(idea, forgot.groupId);
       setAdded(`Added ${idea.name} to YNAB in the group ${forgot.groupName}, with a target of ${amountLine(idea)}.`);
-      await refreshCache(client).catch(() => undefined);
     } catch (err) {
       console.error(err);
+      if (sayIfLeft(err, `The budget idea ${idea.name} was not added to YNAB.`, () => makeCategory(idea, forgot.groupId))) return;
       setError(`Could not add it in YNAB (${ownWords(err, "YNAB did not answer")}). ${howToAdd(idea, forgot.groupName)}`);
     } finally {
       setBusy(null);

@@ -9,6 +9,7 @@ import { openWithin, LaunchTimeout } from "pwa-kit/launch-gate";
 import type { LaunchTiming } from "pwa-kit/launch-gate";
 import { useSettled, useTapGuard } from "pwa-kit/tap";
 import { ownWords } from "@/core/own-words";
+import { useSayIfLeft } from "@/hooks/use-save";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import type { YnabCategory, YnabTransactionInput } from "@/contracts/types";
 import { ANYONE } from "@/family/cards";
@@ -40,7 +41,7 @@ import { judgeTransfer, missingPayeeLine, transferPayee, transferTitle, type Tra
 import type { FamilyFeed } from "./sort-context";
 import type { FeedPhase } from "./useAlerts";
 import { UnsavedList } from "./UnsavedCharges";
-import { findUnsaved, forgetUnsaved, keepUnsaved, noteWritten } from "./unsaved";
+import { findUnsaved, forgetUnsaved, keepNoteOwed, keepUnsaved, noteAgain, noteFailedWords, noteWritten } from "./unsaved";
 import { chargeDate, dropCharge, handOff, keepCharge, money, readSorted, shortBy, takeBack, whenLine, type WaitingCharge } from "./waiting";
 
 const ynab = new YnabRepository();
@@ -361,8 +362,8 @@ function chargeTitle(charge: WaitingCharge): string {
   return `${money(charge.amount)} at ${charge.merchant}`;
 }
 
-/** The sheet for one charge that is waiting. */
-function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFeed; charge: WaitingCharge; onClose: () => void; stillOpen: () => boolean }) {
+/** The sheet for one charge that is waiting. `sayIfLeft` is the whole sheet's: this one gives way while the sheet stays open. */
+function ChargeSheet({ family, charge, onClose, stillOpen, sayIfLeft }: { family: FamilyFeed; charge: WaitingCharge; onClose: () => void; stillOpen: () => boolean; sayIfLeft: ReturnType<typeof useSayIfLeft> }) {
   const guard = useTapGuard();
   const scroller = useRef<HTMLDivElement>(null);
   const memoId = useId();
@@ -647,7 +648,9 @@ function ChargeSheet({ family, charge, onClose, stillOpen }: { family: FamilyFee
         if (stillOpen()) onClose();
       } catch (err) {
         console.error(err);
-        setSaveError(ownWords(err, "This phone could not keep the transaction. Try again."));
+        // YNAB has the charge: what is kept is the note alone, and it is no longer waiting, so this sheet gives way to its line
+        sayIfLeft(err, noteFailedWords(charge), () => noteAgain(alert.id, family.sortedHere));
+        keepNoteOwed({ ...after, ...findUnsaved(alert.id), ...toNote, input: write?.input ?? null });
         setSaving(false);
       }
     } finally {
@@ -1018,7 +1021,8 @@ export function SortSheet({ family, alertId, onClose }: { family: FamilyFeed; al
       openId.current = null;
     };
   }, [alertId]);
-  if (charge) return <ChargeSheet key={alertId} family={family} charge={charge} onClose={onClose} stillOpen={() => openId.current === alertId} />;
+  const sayIfLeft = useSayIfLeft();
+  if (charge) return <ChargeSheet key={alertId} family={family} charge={charge} onClose={onClose} stillOpen={() => openId.current === alertId} sayIfLeft={sayIfLeft} />;
 
   // a charge taken whose write failed is not waiting any more, and no other phone sorted it: say what became of it
   const unsaved = family.unsaved.filter((u) => u.charge.alert.id === alertId);

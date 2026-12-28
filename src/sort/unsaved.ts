@@ -4,10 +4,12 @@
 // again) or dismissed. While this run of the app is still writing one that has not failed, it is not shown (sort-context.tsx).
 // A transfer YNAB already holds has nothing to write (`input` null): only its claim is kept, so that an app closed during it names
 // no other phone. It is never shown, and is forgotten once the feed no longer lists the charge.
+// A write made whose note this phone then refused (`written`) is kept too, a transfer's as well: the charge is in YNAB, so it is no
+// longer waiting, its line says so, and Try again notes it without writing anything to YNAB.
 import { rememberAccount } from "@/family/cards";
 import type { YnabTransactionInput } from "@/contracts/types";
 import { learnChoice, recordCharge } from "./suggest";
-import { SORT_CHANGED, type WaitingCharge } from "./waiting";
+import { SORT_CHANGED, money, type WaitingCharge } from "./waiting";
 
 /** The writes not made, oldest first. Device-only. */
 export const UNSAVED_KEY = "tradetracker-sort-unsaved";
@@ -23,6 +25,8 @@ export interface UnsavedCharge {
   asked?: boolean;
   /** why the last try failed; empty when none has (it is being written, or the app was closed before it was) */
   reason: string;
+  /** YNAB has the charge: only this phone's note of it is missing (noteWritten), and it is never written again */
+  written?: boolean;
   /** what the sort records to suggest from; null for a transfer, which is no charge sorted into a category */
   sortedInto: { category: string; amount: number }[] | null;
   /** the category he changed the suggestion to, to be taught for the merchant */
@@ -31,8 +35,8 @@ export interface UnsavedCharge {
   account: { lastFour: string; accountId: string } | null;
 }
 
-/** A write not made: what "Not saved" shows. */
-export type UnsavedWrite = UnsavedCharge & { input: YnabTransactionInput };
+/** A write not made, or made and not noted: what "Not saved" shows. */
+export type UnsavedWrite = UnsavedCharge & ({ input: YnabTransactionInput } | { written: true });
 
 /** Held here when the phone's storage would not take the list either: it then lasts as long as the app is open. */
 let held: string | null = null;
@@ -95,6 +99,22 @@ export function forgetUnsaved(alertId: string): void {
   const list = readUnsaved();
   const left = list.filter((u) => u.charge.alert.id !== alertId);
   if (left.length !== list.length) write(left);
+}
+
+/** What the sheet, Home and the app's notice say when YNAB has the charge and this phone refused its note of it. */
+export function noteFailedWords(charge: WaitingCharge): string {
+  return `${money(charge.amount)} at ${charge.merchant} was entered in YNAB, but this phone could not note it.`;
+}
+
+/** Keeps that the write was made and its note was not, over whatever was kept of the charge. */
+export function keepNoteOwed(entry: Omit<UnsavedCharge, "reason" | "written">): void {
+  keepUnsaved({ ...entry, written: true, reason: noteFailedWords(entry.charge) });
+}
+
+/** Try again of a note refused: the note alone, never the YNAB write. Nothing to do once it is made or dismissed. */
+export async function noteAgain(alertId: string, sortedHere: (charge: WaitingCharge, claimed: boolean) => void): Promise<void> {
+  const entry = findUnsaved(alertId);
+  if (entry?.written) await noteWritten(entry, sortedHere);
 }
 
 /** What Done does once the write is made: keeps the card's account, the sort, and what the sort teaches. */
