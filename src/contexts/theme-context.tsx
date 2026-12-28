@@ -30,7 +30,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     } else {
       root.classList.remove("dark");
     }
-    localStorage.setItem(STORAGE_KEY, theme);
+    // a full or blocked store: the theme still holds for this visit, and a throw here would take the whole screen down
+    try {
+      localStorage.setItem(STORAGE_KEY, theme);
+    } catch (err) {
+      console.error("The theme was not kept:", err);
+    }
   }, [theme]);
 
   const toggleTheme = useCallback(() => {

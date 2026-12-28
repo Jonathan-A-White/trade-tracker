@@ -169,3 +169,22 @@ describe("useAlerts: a phone list refused (mw-mr4xgrw.283)", () => {
     expect(phone.result.current.alerts).toEqual([]);
   });
 });
+
+describe("useAlerts: a refused write of the kept feed", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("a claim still drops the charge when the phone refuses to keep the list", async () => {
+    backend.receive({ kind: "charge", amount: "12.00", merchant: "Shell", last4: "1234" });
+    const { result } = renderHook(() => useAlerts(his, { pollMs: 60_000 }));
+    await waitFor(() => expect(result.current.phase).toBe("ready"));
+    const real = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key === KEPT_FEED_KEY) throw new Error("no room");
+      real.call(this, key, value);
+    });
+
+    await act(() => result.current.claim(result.current.alerts![0]!.id));
+
+    expect(result.current.alerts).toEqual([]);
+  });
+});
