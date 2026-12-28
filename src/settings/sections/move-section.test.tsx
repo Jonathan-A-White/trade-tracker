@@ -1,9 +1,10 @@
 import { Blob as NodeBlob } from "node:buffer";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Dexie from "dexie";
 import { db } from "@/db/database";
 import { reloadPage } from "@/move/reload";
+import { renderToLeave, tryAgain } from "@/test/leaving";
 import { MoveSection } from "./move-section";
 
 vi.mock("@/move/reload", () => ({ reloadPage: vi.fn() }));
@@ -114,6 +115,68 @@ describe("MoveSection", () => {
     await userEvent.setup({ advanceTimers: () => {} }).click(screen.getByRole("button", { name: "Pack up this phone" }));
     await waitFor(() => expect(screen.getByText(/^Packed: 0 stores/)).toBeInTheDocument());
     expect(screen.getByText(/could not turn notifications off/i)).toBeInTheDocument();
+  });
+
+  describe("notify warning after leaving", () => {
+    const PING = "This phone may still ping from the old address: notifications could not be turned off.";
+    const click = (user: ReturnType<typeof userEvent.setup>, name: string) => user.click(screen.getByRole("button", { name }));
+    const saves = () => vi.mocked(HTMLAnchorElement.prototype.click).mock.calls.length;
+
+    it("a pack that worked says the phone may still ping; Try again only turns notifications off", async () => {
+      let refuse!: (err: Error) => void;
+      unsubscribe.mockImplementationOnce(() => new Promise<boolean>((_, reject) => (refuse = reject)));
+      const user = userEvent.setup({ advanceTimers: () => {} });
+      renderToLeave(<MoveSection />);
+
+      await click(user, "Pack up this phone");
+      await waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+      await click(user, "leave");
+      await act(async () => refuse(new Error("no")));
+      expect(await screen.findByText(PING)).toBeInTheDocument();
+      expect(saves()).toBe(1);
+      const transaction = vi.spyOn(db, "transaction");
+
+      unsubscribe.mockRejectedValueOnce(new Error("no"));
+      await click(user, "Try again");
+      await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled());
+      expect(screen.getByText(PING)).toBeInTheDocument();
+
+      await tryAgain(user, PING);
+      expect(unsubscribe).toHaveBeenCalledTimes(3);
+      expect(saves()).toBe(1);
+      expect(transaction).not.toHaveBeenCalled();
+    });
+
+    it("says nothing when the phone turned them off", async () => {
+      let done!: (ok: boolean) => void;
+      unsubscribe.mockImplementationOnce(() => new Promise<boolean>((resolve) => (done = resolve)));
+      const user = userEvent.setup({ advanceTimers: () => {} });
+      renderToLeave(<MoveSection />);
+
+      await click(user, "Pack up this phone");
+      await waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+      await click(user, "leave");
+      await act(async () => done(true));
+      expect(screen.queryByText(PING)).not.toBeInTheDocument();
+    });
+
+    it("says it too when the pack was made by the refused pack's Try again", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      let refuse!: (err: Error) => void;
+      vi.spyOn(db, "transaction").mockImplementationOnce(() => new Promise<never>((_, reject) => (refuse = reject)) as never);
+      const user = userEvent.setup({ advanceTimers: () => {} });
+      renderToLeave(<MoveSection />);
+
+      await click(user, "Pack up this phone");
+      await waitFor(() => expect(db.transaction).toHaveBeenCalled());
+      await click(user, "leave");
+      await act(async () => refuse(new Error("no room")));
+      unsubscribe.mockRejectedValueOnce(new Error("no"));
+      await click(user, "Try again");
+
+      expect(await screen.findByText(PING)).toBeInTheDocument();
+      expect(screen.queryByText("This phone was not packed.")).not.toBeInTheDocument();
+    });
   });
 
   describe("pack refused in plain words", () => {

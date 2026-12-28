@@ -105,6 +105,7 @@ export function ItemForm({
       <FormDoor
         form={ITEM_FORM}
         command={itemSaveCommand(sendForTutor)}
+        saysRefusalItself
         // 0 is the tutor's empty price
         values={itemStrings({ barcode, name, currentPrice: currentPrice || 0, unitType, category })}
         onFill={fill}

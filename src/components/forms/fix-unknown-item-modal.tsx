@@ -164,6 +164,7 @@ export function FixUnknownItemModal({
           <FormDoor
             form={IDENTIFY_FORM}
             command={identifyItemCommand(save)}
+            saysRefusalItself
             values={identifyStrings({ name, barcode, unitType, category })}
             onFill={fill}
           />

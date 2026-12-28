@@ -63,6 +63,7 @@ export function StoreForm({ initialValues, onSubmit, onCancel }: StoreFormProps)
       <FormDoor
         form={STORE_FORM}
         command={storeSaveCommand(sendForTutor)}
+        saysRefusalItself
         values={storeStrings({ name, city, state, notes })}
         onFill={fill}
       />

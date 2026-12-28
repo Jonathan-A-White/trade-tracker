@@ -18,6 +18,13 @@ async function packAndSave() {
   return { pack, off };
 }
 
+const STILL_PINGS = "This phone may still ping from the old address: notifications could not be turned off.";
+
+/** The notice's Try again for that warning: it turns them off and nothing else. */
+async function turnOffAgain() {
+  if (!(await turnNotifyOff())) throw new Error("Notifications could not be turned off.");
+}
+
 /** Where the app lives from now on: the line after a pack says to open it and Unpack. */
 const NEW_ADDRESS = "https://trade.allmymind.org";
 
@@ -33,6 +40,12 @@ export function MoveSection() {
   const [notifyKept, setNotifyKept] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  /** The pack again, from the notice: there is no page to draw the ping warning on, so it is a notice of its own. */
+  async function packAfterLeaving() {
+    const { off } = await packAndSave();
+    if (!off) sayIfLeft(undefined, STILL_PINGS, turnOffAgain);
+  }
+
   async function handlePack() {
     setPacking(true);
     setError(null);
@@ -40,12 +53,13 @@ export function MoveSection() {
     setNotifyKept(false);
     try {
       const { pack, off } = await packAndSave();
+      if (!off && sayIfLeft(undefined, STILL_PINGS, turnOffAgain)) return;
       if (!alive()) return;
       setPacked(packCounts(pack));
       setNotifyKept(!off);
     } catch (err) {
       console.error(err);
-      if (!sayIfLeft(err, "This phone was not packed.", packAndSave)) setError(ownWords(err, "This phone could not be packed."));
+      if (!sayIfLeft(err, "This phone was not packed.", packAfterLeaving)) setError(ownWords(err, "This phone could not be packed."));
     } finally {
       if (alive()) setPacking(false);
     }

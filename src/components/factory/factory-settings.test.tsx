@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { create } from "qrcode";
 import { MemoryRouter } from "react-router";
@@ -7,6 +7,9 @@ import { ThemeProvider } from "@/contexts/theme-context";
 import { FactorySettings } from "@/components/factory/factory-settings";
 import type { PasskeyPort } from "@/services/passkey";
 import * as factoryService from "@/services/factory-service";
+import { ToastProvider } from "@/contexts/toast-context";
+import { endTheDay } from "@/test/end-the-day";
+import { Leaving, holdToRefuse, leaveThenRefuse, tryAgain } from "@/test/leaving";
 
 const PUBLIC_KEY = "tradetracker-factory-public";
 
@@ -128,5 +131,181 @@ describe("FactorySettings while Unlock is running", () => {
     await waitFor(() => expect(box).toBeEnabled());
     expect(box).toHaveValue("one two");
     expect(screen.getByText("Those words do not open this key.")).toBeInTheDocument();
+  });
+});
+
+describe("FactorySettings fails after leaving", () => {
+  const port: PasskeyPort = {
+    isAvailable: () => true,
+    create: async () => ({ credentialId: new Uint8Array([1, 2, 3, 4]).buffer, prfSupported: true }),
+    getPrfSecret: async () => new Uint8Array(32).fill(7).buffer,
+  };
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await endTheDay();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  function renderLeavable(passkeyPort: PasskeyPort = noWebAuthn) {
+    return render(
+      <ToastProvider>
+        <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "2026-10-10T00:00:00.000Z" })} passkeyPort={passkeyPort}>
+          <Leaving>
+            <FactorySettings />
+          </Leaving>
+        </FactoryProvider>
+      </ToastProvider>,
+    );
+  }
+
+  /** A key kept on the device, locked; with a fingerprint copy when asked. */
+  async function seedKey(fingerprint = false) {
+    const storage = factoryService.browserStorage();
+    const made = await factoryService.makeKey(storage);
+    if (fingerprint) await factoryService.addFingerprint(storage, port, made.key);
+    return made;
+  }
+
+  async function unlock(user: ReturnType<typeof userEvent.setup>, phrase: string) {
+    await user.type(screen.getByLabelText("12 words"), phrase);
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
+    await screen.findByText("Key unlocked for today.");
+  }
+
+  async function press(user: ReturnType<typeof userEvent.setup>, name: string) {
+    const button = await screen.findByRole("button", { name });
+    await waitFor(() => expect(button).toBeEnabled());
+    await user.click(button);
+  }
+
+  it("Make key: the notice says so, and Try again makes it and shows the 12 words", async () => {
+    const write = holdToRefuse(factoryService, "makeKey");
+    const user = userEvent.setup();
+    renderLeavable();
+
+    await press(user, "Make key");
+    await leaveThenRefuse(user, write, "The key was not made. no room");
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    const said = await screen.findByText(/^Key made\. Write down these 12 words/);
+    expect(said.textContent!.split(":")[1].trim().split(" ")).toHaveLength(12);
+    expect(localStorage.getItem(PUBLIC_KEY)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/^Key made/)).not.toBeInTheDocument();
+  });
+
+  it("unlock with words: the notice says so, and Try again unlocks", async () => {
+    const made = await seedKey();
+    const write = holdToRefuse(factoryService, "unlockWithWords");
+    const user = userEvent.setup();
+    renderLeavable();
+
+    await user.type(screen.getByLabelText("12 words"), made.phrase);
+    await press(user, "Unlock");
+    const words = "The key was not unlocked. no room";
+    await leaveThenRefuse(user, write, words);
+    await tryAgain(user, words);
+    expect(write.spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("Unlock with fingerprint: the notice says so, and Try again unlocks", async () => {
+    await seedKey(true);
+    const write = holdToRefuse(factoryService, "unlockWithFingerprint");
+    const user = userEvent.setup();
+    renderLeavable(port);
+
+    await press(user, "Unlock with fingerprint");
+    await waitFor(() => expect(write.spy).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "leave" }));
+    await act(async () => write.refuse());
+    expect(await screen.findByText(/^The key was not unlocked with your fingerprint\./)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText(/^The key was not unlocked/)).not.toBeInTheDocument());
+  });
+
+  it("Use fingerprint: the notice says so, and Try again sets it up", async () => {
+    const made = await seedKey();
+    const user = userEvent.setup();
+    renderLeavable(port);
+    await unlock(user, made.phrase);
+    const write = holdToRefuse(factoryService, "addFingerprint");
+
+    await press(user, "Use fingerprint");
+    await waitFor(() => expect(write.spy).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "leave" }));
+    await act(async () => write.refuse());
+    expect(await screen.findByText(/^The fingerprint was not set up\./)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText(/^The fingerprint was not set up/)).not.toBeInTheDocument());
+    expect(factoryService.hasFingerprintCopy()).toBe(true);
+  });
+
+  it("Remove fingerprint: the notice says so, and Try again removes it", async () => {
+    const made = await seedKey(true);
+    const user = userEvent.setup();
+    renderLeavable(port);
+    await unlock(user, made.phrase);
+    const write = holdToRefuse(factoryService, "removeFingerprint");
+
+    await press(user, "Remove fingerprint");
+    const words = "The fingerprint was not removed. no room";
+    await leaveThenRefuse(user, write, words);
+    await tryAgain(user, words);
+    expect(factoryService.hasFingerprintCopy()).toBe(false);
+  });
+
+  it("Copy: the notice says so, and Try again copies", async () => {
+    await seedKey();
+    const user = userEvent.setup();
+    const write = holdToRefuse(navigator.clipboard, "writeText");
+    renderLeavable();
+
+    await press(user, "Copy");
+    const words = "The public key was not copied.";
+    await leaveThenRefuse(user, write, words);
+    await tryAgain(user, words);
+    expect(await navigator.clipboard.readText()).toBe(localStorage.getItem(PUBLIC_KEY));
+  });
+
+  /** localStorage refuses the Backend address until `allow`. */
+  function refuseBackendWrite() {
+    const real = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (key === factoryService.FACTORY_BACKEND_KEY) throw new Error("no room");
+      real.call(this, key, value);
+    });
+    return { allow: () => spy.mockRestore() };
+  }
+
+  it("a typed Backend address refused as he leaves: the screen still draws, a notice says so, and Try again keeps it", async () => {
+    const refused = refuseBackendWrite();
+    const user = userEvent.setup();
+    renderLeavable();
+
+    await user.type(screen.getByLabelText("Backend"), "x");
+    // leave without a blur: the box is only taken away
+    act(() => screen.getByRole("button", { name: "leave" }).click());
+    expect(screen.getByText("elsewhere")).toBeInTheDocument();
+    const words = "The backend address was not saved.";
+    expect(await screen.findByText(words)).toBeInTheDocument();
+
+    refused.allow();
+    await tryAgain(user, words);
+    expect(localStorage.getItem(factoryService.FACTORY_BACKEND_KEY)).toMatch(/x$/);
+  });
+
+  it("a typed Backend address refused while he is there is said on the page", async () => {
+    refuseBackendWrite();
+    const user = userEvent.setup();
+    renderLeavable();
+
+    await user.type(screen.getByLabelText("Backend"), "x");
+    await user.tab();
+    expect(await screen.findByText("The backend address was not saved.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
   });
 });

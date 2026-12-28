@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
 import { leftOutLine } from "@/core/file-errors";
 import { ownWords } from "@/core/own-words";
 import { db } from "@/db/database";
+import { useSayIfLeft } from "@/hooks/use-save";
 import { storedPublicKeyHex } from "@/services/factory-service";
 import { SuccessNote } from "@/settings/parts";
 import { NotAPackError, checkRestorable, restoreFromPack } from "./unpack";
@@ -37,6 +38,19 @@ async function parse(file: File): Promise<unknown> {
   }
 }
 
+const NOT_UNPACKED = "This file was not unpacked.";
+
+async function restoreAndReload(pack: unknown) {
+  rememberUnpacked(await restoreFromPack(pack));
+  reloadPage();
+}
+
+/** The same from the app's notice when he was never asked to replace anything: a phone that holds something by then is left alone. */
+async function restoreUnasked(pack: unknown) {
+  if (await holdsSomething()) throw new Error("This phone holds something now.");
+  await restoreAndReload(pack);
+}
+
 /**
  * The file picker of Unpack, and what follows it: the file is read and checked (a refusal is a plain sentence under the trigger), a phone
  * that holds something is asked before it is replaced, then the pack is restored and the app reloads itself. `trigger` draws the one
@@ -44,19 +58,20 @@ async function parse(file: File): Promise<unknown> {
  */
 export function UnpackFile({ trigger }: { trigger: (open: () => void, busy: boolean) => ReactNode }) {
   const alive = useAlive();
+  const sayIfLeft = useSayIfLeft();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<unknown>(null);
 
-  async function restore(file: unknown) {
+  async function restore(pack: unknown, asked: boolean) {
     setBusy(true);
     try {
-      rememberUnpacked(await restoreFromPack(file));
-      reloadPage();
+      await restoreAndReload(pack);
     } catch (err) {
       console.error(err);
-      if (alive()) setError(ownWords(err, "This file could not be unpacked."));
+      const again = () => (asked ? restoreAndReload(pack) : restoreUnasked(pack));
+      if (!sayIfLeft(err, NOT_UNPACKED, again)) setError(ownWords(err, "This file could not be unpacked."));
     } finally {
       if (alive()) setBusy(false);
     }
@@ -70,11 +85,12 @@ export function UnpackFile({ trigger }: { trigger: (open: () => void, busy: bool
       if (await holdsSomething()) {
         if (alive()) setAsking(pack);
       } else {
-        await restore(pack);
+        await restore(pack, false);
       }
     } catch (err) {
       console.error(err);
-      if (alive()) setError(ownWords(err, "This file could not be read."));
+      const again = async () => restoreUnasked(checkRestorable(await parse(file)));
+      if (!sayIfLeft(err, NOT_UNPACKED, again)) setError(ownWords(err, "This file could not be read."));
     }
   }
 
@@ -108,7 +124,7 @@ export function UnpackFile({ trigger }: { trigger: (open: () => void, busy: bool
         onConfirm={() => {
           const pack = asking;
           setAsking(null);
-          void restore(pack);
+          void restore(pack, true);
         }}
       />
     </>

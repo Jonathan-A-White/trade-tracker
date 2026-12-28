@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useAlive } from "pwa-kit/alive";
+import { useSayIfLeft } from "@/hooks/use-save";
 import { FORM_START, applyValues, argsOf, oneQuestion, requiredFilled } from "voice-kit/forms";
 import type { FormSpec } from "voice-kit/forms";
 import { defineRegistry } from "voice-kit/talks";
@@ -22,6 +23,8 @@ export interface FormDoorProps {
   values: Record<string, string>;
   /** Puts the tutor's value in the field. Returns false when the form cannot take it (the form does the setting and shows it). */
   onFill: (field: string, value: string) => boolean | void;
+  /** True when the command raises the app's notice itself for a write refused after he left, so the door adds no second one. */
+  saysRefusalItself?: boolean;
 }
 
 type Phase =
@@ -39,9 +42,10 @@ function failureDetail(err: unknown): string {
  * question at a time and fills the matching field, which he sees filled. When every required field holds
  * something the panel offers Send, which runs the form's command. The tutor never sends: Send is his tap.
  */
-export function FormDoor({ form, command, values, onFill }: FormDoorProps) {
+export function FormDoor({ form, command, values, onFill, saysRefusalItself = false }: FormDoorProps) {
   const ask = useFormTutor();
   const alive = useAlive();
+  const sayIfLeft = useSayIfLeft();
   const [open, setOpen] = useState(false);
   const [say, setSay] = useState("");
   const [asking, setAsking] = useState<string | undefined>(undefined);
@@ -98,7 +102,18 @@ export function FormDoor({ form, command, values, onFill }: FormDoorProps) {
     const current = latest.current;
     setPhase({ name: "sending" });
     const registry = defineRegistry({ commands: [current.command] });
-    const ran = await registry.run(current.command.name, argsOf(current.form, current.values));
+    const { name } = current.command;
+    const args = argsOf(current.form, current.values);
+    const ran = await registry.run(name, args);
+    if (!ran.ok && !saysRefusalItself) {
+      const again = async () => {
+        const retried = await registry.run(name, args);
+        if (!retried.ok) throw new Error(retried.why);
+      };
+      // the registry puts the command's own name before its reason; that name is no word of his
+      const why = ran.why.replace(`${name} failed: `, "");
+      if (sayIfLeft(new Error(why), `The ${current.form.name} form was not sent. ${why}`, again)) return;
+    }
     if (!alive()) return;
     if (ran.ok) {
       setOpen(false);

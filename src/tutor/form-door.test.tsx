@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { FORM_START } from "voice-kit/forms";
@@ -7,6 +7,9 @@ import { ItemForm } from "@/components/forms/item-form";
 import { StoreForm } from "@/components/forms/store-form";
 import type { FormTalkAnswer, FormTalkAsk, FormTalkRequest } from "./form-talk";
 import { FormTutorContext } from "./tutor-context";
+import { renderToLeave, tryAgain } from "@/test/leaving";
+import { STORE_FORM, storeSaveCommand } from "./form-commands";
+import { FormDoor } from "./form-door";
 
 /** A faked grind: answers in turn, and keeps the requests it was sent. */
 function fakeGrind(answers: Array<FormTalkAnswer | Error>) {
@@ -278,5 +281,62 @@ describe("Let the tutor do it on Identify Item", () => {
     await user.click(await screen.findByRole("button", { name: "Send" }));
     expect(await screen.findAllByText(/already used by "Existing Coleslaw"/)).not.toHaveLength(0);
     expect(onSave).not.toHaveBeenCalled();
+  });
+});
+
+describe("The form door's Send fails after leaving", () => {
+  const ready = () => fakeGrind([{ answer: "Ready to send.", form_values: [] }]).ask;
+  const values = { name: "Aldi", city: "Danbury", state: "CT", notes: "" };
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("shows a notice with the reason; Try again sends the same values, and the notice stays when refused again", async () => {
+    let refuse!: (err: Error) => void;
+    const onSubmit = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<void>((_, reject) => (refuse = reject)))
+      .mockRejectedValueOnce(new Error("The phone is full."))
+      .mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    renderToLeave(
+      withTutor(ready(), <FormDoor form={STORE_FORM} command={storeSaveCommand(onSubmit)} values={values} onFill={() => true} />),
+    );
+
+    await user.click(screen.getByRole("button", OPEN));
+    await user.click(await screen.findByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("button", { name: "leave" }));
+    await act(async () => refuse(new Error("The phone is full.")));
+    const words = "The Store form was not sent. The phone is full.";
+    expect(await screen.findByText(words)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled());
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+
+    await tryAgain(user, words);
+    expect(onSubmit.mock.calls[2][0]).toEqual(values);
+    expect(onSubmit.mock.calls[1][0]).toEqual(values);
+  });
+
+  it("a form that says its own refused write raises one notice, not two", async () => {
+    let refuse!: (err: Error) => void;
+    const onSubmit = vi.fn().mockImplementationOnce(() => new Promise<void>((_, reject) => (refuse = reject)));
+    const user = userEvent.setup();
+    const { ask } = fakeGrind([{ answer: "Ready to send.", form_values: [{ field: "name", value: "Aldi" }] }]);
+    renderToLeave(withTutor(ask, <StoreForm onSubmit={onSubmit} onCancel={vi.fn()} />));
+
+    await user.click(screen.getByRole("button", OPEN));
+    await user.click(await screen.findByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("button", { name: "leave" }));
+    await act(async () => refuse(new Error("no room")));
+
+    expect(await screen.findByText("The store Aldi was not saved.")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
   });
 });

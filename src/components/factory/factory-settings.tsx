@@ -1,6 +1,8 @@
 import { useCallback, useRef, useState } from "react";
 import { useAlive } from "pwa-kit/alive";
-import { useFactory } from "@/contexts/factory-context";
+import { useFactory, type MadeKeyResult } from "@/contexts/factory-context";
+import { NoticeSays } from "@/contexts/notice-context";
+import { useSayIfLeft } from "@/hooks/use-save";
 import { useSaveOnLeaving } from "@/hooks/use-save-on-leaving";
 import type { FactoryLicence } from "@/contracts/types";
 import { KeyQr } from "@/components/factory/key-qr";
@@ -16,6 +18,20 @@ const buttonClass =
   "w-full rounded-lg border border-blue-300 dark:border-blue-600 text-blue-600 dark:text-blue-400 px-4 py-2.5 text-sm font-medium hover:bg-blue-50 dark:hover:bg-blue-900/30 active:bg-blue-100 transition-colors cursor-pointer disabled:opacity-50";
 const inputClass =
   "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-50";
+
+const FAILED = "That did not work.";
+const BACKEND_NOT_SAVED = "The backend address was not saved.";
+
+/** The app's notice for a refusal that lands after he left: what was not done, then why when the factory says why. */
+function notDone(what: string, err: unknown): string {
+  return err instanceof Error && err.message ? `${what} ${err.message}` : what;
+}
+
+/** What the notice's Try again shows once it has made the key: the 12 words are shown nowhere else. */
+function madeWords({ phrase, fingerprintNote }: MadeKeyResult): string {
+  const note = fingerprintNote ? `. The fingerprint is not set up. ${fingerprintNote}` : "";
+  return `Key made. Write down these 12 words; they are shown only now: ${phrase}${note}`;
+}
 
 export function FactorySettings() {
   const {
@@ -34,6 +50,7 @@ export function FactorySettings() {
     removeFingerprint,
   } = useFactory();
   const alive = useAlive();
+  const sayIfLeft = useSayIfLeft();
   const [words, setWords] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,8 +62,15 @@ export function FactorySettings() {
   const saveBackend = useCallback(() => {
     const url = unsavedBackend.current;
     unsavedBackend.current = null;
-    if (url !== null) setBackendUrl(url);
-  }, [setBackendUrl]);
+    if (url === null) return;
+    // this also runs as the box is taken away, where a throw would take the screen down
+    try {
+      setBackendUrl(url);
+    } catch (err) {
+      console.error(err);
+      if (!sayIfLeft(err, BACKEND_NOT_SAVED, () => setBackendUrl(url))) setError(BACKEND_NOT_SAVED);
+    }
+  }, [setBackendUrl, sayIfLeft]);
   useSaveOnLeaving(saveBackend);
 
   async function handleMakeKey() {
@@ -60,7 +84,9 @@ export function FactorySettings() {
         setError(`The key is made, but the fingerprint is not set up. ${made.fingerprintNote}`);
       }
     } catch (err) {
-      if (alive()) setError(err instanceof Error ? err.message : "That did not work.");
+      console.error(err);
+      const again = async () => new NoticeSays(madeWords(await makeKey()));
+      if (!sayIfLeft(err, notDone("The key was not made.", err), again)) setError(err instanceof Error ? err.message : FAILED);
     } finally {
       if (alive()) setBusy(false);
     }
@@ -73,19 +99,22 @@ export function FactorySettings() {
       await unlockWithWords(words);
       if (alive()) setWords("");
     } catch (err) {
-      if (alive()) setError(err instanceof Error ? err.message : "That did not work.");
+      console.error(err);
+      const again = () => unlockWithWords(words);
+      if (!sayIfLeft(err, notDone("The key was not unlocked.", err), again)) setError(err instanceof Error ? err.message : FAILED);
     } finally {
       if (alive()) setBusy(false);
     }
   }
 
-  async function runFingerprint(action: () => Promise<void>) {
+  async function runFingerprint(action: () => Promise<void>, notDoneWords: string) {
     setBusy(true);
     setError(null);
     try {
       await action();
     } catch (err) {
-      if (alive()) setError(err instanceof Error ? err.message : "That did not work.");
+      console.error(err);
+      if (!sayIfLeft(err, notDone(notDoneWords, err), action)) setError(err instanceof Error ? err.message : FAILED);
     } finally {
       if (alive()) setBusy(false);
     }
@@ -98,8 +127,12 @@ export function FactorySettings() {
     try {
       await navigator.clipboard.writeText(publicKeyHex);
       if (alive()) setCopied(true);
-    } catch {
-      if (alive()) setError("Could not copy. Select the public key and copy it by hand.");
+    } catch (err) {
+      console.error(err);
+      const again = () => navigator.clipboard.writeText(publicKeyHex);
+      if (!sayIfLeft(err, "The public key was not copied.", again)) {
+        setError("Could not copy. Select the public key and copy it by hand.");
+      }
     }
   }
 
@@ -131,7 +164,7 @@ export function FactorySettings() {
         <button
           type="button"
           disabled={busy}
-          onClick={() => runFingerprint(unlockWithFingerprint)}
+          onClick={() => runFingerprint(unlockWithFingerprint, "The key was not unlocked with your fingerprint.")}
           className={buttonClass}
         >
           Unlock with fingerprint
@@ -176,7 +209,7 @@ export function FactorySettings() {
         <button
           type="button"
           disabled={busy}
-          onClick={() => runFingerprint(enableFingerprint)}
+          onClick={() => runFingerprint(enableFingerprint, "The fingerprint was not set up.")}
           className={buttonClass}
         >
           Use fingerprint
@@ -186,7 +219,7 @@ export function FactorySettings() {
         <button
           type="button"
           disabled={busy}
-          onClick={() => runFingerprint(removeFingerprint)}
+          onClick={() => runFingerprint(removeFingerprint, "The fingerprint was not removed.")}
           className={buttonClass}
         >
           Remove fingerprint
