@@ -97,3 +97,48 @@ describe("the file names of an export", () => {
     );
   });
 });
+
+/** Picks a backup on the Data page; the trip picker comes first, the backup picker second. */
+async function pickBackup(backup: unknown) {
+  const user = userEvent.setup();
+  const { container } = render(
+    <MemoryRouter>
+      <ExportPage />
+    </MemoryRouter>,
+  );
+  const input = container.querySelectorAll<HTMLInputElement>('input[type="file"]')[1];
+  await user.upload(input, new File([JSON.stringify(backup)], "backup.json"));
+  return user;
+}
+
+describe("restore a backup with old values", () => {
+  beforeEach(async () => {
+    await db.items.clear();
+  });
+
+  const empty = { stores: [], items: [], trips: [], tripItems: [], priceHistory: [] };
+
+  it.each([
+    [1, "1 value in the file could not be read and was left out."],
+    [2, "2 values in the file could not be read and were left out."],
+  ])("restores, and says in one line that %i were left out", async (count, line) => {
+    const items = Array.from({ length: count }, (_, i) => ({ ...item(`i${i}`, `Bread ${i}`, `22${i}`), pricedAt: "abc" }));
+
+    const user = await pickBackup({ ...empty, items });
+    await user.click(await screen.findByRole("button", { name: "Replace Data" }));
+
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    expect(screen.getByText("Data imported successfully!")).toBeInTheDocument();
+    expect(await db.items.count()).toBe(count);
+  });
+
+  it("shows the first three of 100 wrong rows and how many more", async () => {
+    await pickBackup({ ...empty, trips: Array(100).fill(null) });
+
+    expect(
+      await screen.findByText(
+        "Invalid file: trips[0]: must be an object, trips[1]: must be an object, trips[2]: must be an object, and 97 more",
+      ),
+    ).toBeInTheDocument();
+  });
+});

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useAlive } from "pwa-kit/alive";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
+import { leftOutLine } from "@/core/file-errors";
 import { ownWords } from "@/core/own-words";
 import { db } from "@/db/database";
 import { storedPublicKeyHex } from "@/services/factory-service";
@@ -123,6 +124,7 @@ export function UnpackedNote() {
     <SuccessNote>
       {unpackedLine(counts)} The key, licence and YNAB came with them. Unlock the key with your 12 words under Settings &gt; Factory, then set
       up the fingerprint and Notify me again here.
+      {!!counts.leftOut && <span className="block mt-1">{leftOutLine(counts.leftOut)}</span>}
     </SuccessNote>
   );
 }

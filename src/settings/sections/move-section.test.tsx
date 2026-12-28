@@ -250,4 +250,16 @@ describe("MoveSection", () => {
       expect(screen.queryByText(/Unpacked:/)).not.toBeInTheDocument();
     });
   });
+
+  it.each([
+    [1, "1 value in the file could not be read and was left out."],
+    [2, "2 values in the file could not be read and were left out."],
+  ])("says after an Unpack that %i were left out", async (leftOut, line) => {
+    const counts = { stores: 1, items: 0, trips: 1, priceHistory: 0, photos: 0, leftOut };
+    sessionStorage.setItem("unpacked-counts", JSON.stringify(counts));
+
+    render(<MoveSection />);
+
+    expect(await screen.findByText(line)).toBeInTheDocument();
+  });
 });

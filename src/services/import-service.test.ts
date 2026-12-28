@@ -371,6 +371,19 @@ const wrongRows: [string, List, Record<string, unknown> | null, string][] = [
     { receiptReconcile: { changes: [null], unmatched: [], added: [], total: null } },
     "trips[1]: receiptReconcile.changes[0] must be an object",
   ],
+  // mw-mr4xgrw.272: text and choice fields
+  ["a null item name", "items", { name: null }, "items[1]: name must be text"],
+  ["a barcode that is a list", "items", { barcode: ["222"] }, "items[1]: barcode must be text or a whole number"],
+  ["an unknown unit type", "items", { unitType: "per_kg" }, 'items[1]: unitType must be "each" or "per_lb"'],
+  ["a category that is a number", "items", { category: 7 }, "items[1]: category must be text"],
+  ["a store name that is a number", "stores", { name: 7 }, "stores[1]: name must be text"],
+  ["a null store id on a trip", "trips", { storeId: null }, "trips[1]: storeId must be text"],
+  ["an unknown status", "trips", { status: "done" }, 'trips[1]: status must be "completed" or "active"'],
+  ["a null item id on a line", "tripItems", { itemId: null }, "tripItems[1]: itemId must be text"],
+  ["an on sale of 'false'", "tripItems", { onSale: "false" }, "tripItems[1]: onSale must be true or false"],
+  ["an unknown price flag", "tripItems", { priceFlag: "maybe" }, 'tripItems[1]: priceFlag must be "check" or "add"'],
+  ["a guess that is text", "tripItems", { guess: "1.00" }, "tripItems[1]: guess must be an object"],
+  ["a price paid with a null store", "priceHistory", { storeId: null }, "priceHistory[1]: storeId must be text"],
 ];
 
 describe("trips file row that is wrong", () => {
@@ -384,18 +397,115 @@ describe("trips file row that is wrong", () => {
     await expect(importTripsData(file)).rejects.toThrow(message);
     expect(await everything()).toEqual(before);
   });
+
+  it("still refuses an old text total, which only the phone's own copies read as a number", async () => {
+    const file = JSON.stringify({ type: "trips", ...withRow("trips", { actualTotal: "12.50" }) });
+    const before = await everything();
+
+    await expect(importTripsData(file)).rejects.toThrow("trips[1]: actualTotal must be a number");
+    expect(await everything()).toEqual(before);
+  });
+
+  it("refuses a trips file and an items file holding an item whose name is null", async () => {
+    const rows = withRow("items", { name: null });
+    const message = "items[1]: name must be text";
+    const before = await everything();
+
+    await expect(importTripsData(JSON.stringify({ type: "trips", ...rows }))).rejects.toThrow(message);
+    await expect(importItemsData(JSON.stringify({ type: "items", items: rows.items }))).rejects.toThrow(message);
+    expect(await everything()).toEqual(before);
+  });
+});
+
+// the rows of a full backup that the phone's own copy cannot be restored without
+const refusedFromBackup = wrongRows.filter(([name]) =>
+  ["a null line total", "a line time given as text", "a null row", "a start of 'soon'", "a start that is a bare day",
+    "a made time given as text", "a price's time given as text", "a store's time given as text", "an id that is a number"].includes(name),
+);
+
+/** The other wrong rows: what the second row of the list holds once restored (undefined: the field is not there), and how many values were left out. */
+const mendedFromBackup: [string, List, Record<string, unknown>, Record<string, unknown>, number][] = [
+  ["a trip total given as text", "trips", { scannedSubtotal: "4.00" }, { scannedSubtotal: 4 }, 0],
+  ["a price given as text", "tripItems", { price: "2.50" }, { price: 2.5 }, 0],
+  ["a quantity given as text", "tripItems", { quantity: "3" }, { quantity: 3 }, 0],
+  ["a weight given as text", "tripItems", { weightLbs: "1.5" }, { weightLbs: 1.5 }, 0],
+  ["a deposit given as text", "tripItems", { bottleDeposit: "0.05" }, { bottleDeposit: 0.05 }, 0],
+  ["a price paid given as text", "priceHistory", { price: "2" }, { price: 2 }, 0],
+  ["an item's price given as text", "items", { currentPrice: "1.25" }, { currentPrice: 1.25 }, 0],
+  ["an end of 'soon'", "trips", { endedAt: "soon" }, { endedAt: undefined }, 1],
+  ["a null actual total", "trips", { actualTotal: null }, { actualTotal: undefined }, 1],
+  ["a budget that is no plain number", "trips", { budget: "$40" }, { budget: undefined }, 1],
+  ["an item's pricing time as text", "items", { pricedAt: "soon" }, { pricedAt: undefined }, 1],
+  ["a sent time given as text", "trips", { receiptPending: { txid: "x", sentAt: "soon" } }, { receiptPending: undefined }, 1],
+  [
+    "an unmatched receipt price given as text",
+    "trips",
+    { receiptReconcile: { changes: [], unmatched: [{ text: "MILK", price: "2", weightLbs: "abc" }], added: [], total: "x" } },
+    { receiptReconcile: { changes: [], unmatched: [{ text: "MILK", price: 2, weightLbs: null }], added: [], total: null } },
+    2,
+  ],
+  [
+    "a null receipt change",
+    "trips",
+    { receiptReconcile: { changes: [null], unmatched: [], added: [], total: null } },
+    { receiptReconcile: { changes: [], unmatched: [], added: [], total: null } },
+    1,
+  ],
+  ["a null item name", "items", { name: null }, { name: "" }, 1],
+  ["a barcode that is a list", "items", { barcode: ["222"] }, { barcode: expect.stringMatching(/^manual-/) }, 1],
+  ["a barcode that is a number", "items", { barcode: 41570052129 }, { barcode: "041570052129" }, 0],
+  ["an unknown unit type", "items", { unitType: "per_kg" }, { unitType: "each" }, 1],
+  ["a category that is a number", "items", { category: 7 }, { category: "7" }, 0],
+  ["a store name that is a number", "stores", { name: 7 }, { name: "7" }, 0],
+  ["a city that is a list", "stores", { city: ["x"] }, { city: undefined }, 1],
+  ["a null store id on a trip", "trips", { storeId: null }, { storeId: "" }, 1],
+  ["an unknown status", "trips", { status: "done" }, { status: "completed" }, 1],
+  ["an on sale of 'true'", "tripItems", { onSale: "true" }, { onSale: true }, 0],
+  ["an on sale that is a number", "tripItems", { onSale: 1 }, { onSale: false }, 1],
+  ["an unknown price flag", "tripItems", { priceFlag: "maybe" }, { priceFlag: undefined }, 1],
+  ["a guess that is text", "tripItems", { guess: "1.00" }, { guess: undefined }, 1],
+];
+
+describe("full backup with an old text total", () => {
+  beforeEach(phoneWithRows);
+
+  it("restores, reads the total, leaves out the budget that is no number and says one value was left out", async () => {
+    const file = withRow("trips", { actualTotal: "12.50", budget: "abc" });
+    const expected = structuredClone(file) as unknown as Record<List, Record<string, unknown>[]>;
+    expected.trips[1].actualTotal = 12.5;
+    delete expected.trips[1].budget;
+
+    expect(validateImportData(structuredClone(file))).toEqual({ valid: true, errors: [] });
+    expect(await importAllData(JSON.stringify(file))).toEqual({ leftOut: 1 });
+
+    const stored = await tablesOf();
+    expect(stored.trips.find((t) => t.id === "second")).toStrictEqual(expected.trips[1]);
+    expect(stored.stores).toEqual(expected.stores);
+    expect(stored.items).toEqual(expected.items);
+    expect(stored.trips).toEqual(expect.arrayContaining(expected.trips as never));
+    expect(stored.tripItems).toEqual(expected.tripItems);
+    expect(stored.priceHistory).toEqual(expected.priceHistory);
+  });
 });
 
 describe("full backup with a wrong row", () => {
   beforeEach(phoneWithRows);
 
-  it.each(wrongRows)("refuses %s and keeps the old data", async (_, list, changes, message) => {
+  it.each(refusedFromBackup)("refuses %s and keeps the old data", async (_, list, changes, message) => {
     const file = JSON.stringify(withRow(list, changes));
     const before = await everything();
 
     expect(validateImportData(JSON.parse(file))).toEqual({ valid: false, errors: [message] });
     await expect(importAllData(file)).rejects.toThrow(message);
     expect(await everything()).toEqual(before);
+  });
+
+  it.each(mendedFromBackup)("restores %s", async (_, list, changes, restored, leftOut) => {
+    expect(await importAllData(JSON.stringify(withRow(list, changes)))).toEqual({ leftOut });
+
+    const row = (await db.table(list).get("second")) as Record<string, unknown>;
+    for (const [field, value] of Object.entries(restored)) expect(row[field], field).toEqual(value);
+    expect(await db.table(list).count()).toBe(2);
   });
 });
 
@@ -444,7 +554,12 @@ function fullRows(): FileRows {
     },
     receiptPending: { txid: "x", sentAt: 4, request: { store: "Shop", lines: [] } },
   });
-  Object.assign(file.tripItems[0] as object, { weightLbs: 1.5, bottleDeposit: 0.05 });
+  Object.assign(file.tripItems[0] as object, {
+    weightLbs: 1.5, bottleDeposit: 0.05, taxOverride: false, priceFlag: "check", guess: { basis: "Last price you paid." },
+  });
+  Object.assign(file.stores[0] as object, { city: "Hartford", state: "CT", notes: "Back door" });
+  Object.assign(file.items[0] as object, { category: "Dairy" });
+  Object.assign(file.trips[0] as object, { note: "Weekly" });
   return file;
 }
 

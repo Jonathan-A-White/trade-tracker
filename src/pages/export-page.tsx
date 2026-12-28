@@ -1,6 +1,7 @@
 import { useState, useRef } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useNavigate } from "react-router";
+import { firstErrors, leftOutLine } from "@/core/file-errors";
 import { localDay } from "@/core/local-day";
 import { db } from "@/db/database";
 import { SaveError } from "@/components/feedback/save-error";
@@ -22,7 +23,8 @@ export default function ExportPage() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [pendingImportData, setPendingImportData] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
-  const [importSuccess, setImportSuccess] = useState(false);
+  // set once a backup is restored: how many of its values could not be read
+  const [restored, setRestored] = useState<{ leftOut: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [tripImporting, setTripImporting] = useState(false);
@@ -71,7 +73,7 @@ export default function ExportPage() {
 
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
     setImportError(null);
-    setImportSuccess(false);
+    setRestored(null);
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -82,7 +84,7 @@ export default function ExportPage() {
         const parsed = JSON.parse(text);
         const validation = validateImportData(parsed);
         if (!validation.valid) {
-          setImportError(`Invalid file: ${validation.errors.join(", ")}`);
+          setImportError(`Invalid file: ${firstErrors(validation.errors)}`);
           return;
         }
         setPendingImportData(text);
@@ -100,8 +102,7 @@ export default function ExportPage() {
     setShowConfirm(false);
     const write = () => importAllData(pendingImportData);
     try {
-      await write();
-      setImportSuccess(true);
+      setRestored(await write());
       setPendingImportData(null);
     } catch (err) {
       console.error(err);
@@ -137,7 +138,7 @@ export default function ExportPage() {
         const parsed = JSON.parse(text);
         const validation = validateTripImportData(parsed);
         if (!validation.valid) {
-          setTripImportError(`Invalid file: ${validation.errors.join(", ")}`);
+          setTripImportError(`Invalid file: ${firstErrors(validation.errors)}`);
           return;
         }
         setTripImporting(true);
@@ -360,10 +361,11 @@ export default function ExportPage() {
               {importError}
             </p>
           )}
-          {importSuccess && (
-            <p className="text-sm text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/30 rounded-lg p-3">
-              Data imported successfully!
-            </p>
+          {restored && (
+            <div className="text-sm text-green-600 dark:text-green-400 bg-green-50 dark:bg-green-900/30 rounded-lg p-3">
+              <p>Data imported successfully!</p>
+              {restored.leftOut > 0 && <p>{leftOutLine(restored.leftOut)}</p>}
+            </div>
           )}
         </div>
       </div>

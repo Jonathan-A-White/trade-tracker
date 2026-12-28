@@ -104,6 +104,8 @@ export interface PackCounts {
   trips: number;
   priceHistory: number;
   photos: number;
+  /** Set by a restore that could not read some values and left them out. */
+  leftOut?: number;
 }
 
 /** What a pack holds, in the words the Move section says. `photos` counts the pending lookups' photos. */

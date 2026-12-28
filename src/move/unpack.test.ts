@@ -160,4 +160,78 @@ describe("restoreFromPack", () => {
     await restoreFromPack(pack);
     expect(await db.stores.count()).toBe(2);
   });
+
+  it("restores an old text total, leaves out the budget that is no number and counts the one value left out", async () => {
+    const pack = await packedAtOldAddress();
+    Object.assign(pack.db.tables.trips[0] as object, { actualTotal: "12.50", budget: "abc" });
+    const rows = structuredClone(pack.db.tables);
+    await emptyPhone();
+
+    const counts = await restoreFromPack(pack);
+
+    expect(counts).toEqual({ stores: 2, items: 0, trips: 1, priceHistory: 0, photos: 1, leftOut: 1 });
+    const expected = rows.trips[0] as Record<string, unknown>;
+    expected.actualTotal = 12.5;
+    delete expected.budget;
+    expect(await db.trips.toArray()).toStrictEqual([expected]);
+    expect(await db.stores.toArray()).toEqual(rows.stores);
+    expect(await db.tripItems.toArray()).toEqual(rows.tripItems);
+  });
+
+  it("refuses a pack whose trip row is null, and leaves the tables and the app's keys as they were", async () => {
+    const pack = await packedAtOldAddress();
+    await emptyPhone();
+    await db.stores.add({ id: "mine", name: "Mine", createdAt: 1, updatedAt: 1 });
+    localStorage.setItem("tradetracker-theme", "dark");
+    const phone = async () => [await Promise.all(db.tables.map((t) => t.toArray())), { ...localStorage }];
+    const before = await phone();
+
+    pack.db.tables.trips = [null];
+    await expect(restoreFromPack(pack)).rejects.toThrow("trips[0]: must be an object");
+
+    expect(await phone()).toEqual(before);
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("shows only the first three of a pack's 100 wrong rows", async () => {
+    const pack = await packedAtOldAddress();
+    pack.db.tables.trips = Array<null>(100).fill(null);
+
+    await expect(restoreFromPack(pack)).rejects.toThrow(
+      "trips[0]: must be an object, trips[1]: must be an object, trips[2]: must be an object, and 97 more",
+    );
+  });
+
+  it("restores a move file whose rows hold every optional field exactly as packed, leaving nothing out", async () => {
+    await db.stores.add({ id: "s", name: "Shop", city: "Hartford", state: "CT", notes: "n", createdAt: 1, updatedAt: 1 });
+    await db.items.add({
+      id: "a", barcode: "111", name: "Milk", currentPrice: 1, unitType: "per_lb", category: "Dairy", pricedAt: 3, createdAt: 1, updatedAt: 1,
+    });
+    await db.trips.add({
+      id: "t", storeId: "s", status: "active", startedAt: 1, endedAt: 2, scannedSubtotal: 2, actualTotal: 2.1, budget: 40, note: "Weekly",
+      receiptPending: { txid: "x", sentAt: 4, request: { store: "Shop", lines: [] } },
+      receiptReconcile: {
+        changes: [{ tripItemId: "l", name: "Milk", oldPrice: 1, newPrice: 2, oldQuantity: 1, newQuantity: 1, oldWeightLbs: null, newWeightLbs: null }],
+        unmatched: [{ text: "BAG", price: 0.1, quantity: 1, weightLbs: null, tripItemId: null, confidence: "low" }],
+        added: [], matchedTripItemIds: ["l"], total: null, unreadable: null,
+      },
+      createdAt: 1, updatedAt: 1,
+    });
+    await db.tripItems.bulkAdd([
+      {
+        id: "l", tripId: "t", itemId: "a", price: 2, quantity: 1, weightLbs: 1.5, lineTotal: 3, onSale: true, taxOverride: false,
+        bottleDeposit: 0.05, priceFlag: "add", guess: { basis: "Last price you paid." }, addedAt: 1,
+      },
+      { id: "p", tripId: "t", itemId: "pending:9", price: 0, quantity: 1, lineTotal: 0, onSale: false, pending: true, addedAt: 2 },
+    ]);
+    await db.priceHistory.add({ id: "h", itemId: "a", storeId: "s", tripItemId: "l", price: 2, recordedAt: 1 });
+    const phone = () => Promise.all(db.tables.map((t) => t.toArray()));
+    const before = await phone();
+    const pack = JSON.parse(JSON.stringify(await packPhone({ origin: "http://old.example" }))) as Pack;
+    await emptyPhone();
+
+    expect(await restoreFromPack(pack)).toStrictEqual({ stores: 1, items: 1, trips: 1, priceHistory: 1, photos: 0 });
+
+    expect(await phone()).toStrictEqual(before);
+  });
 });

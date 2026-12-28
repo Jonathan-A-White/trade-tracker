@@ -1,6 +1,13 @@
+import { firstErrors } from "@/core/file-errors";
 import { db } from "@/db/database";
 import { ItemRepository } from "@/db/repositories/item-repository";
-import { barcodeText, isEntry, isManualBarcode, newManualBarcode } from "@/services/trip-exchange-service";
+import {
+  barcodeText,
+  isBarcodeField,
+  isEntry,
+  isManualBarcode,
+  newManualBarcode,
+} from "@/services/trip-exchange-service";
 import type {
   Store,
   Item,
@@ -36,6 +43,13 @@ interface ImportTripsData {
 interface RowShape {
   /** money, quantity, weight and time fields */
   numbers?: string[];
+  texts?: string[];
+  /** text, or a whole number, as a hand-edited file may hold */
+  barcodes?: string[];
+  /** true or false */
+  flags?: string[];
+  /** the values a field may hold; the first is what the phone's own copy gets for an unknown one, when the field is not optional */
+  choices?: Record<string, string[]>;
   /** fields that may be null. On a row itself null is "not given", as in the AI trip file, and is not written. */
   optional?: string[];
   records?: Record<string, RowShape>;
@@ -43,11 +57,23 @@ interface RowShape {
 }
 
 const ROW_SHAPES: Record<keyof ImportData, RowShape> = {
-  stores: { numbers: ["createdAt", "updatedAt"] },
-  items: { numbers: ["currentPrice", "pricedAt", "createdAt", "updatedAt"], optional: ["pricedAt"] },
+  stores: {
+    texts: ["name", "city", "state", "notes"],
+    numbers: ["createdAt", "updatedAt"],
+    optional: ["city", "state", "notes"],
+  },
+  items: {
+    barcodes: ["barcode"],
+    texts: ["name", "category"],
+    choices: { unitType: ["each", "per_lb"] },
+    numbers: ["currentPrice", "pricedAt", "createdAt", "updatedAt"],
+    optional: ["barcode", "category", "pricedAt"],
+  },
   trips: {
+    texts: ["storeId", "note"],
+    choices: { status: ["completed", "active"] },
     numbers: ["startedAt", "endedAt", "completedAt", "scannedSubtotal", "actualTotal", "budget", "createdAt", "updatedAt"],
-    optional: ["endedAt", "completedAt", "actualTotal", "budget", "receiptReconcile", "receiptPending"],
+    optional: ["note", "endedAt", "completedAt", "actualTotal", "budget", "receiptReconcile", "receiptPending"],
     records: {
       receiptReconcile: {
         numbers: ["total"],
@@ -65,26 +91,99 @@ const ROW_SHAPES: Record<keyof ImportData, RowShape> = {
     },
   },
   tripItems: {
+    texts: ["tripId", "itemId"],
+    flags: ["onSale", "taxOverride", "pending"],
+    choices: { priceFlag: ["check", "add"] },
     numbers: ["price", "quantity", "weightLbs", "lineTotal", "bottleDeposit", "addedAt"],
-    optional: ["weightLbs", "bottleDeposit"],
+    optional: ["weightLbs", "bottleDeposit", "taxOverride", "pending", "priceFlag", "guess"],
+    records: { guess: { texts: ["basis"] } },
   },
-  priceHistory: { numbers: ["price", "recordedAt"] },
+  priceHistory: { texts: ["itemId", "storeId", "tripItemId"], numbers: ["price", "recordedAt"] },
 };
 
-/** `path` leads from the row to `record`: empty, or ending in a dot. */
-function fieldErrors(record: Record<string, unknown>, shape: RowShape, path: string): string[] {
+/** How a file is read. The phone's own copy (a full backup, a move file) mends what it can; a file from elsewhere is only checked. */
+interface Reading {
+  own: boolean;
+  /** values of the phone's own copy that could not be read, and are not restored as they were */
+  leftOut: number;
+}
+
+/** Text that is plainly a number ("12.50"), as that number. */
+function plainNumber(value: unknown): number | undefined {
+  if (typeof value !== "string" || !/^\s*-?(\d+(\.\d+)?|\.\d+)\s*$/.test(value)) return undefined;
+  const read = Number(value);
+  return Number.isFinite(read) ? read : undefined;
+}
+
+/** `path` leads from the row to `record`: empty, or ending in a dot. The phone's own copy is mended in place. */
+function fieldErrors(record: Record<string, unknown>, shape: RowShape, path: string, reading: Reading): string[] {
   const errors: string[] = [];
-  const given = (field: string) =>
-    record[field] !== undefined && !(record[field] === null && shape.optional?.includes(field));
+  const optional = (field: string) => shape.optional?.includes(field) ?? false;
+  const given = (field: string) => record[field] !== undefined && !(record[field] === null && optional(field));
+
+  /**
+   * A value of the wrong kind: an error, or in the phone's own copy counted and left out (inside a record it is null), `instead`
+   * taking its place when given. A field that is not optional and has no `instead` is an error in both.
+   */
+  function wrong(field: string, must: string, instead?: unknown): void {
+    if (!reading.own || (instead === undefined && !optional(field))) {
+      errors.push(`${path}${field} must be ${must}`);
+      return;
+    }
+    reading.leftOut++;
+    if (instead !== undefined) record[field] = instead;
+    else if (path === "") delete record[field];
+    else record[field] = null;
+  }
+  /** What a field that must hold something gets when its own value cannot be read. */
+  const unlessOptional = (field: string, value: unknown) => (optional(field) ? undefined : value);
 
   for (const field of shape.numbers ?? []) {
-    if (given(field) && !Number.isFinite(record[field])) errors.push(`${path}${field} must be a number`);
+    // on a row of the phone's own copy a null is a number that was lost, and is said
+    const lost = reading.own && path === "" && record[field] === null && optional(field);
+    if (!lost && (!given(field) || Number.isFinite(record[field]))) continue;
+    const read = reading.own ? plainNumber(record[field]) : undefined;
+    if (read !== undefined) record[field] = read;
+    else wrong(field, "a number");
+  }
+  for (const field of shape.texts ?? []) {
+    const value = record[field];
+    if (!given(field) || typeof value === "string") continue;
+    if (reading.own && Number.isFinite(value)) record[field] = String(value);
+    else wrong(field, "text", unlessOptional(field, ""));
+  }
+  for (const field of shape.barcodes ?? []) {
+    // an item must have a barcode a screen can read, so an unreadable one gets a made-up one
+    if (given(field) && !isBarcodeField(record[field])) wrong(field, "text or a whole number", newManualBarcode());
+  }
+  for (const field of shape.flags ?? []) {
+    const value = record[field];
+    if (!given(field) || typeof value === "boolean") continue;
+    if (reading.own && (value === "true" || value === "false")) record[field] = value === "true";
+    else wrong(field, "true or false", unlessOptional(field, false));
+  }
+  for (const [field, values] of Object.entries(shape.choices ?? {})) {
+    if (given(field) && !values.includes(record[field] as string)) {
+      wrong(field, values.map((v) => `"${v}"`).join(" or "), unlessOptional(field, values[0]));
+    }
   }
   for (const [field, inner] of Object.entries(shape.records ?? {})) {
     const value = record[field];
     if (!given(field)) continue;
-    if (!isEntry(value)) errors.push(`${path}${field} must be an object`);
-    else errors.push(...fieldErrors(value, inner, `${path}${field}.`));
+    if (!isEntry(value)) {
+      wrong(field, "an object");
+      continue;
+    }
+    const before = reading.leftOut;
+    const found = fieldErrors(value, inner, `${path}${field}.`, reading);
+    if (found.length === 0) continue;
+    if (reading.own && optional(field)) {
+      // a record that cannot be read is left out whole, and counts once
+      delete record[field];
+      reading.leftOut = before + 1;
+    } else {
+      errors.push(...found);
+    }
   }
   for (const [field, inner] of Object.entries(shape.lists ?? {})) {
     const value = record[field];
@@ -93,16 +192,25 @@ function fieldErrors(record: Record<string, unknown>, shape: RowShape, path: str
       errors.push(`${path}${field} must be an array`);
       continue;
     }
-    value.forEach((entry: unknown, i) => {
-      if (!isEntry(entry)) errors.push(`${path}${field}[${i}] must be an object`);
-      else errors.push(...fieldErrors(entry, inner, `${path}${field}[${i}].`));
+    const kept = value.filter((entry: unknown, i) => {
+      const at = `${path}${field}[${i}]`;
+      const before = reading.leftOut;
+      const found = isEntry(entry) ? fieldErrors(entry, inner, `${at}.`, reading) : [`${at} must be an object`];
+      if (found.length === 0) return true;
+      if (!reading.own) {
+        errors.push(...found);
+        return true;
+      }
+      reading.leftOut = before + 1;
+      return false;
     });
+    record[field] = kept;
   }
   return errors;
 }
 
 /** What is wrong in the rows of the file's `lists`, each named by list, number and field. */
-function rowErrors(file: Record<string, unknown>, lists: (keyof ImportData)[]): string[] {
+function rowErrors(file: Record<string, unknown>, lists: (keyof ImportData)[], reading: Reading): string[] {
   const errors: string[] = [];
   for (const list of lists) {
     const rows = file[list];
@@ -115,16 +223,32 @@ function rowErrors(file: Record<string, unknown>, lists: (keyof ImportData)[]): 
         return;
       }
       if (typeof row.id !== "string") errors.push(`${at}: id must be text`);
-      errors.push(...fieldErrors(row, ROW_SHAPES[list], "").map((error) => `${at}: ${error}`));
+      errors.push(...fieldErrors(row, ROW_SHAPES[list], "", reading).map((error) => `${at}: ${error}`));
     });
   }
   return errors;
 }
 
+/** Gives an item's number barcode its text, as an items or trips file does, unless another item of the file already holds that text. */
+function barcodesAsText(items: unknown): void {
+  if (!Array.isArray(items)) return;
+  const rows = items.filter(isEntry);
+  const taken = new Set(rows.map((row) => row.barcode));
+  for (const row of rows) {
+    if (typeof row.barcode !== "number") continue;
+    const text = barcodeText(row.barcode);
+    if (taken.has(text)) continue;
+    row.barcode = text;
+    taken.add(text);
+  }
+}
+
 /** Takes the null optional fields off a checked file's rows, so none is written: a screen would draw it as a number. */
 function leaveOutNulls(file: Partial<Record<keyof ImportData, object[]>>): void {
   for (const [list, shape] of Object.entries(ROW_SHAPES)) {
-    for (const row of (file[list as keyof ImportData] ?? []) as Record<string, unknown>[]) {
+    const rows = file[list as keyof ImportData];
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows as unknown as Record<string, unknown>[]) {
       for (const field of shape.optional ?? []) {
         if (row[field] === null) delete row[field];
       }
@@ -132,50 +256,61 @@ function leaveOutNulls(file: Partial<Record<keyof ImportData, object[]>>): void 
   }
 }
 
-export function validateImportData(data: unknown): {
-  valid: boolean;
-  errors: string[];
-} {
-  const errors: string[] = [];
+/**
+ * The rows of the phone's own copy (a full backup, or a move file's tables), mended in place as they will be restored: a number held as
+ * text is read, and an optional value that cannot be read is left out and counted. `errors` names what the copy cannot be restored
+ * without, and then nothing of it is to be written.
+ */
+export function readOwnCopy(file: Record<string, unknown>): { errors: string[]; leftOut: number } {
+  const reading: Reading = { own: true, leftOut: 0 };
+  const errors = rowErrors(file, Object.keys(ROW_SHAPES) as (keyof ImportData)[], reading);
+  if (errors.length === 0) {
+    leaveOutNulls(file as Partial<ImportData>);
+    barcodesAsText(file.items);
+  }
+  return { errors, leftOut: reading.leftOut };
+}
 
+/** What is wrong in a full backup; its rows are mended in place, as readOwnCopy says. */
+function readBackup(data: unknown): { errors: string[]; leftOut: number } {
   if (typeof data !== "object" || data === null) {
-    errors.push("Import data must be a JSON object");
-    return { valid: false, errors };
+    return { errors: ["Import data must be a JSON object"], leftOut: 0 };
   }
 
+  const errors: string[] = [];
   const record = data as Record<string, unknown>;
-  const requiredKeys: (keyof ImportData)[] = [
-    "stores",
-    "items",
-    "trips",
-    "tripItems",
-    "priceHistory",
-  ];
 
-  for (const key of requiredKeys) {
+  for (const key of Object.keys(ROW_SHAPES)) {
     if (!(key in record)) {
       errors.push(`Missing required key: "${key}"`);
     } else if (!Array.isArray(record[key])) {
       errors.push(`"${key}" must be an array`);
     }
   }
-  errors.push(...rowErrors(record, requiredKeys));
+  const rows = readOwnCopy(record);
 
+  return { errors: [...errors, ...rows.errors], leftOut: rows.leftOut };
+}
+
+export function validateImportData(data: unknown): {
+  valid: boolean;
+  errors: string[];
+} {
+  // the check must not change what it was given
+  const { errors } = readBackup(structuredClone(data));
   return { valid: errors.length === 0, errors };
 }
 
-export async function importAllData(jsonString: string): Promise<void> {
+/** Replaces the phone's rows with the backup's; `leftOut` counts the values of it that could not be read. */
+export async function importAllData(jsonString: string): Promise<{ leftOut: number }> {
   const parsed: unknown = JSON.parse(jsonString);
-  const validation = validateImportData(parsed);
+  const { errors, leftOut } = readBackup(parsed);
 
-  if (!validation.valid) {
-    throw new Error(
-      `Invalid import data: ${validation.errors.join("; ")}`,
-    );
+  if (errors.length > 0) {
+    throw new Error(`Invalid import data: ${firstErrors(errors, "; ")}`);
   }
 
   const data = parsed as ImportData;
-  leaveOutNulls(data);
 
   await db.transaction(
     "rw",
@@ -196,6 +331,7 @@ export async function importAllData(jsonString: string): Promise<void> {
       await db.priceHistory.bulkAdd(data.priceHistory);
     },
   );
+  return { leftOut };
 }
 
 export function validateItemsImportData(data: unknown): {
@@ -220,7 +356,7 @@ export function validateItemsImportData(data: unknown): {
   } else if (!Array.isArray(record.items)) {
     errors.push('"items" must be an array');
   }
-  errors.push(...rowErrors(record, ["items"]));
+  errors.push(...rowErrors(record, ["items"], { own: false, leftOut: 0 }));
 
   return { valid: errors.length === 0, errors };
 }
@@ -260,7 +396,7 @@ export function validateTripsImportData(data: unknown): {
   if ("items" in record && !Array.isArray(record.items)) {
     errors.push('"items" must be an array');
   }
-  errors.push(...rowErrors(record, ["stores", "items", "trips", "tripItems", "priceHistory"]));
+  errors.push(...rowErrors(record, ["stores", "items", "trips", "tripItems", "priceHistory"], { own: false, leftOut: 0 }));
 
   return { valid: errors.length === 0, errors };
 }
@@ -289,7 +425,7 @@ export async function importItemsData(jsonString: string): Promise<ItemsImportRe
   const validation = validateItemsImportData(parsed);
 
   if (!validation.valid) {
-    throw new Error(`Invalid import data: ${validation.errors.join("; ")}`);
+    throw new Error(`Invalid import data: ${firstErrors(validation.errors, "; ")}`);
   }
 
   const data = parsed as ImportItemsData;
@@ -332,7 +468,7 @@ export async function importTripsData(jsonString: string): Promise<TripsImportRe
   const validation = validateTripsImportData(parsed);
 
   if (!validation.valid) {
-    throw new Error(`Invalid import data: ${validation.errors.join("; ")}`);
+    throw new Error(`Invalid import data: ${firstErrors(validation.errors, "; ")}`);
   }
 
   const data = parsed as ImportTripsData;
