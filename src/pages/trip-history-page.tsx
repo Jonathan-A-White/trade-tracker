@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback, useRef } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useNavigate } from "react-router";
+import { firstErrors } from "@/core/file-errors";
 import { db } from "@/db/database";
 import { useSayIfLeft } from "@/hooks/use-save";
 import type { Store } from "@/contracts/types";
@@ -94,7 +95,7 @@ export default function TripHistoryPage() {
           const parsed = JSON.parse(text);
           const validation = validateTripImportData(parsed);
           if (!validation.valid) {
-            setTripImportError(`Invalid file: ${validation.errors.join(", ")}`);
+            setTripImportError(`Invalid file: ${firstErrors(validation.errors)}`);
             return;
           }
           setTripImporting(true);

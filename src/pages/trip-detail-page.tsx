@@ -1,6 +1,7 @@
 import { useState, useMemo, useRef } from "react";
 import { useParams, Link, useNavigate } from "react-router";
 import { useAlive } from "pwa-kit/alive";
+import { firstErrors } from "@/core/file-errors";
 import { localDay } from "@/core/local-day";
 import { db } from "@/db/database";
 import type { Item, UnitType } from "@/contracts/types";
@@ -156,7 +157,7 @@ export default function TripDetailPage() {
         const parsed = JSON.parse(text);
         const validation = validateTripImportData(parsed);
         if (!validation.valid) {
-          setReimportError(`Invalid file: ${validation.errors.join(", ")}`);
+          setReimportError(`Invalid file: ${firstErrors(validation.errors)}`);
           return;
         }
         // the file is good; the trip's items are replaced only after he says so

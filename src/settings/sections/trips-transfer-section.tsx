@@ -1,4 +1,5 @@
 import { useState, useRef } from "react";
+import { firstErrors } from "@/core/file-errors";
 import { SaveError } from "@/components/feedback/save-error";
 import { localDay } from "@/core/local-day";
 import { EXPORT_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
@@ -49,7 +50,7 @@ export function TripsTransferSection() {
         const parsed = JSON.parse(text);
         const validation = validateTripsImportData(parsed);
         if (!validation.valid) {
-          setError(`Invalid file: ${validation.errors.join(", ")}`);
+          setError(`Invalid file: ${firstErrors(validation.errors)}`);
           return;
         }
         setPendingData(text);

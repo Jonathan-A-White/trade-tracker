@@ -1,3 +1,4 @@
+import { firstErrors } from "@/core/file-errors";
 import { db } from "@/db/database";
 import type {
   Store,
@@ -251,7 +252,7 @@ function isTextField(value: unknown): boolean {
 }
 
 /** A barcode given as a number must have digits to read: a whole one, short enough to be exact. */
-function isBarcodeField(value: unknown): boolean {
+export function isBarcodeField(value: unknown): boolean {
   if (typeof value === "number") return Number.isSafeInteger(value) && value >= 0;
   return isAbsent(value) || typeof value === "string";
 }
@@ -399,7 +400,7 @@ function readTripImport(jsonString: string): TripImportData {
   const validation = validateTripImportData(parsed);
 
   if (!validation.valid) {
-    throw new Error(`Invalid trip import data: ${validation.errors.join("; ")}`);
+    throw new Error(`Invalid trip import data: ${firstErrors(validation.errors, "; ")}`);
   }
 
   const data = parsed as TripImportData;

@@ -1,6 +1,7 @@
 import { useState, useRef } from "react";
 import { Link, useNavigate } from "react-router";
 import { link } from "pwa-kit/settings";
+import { firstErrors } from "@/core/file-errors";
 import { useAiAllowed } from "@/factory";
 import { useSayIfLeft } from "@/hooks/use-save";
 import { SETTINGS_PATH } from "../registry";
@@ -34,7 +35,7 @@ export function AiTripSection() {
         const parsed = JSON.parse(text);
         const validation = validateTripImportData(parsed);
         if (!validation.valid) {
-          setError(`Invalid file: ${validation.errors.join(", ")}`);
+          setError(`Invalid file: ${firstErrors(validation.errors)}`);
           return;
         }
         setImporting(true);

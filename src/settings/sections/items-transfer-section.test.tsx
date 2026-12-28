@@ -46,3 +46,18 @@ describe("import barcode clash", () => {
     add.mockRestore();
   });
 });
+
+describe("an items file with many wrong rows", () => {
+  it("shows the first three errors and how many more", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<ItemsTransferSection />);
+    const file = JSON.stringify({ type: "items", items: Array(100).fill(null) });
+    await user.upload(container.querySelector<HTMLInputElement>('input[type="file"]')!, new File([file], "items.json"));
+
+    expect(
+      await screen.findByText(
+        "Invalid file: items[0]: must be an object, items[1]: must be an object, items[2]: must be an object, and 97 more",
+      ),
+    ).toBeInTheDocument();
+  });
+});
