@@ -1,10 +1,12 @@
 // "Not saved": the charges Done took from the family's list but did not write to the outbox (src/sort/unsaved.ts). Each stands until
 // Try again makes the write (the same write under the same local id, so never twice) or Dismiss forgets it. Home draws them all; the
-// sheet of a charge that has gone from the feed draws its own.
+// sheet of a charge that has gone from the feed draws its own. A write YNAB has and this phone could not note says that instead,
+// and its Try again is the note alone; refused after he leaves, the app's notice says it (useSayIfLeft).
 import { useState } from "react";
 import { ownWords } from "@/core/own-words";
+import { useSayIfLeft } from "@/hooks/use-save";
 import type { FamilyFeed } from "./sort-context";
-import { findUnsaved, forgetUnsaved, keepUnsaved, noteWritten, type UnsavedWrite } from "./unsaved";
+import { findUnsaved, forgetUnsaved, keepNoteOwed, keepUnsaved, noteAgain, noteFailedWords, noteWritten, type UnsavedWrite } from "./unsaved";
 import { money } from "./waiting";
 
 const ROW = "flex flex-col gap-1 rounded-lg bg-white dark:bg-gray-800 border border-red-200 dark:border-red-900 px-3 py-2";
@@ -13,9 +15,19 @@ const SMALL_BUTTON = "min-h-12 rounded-lg border border-gray-300 dark:border-gra
 /** Said of a write that never failed: the app was closed while it was being made. */
 const CLOSED_REASON = "The app was closed before this was saved.";
 
-async function tryAgain(entry: UnsavedWrite, family: FamilyFeed): Promise<void> {
-  const { charge, input } = entry;
+async function tryAgain(entry: UnsavedWrite, family: FamilyFeed, sayIfLeft: ReturnType<typeof useSayIfLeft>): Promise<void> {
+  const { charge } = entry;
   const id = charge.alert.id;
+  const noteRefused = (err: unknown) => {
+    console.error(err);
+    sayIfLeft(err, noteFailedWords(charge), () => noteAgain(id, family.sortedHere));
+  };
+  if (entry.written) {
+    // YNAB has it: nothing is taken or written
+    await noteAgain(id, family.sortedHere).catch(noteRefused);
+    return;
+  }
+  const { input } = entry;
   // Home's line and the sheet's are the same write
   if (!family.writer || family.holding(id) !== null) return;
   // with a reason, so that the line stands while it is tried
@@ -35,7 +47,12 @@ async function tryAgain(entry: UnsavedWrite, family: FamilyFeed): Promise<void> 
       keepUnsaved({ ...entry, claimed, ...findUnsaved(id), reason: ownWords(err, reason) });
       return;
     }
-    await noteWritten({ ...kept, claimed }, family.sortedHere);
+    try {
+      await noteWritten({ ...kept, claimed }, family.sortedHere);
+    } catch (err) {
+      noteRefused(err);
+      keepNoteOwed({ ...kept, claimed, ...findUnsaved(id), input });
+    }
   } finally {
     release();
   }
@@ -43,10 +60,13 @@ async function tryAgain(entry: UnsavedWrite, family: FamilyFeed): Promise<void> 
 
 export function UnsavedList({ entries, family, onDismissed }: { entries: readonly UnsavedWrite[]; family: FamilyFeed; onDismissed?: () => void }) {
   const [busy, setBusy] = useState(false);
+  const sayIfLeft = useSayIfLeft();
 
-  function dismiss({ charge, claimed, asked }: UnsavedWrite) {
+  function dismiss({ charge, claimed, asked, written }: UnsavedWrite) {
+    // one YNAB has that was never taken is claimed now, or it would wait here again and be entered twice
+    if (written && !claimed) void family.feed.claim(charge.alert.id);
     // a taken charge leaves this phone's list with its line: the next feed read must not put it down to another phone
-    if (claimed || asked) family.feed.forget(charge.alert.id);
+    else if (claimed || asked) family.feed.forget(charge.alert.id);
     forgetUnsaved(charge.alert.id);
     onDismissed?.();
   }
@@ -54,7 +74,7 @@ export function UnsavedList({ entries, family, onDismissed }: { entries: readonl
   async function retry(entry: UnsavedWrite) {
     setBusy(true);
     try {
-      await tryAgain(entry, family);
+      await tryAgain(entry, family, sayIfLeft);
     } finally {
       setBusy(false);
     }
@@ -64,10 +84,16 @@ export function UnsavedList({ entries, family, onDismissed }: { entries: readonl
     <ul aria-label="Not saved" className="space-y-2">
       {entries.map((entry) => (
         <li key={entry.charge.alert.id} className={ROW}>
-          <span className="break-words text-base text-gray-900 dark:text-gray-100">{`${money(entry.charge.amount)} at ${entry.charge.merchant} was not saved.`}</span>
-          <span className="text-sm text-red-700 dark:text-red-400">{entry.reason || CLOSED_REASON}</span>
+          {entry.written ? (
+            <span className="break-words text-base text-gray-900 dark:text-gray-100">{noteFailedWords(entry.charge)}</span>
+          ) : (
+            <>
+              <span className="break-words text-base text-gray-900 dark:text-gray-100">{`${money(entry.charge.amount)} at ${entry.charge.merchant} was not saved.`}</span>
+              <span className="text-sm text-red-700 dark:text-red-400">{entry.reason || CLOSED_REASON}</span>
+            </>
+          )}
           <span className="flex flex-wrap gap-2">
-            <button type="button" disabled={!family.writer || busy || family.holding(entry.charge.alert.id) !== null} onClick={() => void retry(entry)} className={SMALL_BUTTON}>
+            <button type="button" disabled={(!family.writer && !entry.written) || busy || family.holding(entry.charge.alert.id) !== null} onClick={() => void retry(entry)} className={SMALL_BUTTON}>
               Try again
             </button>
             <button type="button" disabled={busy || family.holding(entry.charge.alert.id) !== null} onClick={() => dismiss(entry)} className={SMALL_BUTTON}>

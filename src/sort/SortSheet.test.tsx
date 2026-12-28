@@ -8,6 +8,7 @@ import { ASYNC_WAIT_MS } from "pwa-kit/test-preset";
 import { installMic } from "voice-kit/testing/mic";
 import { FactoryProvider } from "@/contexts/factory-context";
 import { ThemeProvider } from "@/contexts/theme-context";
+import { ToastProvider } from "@/contexts/toast-context";
 import { db } from "@/db/database";
 import { FamilyRepository } from "@/db/repositories/family-repository";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
@@ -70,13 +71,15 @@ let create: ReturnType<typeof vi.fn>;
 function renderPhone(path = "/", seams: Partial<SortSeams> = {}) {
   return render(
     <ThemeProvider>
-      <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "x" })} passkeyPort={noWebAuthn}>
-        <SortProvider client={client} writer={{ create }} me="Jonathan" refreshBalances={async () => {}} pollMs={60_000} {...seams}>
-          <MemoryRouter initialEntries={[path]}>
-            <Routed />
-          </MemoryRouter>
-        </SortProvider>
-      </FactoryProvider>
+      <ToastProvider>
+        <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "x" })} passkeyPort={noWebAuthn}>
+          <SortProvider client={client} writer={{ create }} me="Jonathan" refreshBalances={async () => {}} pollMs={60_000} {...seams}>
+            <MemoryRouter initialEntries={[path]}>
+              <Routed />
+            </MemoryRouter>
+          </SortProvider>
+        </FactoryProvider>
+      </ToastProvider>
     </ThemeProvider>,
   );
 }
@@ -519,6 +522,32 @@ describe("the Sort sheet: a payment YNAB already holds as a transfer is shown as
     expect(await within(sheet).findByText("Transfer from PNC Checking to Amazon & Whole Foods")).toBeInTheDocument();
   });
 
+  it("a note fails after leaving: a transfer YNAB holds stays under Not saved through a feed read, and Try again notes it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    await new FamilyRepository().addCard({ lastFour: "4944", owner: "Jonathan", accountId: "awf" });
+    const alert = backend.receive({ kind: "charge", amount: "684.73", last4: "4944", when: PAID });
+    renderPhone(`/sort/${alert.id}`, seams());
+    const sheet = await showsHeldTransfer(alert.id);
+    const real = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k, v) {
+      if (k === SORTED_KEY) throw new Error("no room");
+      real.call(this, k, v);
+    });
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    const words = "$684.73 at A charge was entered in YNAB, but this phone could not note it.";
+    expect(await screen.findAllByText(words)).not.toHaveLength(0);
+    await act(() => void window.dispatchEvent(new Event("online")));
+    expect(screen.getAllByText(words)).not.toHaveLength(0);
+
+    full.mockRestore();
+    const gone = screen.getByRole("dialog", { name: "Sort a charge" });
+    await user.click(within(gone).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText(words)).not.toBeInTheDocument());
+    expect(create).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
   it("a charge of the same amount that YNAB holds no transfer for is still sorted by category", async () => {
     held.transactions.length = 0;
     const alert = backend.receive({ kind: "charge", amount: "684.73", last4: "4944", when: PAID });
@@ -570,8 +599,9 @@ describe("the Sort sheet: a transaction not kept in plain words (mw-mr4xgrw.209)
 
   it("says so on the sheet when the database refuses the note of what was written", async () => {
     vi.spyOn(unsaved, "noteWritten").mockRejectedValueOnce(new Dexie.DatabaseClosedError(INTERNAL));
-    const { sheet } = await doneOnDunkin();
-    expect(await within(sheet).findByText(PLAIN)).toBeInTheDocument();
+    await doneOnDunkin();
+    const gone = await screen.findByRole("dialog", { name: "Sort a charge" });
+    expect(within(gone).getByText("$8.50 at Dunkin' was entered in YNAB, but this phone could not note it.")).toBeInTheDocument();
     noInternals();
   });
 
@@ -3011,5 +3041,161 @@ describe("the Sort sheet: a write that fails after the take is said where he is 
 
     expect(within(await sortedToday()).getByText("Sarah")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the Sort sheet: a note fails after leaving, or while he looks (mw-mr4xgrw.226)", () => {
+  const NOTED = "$8.50 at Dunkin' was entered in YNAB, but this phone could not note it.";
+  const WHEN_NOW = new Date().toISOString();
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The phone's storage takes no record of what was sorted until `room` is called: the YNAB write is not touched. */
+  const noRoomForTheNote = () => {
+    const real = Storage.prototype.setItem;
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k, v) {
+      if (k === SORTED_KEY) throw new Error("no room");
+      real.call(this, k, v);
+    });
+    return () => spy.mockRestore();
+  };
+  const heldCreate = () => {
+    const held = { made: () => {} };
+    create.mockImplementationOnce(() => new Promise((resolve) => (held.made = () => resolve("local-id"))));
+    return held;
+  };
+  const doneOnDunkin = async (user: ReturnType<typeof userEvent.setup>) => {
+    const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: WHEN_NOW });
+    const phone = renderPhone();
+    await user.click(await screen.findByRole("link", { name: /Dunkin'/ }));
+    const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
+    await user.click(await within(sheet).findByRole("radio", { name: /Eating Out/ }));
+    const done = within(sheet).getByRole("button", { name: "Done" });
+    await waitFor(() => expect(done).toBeEnabled());
+    await user.click(done);
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    return { alert, phone, sheet };
+  };
+  const notSaved = () => screen.findByRole("region", { name: "Not saved" });
+  const notice = () => screen.findByRole("alert");
+  /** The notice's own Try again notes it: the notice and the line go, the charge is sorted, and YNAB was written once. */
+  const notedByTheNotice = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.queryByText(NOTED)).not.toBeInTheDocument();
+    expect(localStorage.getItem(UNSAVED_KEY)).toBeNull();
+    expect(readHistory("Dunkin'")).toHaveLength(1);
+    expect(create).toHaveBeenCalledTimes(1);
+  };
+
+  it("the Sort sheet closed by Later: the notice and Home say the charge is in YNAB, and Try again runs the note alone", async () => {
+    const user = userEvent.setup();
+    const held = heldCreate();
+    const { sheet } = await doneOnDunkin(user);
+    await user.click(within(sheet).getByRole("button", { name: "Later" }));
+    await waitFor(() => expect(where()).toBe("/"));
+    const room = noRoomForTheNote();
+    await act(async () => held.made());
+
+    expect(within(await notice()).getByText(NOTED)).toBeInTheDocument();
+    expect(within(await notSaved()).getByText(NOTED)).toBeInTheDocument();
+    // still no room: the notice stays
+    await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
+    expect(await within(screen.getByRole("alert")).findByText("Still not saved.")).toBeInTheDocument();
+    room();
+    await notedByTheNotice(user);
+    expect(await screen.findByRole("list", { name: "Sorted today" })).toBeInTheDocument();
+  });
+
+  it("on the open sheet: it says the charge is in YNAB, offers no second Done and no notice; Try again runs the note alone", async () => {
+    const user = userEvent.setup();
+    const room = noRoomForTheNote();
+    await doneOnDunkin(user);
+    const gone = await screen.findByRole("dialog", { name: "Sort a charge" });
+    expect(within(gone).getByText(NOTED)).toBeInTheDocument();
+    expect(screen.queryByText(/could not keep the transaction/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    room();
+    await user.click(within(gone).getByRole("button", { name: "Try again" }));
+    expect(await within(gone).findByText("You sorted this charge already.")).toBeInTheDocument();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("the app opened again: Home still says it is in YNAB, the charge is not waiting, and Try again writes nothing to YNAB", async () => {
+    const user = userEvent.setup();
+    const room = noRoomForTheNote();
+    const { phone } = await doneOnDunkin(user);
+    await screen.findByRole("dialog", { name: "Sort a charge" });
+    phone.unmount();
+    renderPhone();
+    const line = await notSaved();
+    expect(within(line).getByText(NOTED)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Dunkin'/ })).not.toBeInTheDocument();
+
+    // on the page, a note refused again reads the same and shows no notice
+    await user.click(within(line).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(within(line).getByRole("button", { name: "Try again" })).toBeEnabled());
+    expect(within(line).getByText(NOTED)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    room();
+    await user.click(within(line).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument());
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("a note fails after leaving Home's Try again: the notice says the charge is in YNAB, and its Try again runs the note alone", async () => {
+    const user = userEvent.setup();
+    const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: WHEN_NOW });
+    // kept by an earlier run of the app, closed before the write was made
+    localStorage.setItem(
+      UNSAVED_KEY,
+      JSON.stringify([
+        {
+          charge: { alert, amount: 8.5, merchant: "Dunkin'", owner: "Jonathan", mine: true, handed: false, duplicate: false },
+          input: { accountId: "a1", date: chargeDate(alert.when), amount: 8.5, payeeName: "Dunkin'" },
+          claimed: false,
+          reason: "",
+          sortedInto: [{ category: "Eating Out", amount: 8.5 }],
+          teach: null,
+          account: null,
+        },
+      ]),
+    );
+    const held = heldCreate();
+    renderPhone();
+    const tryIt = within(await notSaved()).getByRole("button", { name: "Try again" });
+    await waitFor(() => expect(tryIt).toBeEnabled());
+    await user.click(tryIt);
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole("link", { name: /Items Tracked/ }));
+    await waitFor(() => expect(where()).toBe("/items"));
+    const room = noRoomForTheNote();
+    await act(async () => held.made());
+
+    expect(within(await notice()).getByText(NOTED)).toBeInTheDocument();
+    room();
+    await notedByTheNotice(user);
+  });
+
+  it("Dismiss forgets the line of a note refused while the backend was out of reach, and the charge is not waiting again", async () => {
+    const user = userEvent.setup();
+    const real = client;
+    client = { ...real, claim: async () => Promise.reject(new Error("offline")) };
+    const room = noRoomForTheNote();
+    await doneOnDunkin(user);
+    const gone = await screen.findByRole("dialog", { name: "Sort a charge" });
+    room();
+    await user.click(within(gone).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(where()).toBe("/"));
+    expect(await screen.findByRole("heading", { name: "Waiting · 0" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Not saved" })).not.toBeInTheDocument();
+    expect(create).toHaveBeenCalledTimes(1);
   });
 });
