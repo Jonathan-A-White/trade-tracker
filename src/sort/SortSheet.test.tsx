@@ -3208,3 +3208,166 @@ describe("the Sort sheet: a note fails after leaving, or while he looks (mw-mr4x
     expect(create).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Not sent to YNAB: a failed write refused by the phone is said under its row (mw-mr4xgrw.282)", () => {
+  const WORDS = "Cleaners · $43.12 · Dec 1";
+  const failedRow = () =>
+    db.ynabOutbox.put({
+      clientId: "w1",
+      payload: { kind: "create", localId: "w1", transaction: { accountId: "a1", date: "2026-12-01", amount: 43.12, payeeName: "Cleaners" } },
+      stage: "failed",
+      queuedAt: 1,
+      attempts: 1,
+      reason: "Which one?",
+    });
+
+  it.each([
+    ["Try again", `Not sent: ${WORDS}. Please try again.`],
+    ["Discard", `Not discarded: ${WORDS}. Please try again.`],
+  ])("%s", async (button, said) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await failedRow();
+    const user = userEvent.setup();
+    const write = vi.fn(async (clientId: string) => {
+      await db.ynabOutbox.delete(clientId);
+    });
+    write.mockRejectedValueOnce(new Error("no room"));
+    renderPhone("/", { writer: { create, retry: write, discard: write } });
+    const region = await screen.findByRole("region", { name: "Not sent to YNAB" });
+
+    await user.click(within(region).getByRole("button", { name: button }));
+    const row = within(region).getByRole("listitem");
+    expect(await within(row).findByRole("alert")).toHaveTextContent(said);
+    expect(within(row).getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(within(row).getByRole("button", { name: "Discard" })).toBeEnabled();
+
+    await user.click(within(row).getByRole("button", { name: button }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Not sent to YNAB" })).not.toBeInTheDocument());
+    expect(screen.queryByText(said)).not.toBeInTheDocument();
+    expect(write).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("a phone list refused: the tap says so and the sheet stays open (mw-mr4xgrw.283)", () => {
+  const WORDS = "Not saved. Please try again.";
+  const thrown: unknown[] = [];
+  const onError = (event: ErrorEvent) => {
+    event.preventDefault();
+    thrown.push(event.error);
+  };
+  let full: string | null = null;
+
+  beforeEach(() => {
+    thrown.length = 0;
+    full = null;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    window.addEventListener("error", onError);
+    const real = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name: string, value: string) {
+      if (name === full) throw new DOMException("full", "QuotaExceededError");
+      real.call(this, name, value);
+    });
+  });
+  afterEach(() => {
+    window.removeEventListener("error", onError);
+    vi.mocked(Storage.prototype.setItem).mockRestore();
+    expect(thrown).toEqual([]);
+  });
+
+  const openSheet = async (user: ReturnType<typeof userEvent.setup>) => {
+    renderPhone();
+    await user.click(await screen.findByRole("link", { name: /Spotify/ }));
+    return screen.findByRole("dialog", { name: "$9.99 at Spotify" });
+  };
+  const spotify = () => backend.receive({ kind: "charge", amount: "9.99", merchant: "Spotify", last4: "1234", when: WHEN });
+
+  it("Not mine, the hand-off: says it, keeps the sheet, and hands it off once it is kept", async () => {
+    const user = userEvent.setup();
+    spotify();
+    const sheet = await openSheet(user);
+    full = "tradetracker-sort-handed";
+    await user.click(within(sheet).getByRole("button", { name: "Not mine" }));
+    expect(await within(sheet).findByText(WORDS)).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "$9.99 at Spotify" })).toBeInTheDocument();
+
+    full = null;
+    await user.click(within(sheet).getByRole("button", { name: "Not mine" }));
+    await waitFor(() => expect(where()).toBe("/"));
+    expect(await screen.findByText("Handed to Sarah")).toBeInTheDocument();
+  });
+
+  it("Mine after all, taking it back: says it and keeps the sheet", async () => {
+    const user = userEvent.setup();
+    handOff(spotify().id);
+    const sheet = await openSheet(user);
+    full = "tradetracker-sort-handed";
+    await user.click(within(sheet).getByRole("button", { name: "Mine after all" }));
+    expect(await within(sheet).findByText(WORDS)).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "Mine after all" })).toBeEnabled();
+
+    full = null;
+    await user.click(within(sheet).getByRole("button", { name: "Mine after all" }));
+    expect(await within(sheet).findByRole("button", { name: "Not mine" })).toBeInTheDocument();
+    expect(within(sheet).queryByText(WORDS)).not.toBeInTheDocument();
+  });
+
+  it("Keep: says it, the mark stays, and clears once it is kept", async () => {
+    const user = userEvent.setup();
+    spotify();
+    const later = backend.receive({ kind: "charge", amount: "9.99", merchant: "Spotify", last4: "1234", when: new Date(Date.parse(WHEN) + 60_000).toISOString() });
+    renderPhone(`/sort/${later.id}`);
+    const sheet = await screen.findByRole("dialog", { name: "$9.99 at Spotify" });
+    full = "tradetracker-sort-not-duplicate";
+    await user.click(within(sheet).getByRole("button", { name: "Keep" }));
+    expect(await within(sheet).findByText(WORDS)).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "Keep" })).toBeInTheDocument();
+
+    full = null;
+    await user.click(within(sheet).getByRole("button", { name: "Keep" }));
+    await waitFor(() => expect(within(sheet).queryByRole("button", { name: "Keep" })).not.toBeInTheDocument());
+    expect(within(sheet).queryByText(WORDS)).not.toBeInTheDocument();
+  });
+
+  it("Drop: says it, keeps the sheet and the charge, and drops it once it is kept", async () => {
+    const user = userEvent.setup();
+    spotify();
+    const sheet = await openSheet(user);
+    const drop = async () => {
+      await user.click(within(sheet).getByRole("button", { name: "Drop" }));
+      const confirm = (await screen.findByText("Drop this charge?")).closest("div")!;
+      await user.click(within(confirm).getByRole("button", { name: "Drop" }));
+    };
+    full = "tradetracker-sort-dropped";
+    await drop();
+    expect(await within(sheet).findByText(WORDS)).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "$9.99 at Spotify" })).toBeInTheDocument();
+    expect(screen.queryByText("Drop this charge?")).not.toBeInTheDocument();
+
+    full = null;
+    await drop();
+    await waitFor(() => expect(where()).toBe("/"));
+    expect(await screen.findByRole("heading", { name: "Waiting · 0" })).toBeInTheDocument();
+  });
+
+  it("the whose-phone buttons: says it, and keeps the choice once it is kept", async () => {
+    const user = userEvent.setup();
+    spotify();
+    renderPhone("/", { me: undefined });
+    full = "tradetracker-family-me";
+    await user.click(await screen.findByRole("button", { name: "Jonathan" }));
+    expect(await screen.findByText(WORDS)).toBeInTheDocument();
+    expect(screen.getByText("Whose phone is this? Their charges come first.")).toBeInTheDocument();
+
+    full = null;
+    await user.click(screen.getByRole("button", { name: "Jonathan" }));
+    expect(await screen.findByText(/This is Jonathan's phone\./)).toBeInTheDocument();
+    expect(screen.queryByText(WORDS)).not.toBeInTheDocument();
+
+    const remove = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    await user.click(screen.getByRole("button", { name: "Change" }));
+    expect(await screen.findByText(WORDS)).toBeInTheDocument();
+    remove.mockRestore();
+  });
+});

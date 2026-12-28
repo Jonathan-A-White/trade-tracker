@@ -9,12 +9,13 @@ import { openWithin, LaunchTimeout } from "pwa-kit/launch-gate";
 import type { LaunchTiming } from "pwa-kit/launch-gate";
 import { useSettled, useTapGuard } from "pwa-kit/tap";
 import { PHONE_FAILED, ownWords } from "@/core/own-words";
-import { useSayIfLeft } from "@/hooks/use-save";
+import { useSave, useSayIfLeft } from "@/hooks/use-save";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import type { YnabCategory, YnabTransactionInput } from "@/contracts/types";
 import { ANYONE } from "@/family/cards";
 import { useYnabOn } from "@/settings/connections";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
+import { SaveError } from "@/components/feedback/save-error";
 import { MicRow } from "@/components/forms/mic-row";
 import { AvailableLines, CategoryPicker } from "./CategoryPicker";
 import { MEMO_LIMIT, orderMemo } from "./amazon-memo";
@@ -396,6 +397,8 @@ function ChargeSheet({ family, charge, onClose, stillOpen, sayIfLeft }: { family
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
+  // the phone refusing to keep Not mine, Mine after all, Keep or Drop in its own lists
+  const { save: tryList, error: listError } = useSave();
   // Done or Try again elsewhere (this sheet closed and opened again meanwhile) is writing this charge
   const savingElsewhere = !saving && family.holding(alert.id) !== null;
   // what Done writes was read at the tap: until it ends, nothing it is made of can be changed, by him or by an answer that comes late
@@ -658,6 +661,20 @@ function ChargeSheet({ family, charge, onClose, stillOpen, sayIfLeft }: { family
     }
   }
 
+  // the sheet closes on these two only once the phone has kept them
+  async function notMine() {
+    if (await tryList(() => handOff(alert.id), { left: `${chargeTitle(charge)} was not handed off.` })) onClose();
+  }
+
+  async function drop() {
+    setDropping(false);
+    const write = () => {
+      dropCharge(alert.id);
+      forgetUnsaved(alert.id);
+    };
+    if (await tryList(write, { left: `${chargeTitle(charge)} was not dropped.` })) onClose();
+  }
+
   const owner = charge.owner === ANYONE ? null : charge.owner;
   const when = whenLine(alert.when);
 
@@ -696,6 +713,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen, sayIfLeft }: { family
           </p>
         ))}
       {saveError && <p className="text-sm text-red-700 dark:text-red-400">{saveError}</p>}
+      <SaveError error={listError} />
       {charge.duplicate && (
         <p className="text-sm font-medium text-amber-700 dark:text-amber-400">
           Possible duplicate hold: the same card, store and amount came in within 10 minutes of another. It may drop off the card by itself.
@@ -722,17 +740,14 @@ function ChargeSheet({ family, charge, onClose, stillOpen, sayIfLeft }: { family
           Later
         </button>
         {charge.handed ? (
-          <button type="button" disabled={sending} onClick={guard(() => takeBack(alert.id))} className={`${SECONDARY} disabled:opacity-50`}>
+          <button type="button" disabled={sending} onClick={guard(() => void tryList(() => takeBack(alert.id), { left: `${chargeTitle(charge)} was not taken back.` }))} className={`${SECONDARY} disabled:opacity-50`}>
             Mine after all
           </button>
         ) : (
           <button
             type="button"
             disabled={sending}
-            onClick={guard(() => {
-              handOff(alert.id);
-              onClose();
-            })}
+            onClick={guard(() => void notMine())}
             className={`${SECONDARY} disabled:opacity-50`}
           >
             Not mine
@@ -741,7 +756,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen, sayIfLeft }: { family
       </div>
       <div className={`grid gap-2 ${charge.duplicate ? "grid-cols-2" : "grid-cols-1"}`}>
         {charge.duplicate && (
-          <button type="button" disabled={sending} onClick={guard(() => keepCharge(alert.id))} className={`${SECONDARY} disabled:opacity-50`}>
+          <button type="button" disabled={sending} onClick={guard(() => void tryList(() => keepCharge(alert.id), { left: `${chargeTitle(charge)} was not kept.` }))} className={`${SECONDARY} disabled:opacity-50`}>
             Keep
           </button>
         )}
@@ -756,12 +771,7 @@ function ChargeSheet({ family, charge, onClose, stillOpen, sayIfLeft }: { family
         confirmLabel="Drop"
         variant="danger"
         onCancel={() => setDropping(false)}
-        onConfirm={() => {
-          dropCharge(alert.id);
-          forgetUnsaved(alert.id);
-          setDropping(false);
-          onClose();
-        }}
+        onConfirm={() => void drop()}
       />
     </div>
   );

@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useLiveQuery } from "dexie-react-hooks";
+import { SaveError } from "@/components/feedback/save-error";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
+import { useSave } from "@/hooks/use-save";
 import { useYnabOn } from "@/settings/connections";
 import { readTally } from "@/ynab/tally";
 import { useNotify } from "@/push/notify";
@@ -163,7 +165,10 @@ function NotifyLine() {
 
 export function WaitingCard({ family }: { family: FamilyFeed }) {
   const judgements = useJudgements(family);
+  // the phone refusing to keep whose phone this is
+  const { save: trySetMe, error: meError } = useSave();
   if (!family.on) return null;
+  const setMe = (name: string | null) => void trySetMe(() => writeMe(name), { left: "Whose phone this is was not saved." });
   const mine = family.waiting.filter((c) => c.mine);
   const others = family.waiting.filter((c) => !c.mine);
   const othersLabel = family.other ? `${family.other}'s` : "Someone else's";
@@ -178,11 +183,12 @@ export function WaitingCard({ family }: { family: FamilyFeed }) {
             <p className="text-sm text-gray-800 dark:text-gray-200">Whose phone is this? Their charges come first.</p>
             <div className="flex flex-wrap gap-2">
               {family.people.map((name) => (
-                <button key={name} type="button" onClick={() => writeMe(name)} className={SMALL_BUTTON}>
+                <button key={name} type="button" onClick={() => setMe(name)} className={SMALL_BUTTON}>
                   {name}
                 </button>
               ))}
             </div>
+            <SaveError error={meError} />
           </div>
         )}
         {mine.length > 0 && (
@@ -232,12 +238,15 @@ export function WaitingCard({ family }: { family: FamilyFeed }) {
         </div>
       )}
       {family.me !== null && family.people.length >= 2 && (
-        <p className="text-xs text-gray-500 dark:text-gray-400">
-          This is {family.me}'s phone.{" "}
-          <button type="button" onClick={() => writeMe(null)} className="min-h-12 px-1 font-medium text-blue-700 dark:text-blue-400 underline">
-            Change
-          </button>
-        </p>
+        <div>
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            This is {family.me}'s phone.{" "}
+            <button type="button" onClick={() => setMe(null)} className="min-h-12 px-1 font-medium text-blue-700 dark:text-blue-400 underline">
+              Change
+            </button>
+          </p>
+          <SaveError error={meError} />
+        </div>
       )}
     </section>
   );

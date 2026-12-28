@@ -115,6 +115,9 @@ const DUPLICATE_HOLD = "Possible duplicate hold";
 
 /** Keep (only on one marked a possible duplicate hold) and Drop, for one item: Drop deletes it in YNAB, after its confirm. */
 function ItemActions({ item, what, busy, onKeep, onDrop, className = "" }: { item: CleanupItem; what: string; busy: boolean; onKeep: (id: string) => void; onDrop: ((item: CleanupItem) => void) | null; className?: string }) {
+  // the phone refusing to keep the mark cleared, said on this item
+  const { save: tryKeep, error: keepError } = useSave();
+  const keep = () => void tryKeep(() => onKeep(item.id), { left: `The ${item.payee} charge was not kept.` });
   return (
     <>
       {item.duplicate && (
@@ -125,7 +128,7 @@ function ItemActions({ item, what, busy, onKeep, onDrop, className = "" }: { ite
       {(item.duplicate || onDrop) && (
         <div className={`flex gap-2 ${className}`}>
           {item.duplicate && (
-            <button type="button" aria-label={`Keep ${what}`} disabled={busy} className={`${SECONDARY} flex-1`} onClick={() => onKeep(item.id)}>
+            <button type="button" aria-label={`Keep ${what}`} disabled={busy} className={`${SECONDARY} flex-1`} onClick={keep}>
               Keep
             </button>
           )}
@@ -136,6 +139,7 @@ function ItemActions({ item, what, busy, onKeep, onDrop, className = "" }: { ite
           )}
         </div>
       )}
+      <SaveError error={keepError} className={className} />
     </>
   );
 }

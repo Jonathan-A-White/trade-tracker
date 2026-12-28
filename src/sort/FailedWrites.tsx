@@ -3,8 +3,10 @@
 // Drawn only while YNAB is On and something has failed; a write that is merely waiting to try again is not shown.
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import { SaveError } from "@/components/feedback/save-error";
 import { db } from "@/db/database";
 import type { YnabOutboxItem } from "@/contracts/types";
+import { useSave } from "@/hooks/use-save";
 import { useYnabOn } from "@/settings/connections";
 import { useCleanupDeps } from "./sort-context";
 import { money } from "./waiting";
@@ -32,19 +34,25 @@ export function FailedWrites() {
   const on = useYnabOn();
   const { retryWrite, discardWrite } = useCleanupDeps();
   const [busy, setBusy] = useState<string | null>(null);
+  // the phone refusing Try again or Discard, said under the row it was for
+  const { save: tryWrite, error } = useSave();
+  const [failedId, setFailedId] = useState<string | null>(null);
   const failed = useLiveQuery(async () => (await db.ynabOutbox.orderBy("queuedAt").toArray()).filter((i) => i.stage === "failed"), []);
 
   if (!on || !failed || failed.length === 0) return null;
 
-  async function act(clientId: string, run: (clientId: string) => Promise<void>) {
+  async function act(clientId: string, run: (clientId: string) => Promise<void>, words: { failed: string; left: string }) {
     if (busy) return;
     setBusy(clientId);
-    try {
-      await run(clientId);
-    } finally {
-      setBusy(null);
-    }
+    setFailedId(clientId);
+    await tryWrite(() => run(clientId), words);
+    setBusy(null);
   }
+
+  const sendAgain = (item: YnabOutboxItem, run: (clientId: string) => Promise<void>) =>
+    void act(item.clientId, run, { failed: `Not sent: ${writeLine(item)}. Please try again.`, left: `${writeLine(item)} was not sent to YNAB.` });
+  const throwAway = (item: YnabOutboxItem, run: (clientId: string) => Promise<void>) =>
+    void act(item.clientId, run, { failed: `Not discarded: ${writeLine(item)}. Please try again.`, left: `${writeLine(item)} was not discarded.` });
 
   return (
     <section aria-label="Not sent to YNAB" className="space-y-2">
@@ -55,13 +63,14 @@ export function FailedWrites() {
             <span className="break-words text-base text-gray-900 dark:text-gray-100">{writeLine(item)}</span>
             <span className="text-sm text-red-700 dark:text-red-400">{item.reason ?? "YNAB did not take this."}</span>
             <span className="flex flex-wrap gap-2">
-              <button type="button" disabled={!retryWrite || busy !== null} onClick={() => retryWrite && void act(item.clientId, retryWrite)} className={SMALL_BUTTON}>
+              <button type="button" disabled={!retryWrite || busy !== null} onClick={() => retryWrite && sendAgain(item, retryWrite)} className={SMALL_BUTTON}>
                 Try again
               </button>
-              <button type="button" disabled={!discardWrite || busy !== null} onClick={() => discardWrite && void act(item.clientId, discardWrite)} className={SMALL_BUTTON}>
+              <button type="button" disabled={!discardWrite || busy !== null} onClick={() => discardWrite && throwAway(item, discardWrite)} className={SMALL_BUTTON}>
                 Discard
               </button>
             </span>
+            <SaveError error={failedId === item.clientId ? error : null} />
           </li>
         ))}
       </ul>

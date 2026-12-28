@@ -1767,6 +1767,26 @@ describe("Clean up: a possible duplicate hold, Drop and Keep (mw-mr4xgrw.68)", (
     const again = await screen.findByRole("group", { name: "DANBURY HOSPITAL" });
     expect(within(again).getAllByText("Possible duplicate hold")).toHaveLength(1);
   });
+
+  it("a phone list refused: Keep says so on the card, the mark stays, and clears once it is kept (mw-mr4xgrw.283)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    renderPage();
+    const pair = await screen.findByRole("group", { name: "DANBURY HOSPITAL" });
+    const real = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name: string, value: string) {
+      if (name === "tradetracker-sort-not-duplicate") throw new DOMException("full", "QuotaExceededError");
+      real.call(this, name, value);
+    });
+    await user.click(within(pair).getAllByRole("button", { name: /^Keep \$100\.00/ })[0]!);
+    expect(await within(pair).findByText("Not saved. Please try again.")).toBeInTheDocument();
+    expect(within(pair).getAllByText("Possible duplicate hold")).toHaveLength(2);
+
+    full.mockRestore();
+    await user.click(within(pair).getAllByRole("button", { name: /^Keep \$100\.00/ })[0]!);
+    await waitFor(() => expect(within(pair).getAllByText("Possible duplicate hold")).toHaveLength(1));
+    expect(within(pair).queryByText("Not saved. Please try again.")).not.toBeInTheDocument();
+  });
 });
 
 describe("Clean up: a write to YNAB that fails after leaving the page", () => {
