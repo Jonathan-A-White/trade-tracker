@@ -5,15 +5,16 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/db/database";
 import { PageHeader } from "@/components/layout/page-header";
 import { StoreForm } from "@/components/forms/store-form";
-import { StoreRepository } from "@/db/repositories/store-repository";
+import { StoreRepository, storeInUseMessage } from "@/db/repositories/store-repository";
 import { SaveError } from "@/components/feedback/save-error";
 import { DELETE_FAILED, useSave } from "@/hooks/use-save";
+
+const storeRepo = new StoreRepository();
 
 export function EditStorePage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const alive = useAlive();
-  const storeRepo = new StoreRepository();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const { save: tryDelete, error: deleteError, clearError: clearDeleteError } = useSave();
 
@@ -21,6 +22,9 @@ export function EditStorePage() {
     if (!id) return undefined;
     return db.stores.get(id);
   }, [id]);
+  // undefined while it is being counted, when neither the line nor the button is drawn
+  const uses = useLiveQuery(() => (id ? storeRepo.uses(id) : undefined), [id]);
+  const inUse = uses && storeInUseMessage(uses);
 
   async function handleSubmit(values: { name: string; city: string; state: string; notes: string }) {
     if (!id) return;
@@ -72,7 +76,9 @@ export function EditStorePage() {
         />
 
         <div className="border-t dark:border-gray-700 pt-6">
-          {showDeleteConfirm ? (
+          {uses === undefined ? null : inUse ? (
+            <p className="text-sm text-gray-600 dark:text-gray-400">{inUse}</p>
+          ) : showDeleteConfirm ? (
             <div className="rounded-lg border border-red-200 dark:border-red-700 bg-red-50 dark:bg-red-900/30 p-4">
               <p className="text-sm text-red-800 dark:text-red-300 mb-3">
                 Are you sure you want to delete this store? This action cannot

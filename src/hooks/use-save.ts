@@ -2,6 +2,7 @@ import { useCallback, useContext, useState } from "react";
 import { useAlive } from "pwa-kit/alive";
 import { NoticeContext } from "@/contexts/notice-context";
 import { BarcodeUsedError } from "@/db/repositories/item-repository";
+import { StoreInUseError } from "@/db/repositories/store-repository";
 
 export const SAVE_FAILED = "Not saved. Please try again.";
 export const DELETE_FAILED = "Not deleted. Please try again.";
@@ -9,9 +10,12 @@ export const REMOVE_FAILED = "Not removed. Please try again.";
 export const PUT_BACK_FAILED = "Not put back. Please try again.";
 export const EXPORT_FAILED = "Not exported. Please try again.";
 
+/** A refusal of the app's own, whose message says why. */
+const saysWhy = (err: unknown): err is Error => err instanceof BarcodeUsedError || err instanceof StoreInUseError;
+
 /** The words for a refused write: a refusal that says why is said as it is, any other as `failed`. */
 export function saveFailedWords(err: unknown, failed: string = SAVE_FAILED): string {
-  return err instanceof BarcodeUsedError ? err.message : failed;
+  return saysWhy(err) ? err.message : failed;
 }
 
 /**
@@ -28,7 +32,7 @@ export function useSayIfLeft() {
     (err: unknown, message: string, retry: () => unknown): boolean => {
       if (alive()) return false;
       showNotice({
-        message: err instanceof BarcodeUsedError ? `${message} ${err.message}` : message,
+        message: saysWhy(err) ? `${message} ${err.message}` : message,
         retry: async () => {
           await retry();
         },
