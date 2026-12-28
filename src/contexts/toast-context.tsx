@@ -1,6 +1,6 @@
 import { createContext, useState, useCallback, useRef, useEffect } from "react";
 import type { ReactNode } from "react";
-import { NoticeContext, type Notice } from "./notice-context";
+import { NoticeContext, NoticeSays, type Notice } from "./notice-context";
 
 export type ToastVariant = "success" | "error" | "info" | "warning";
 
@@ -134,13 +134,19 @@ function ToastItem({
 function NoticeItem({ notice, onDone }: { notice: Notice; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
 
   async function retry() {
     setBusy(true);
     setRefused(false);
     try {
-      await notice.retry();
-      onDone();
+      const made = await notice.retry();
+      if (made instanceof NoticeSays) {
+        setSaid(made.words);
+        setBusy(false);
+      } else {
+        onDone();
+      }
     } catch (err) {
       console.error(notice.message, err);
       setRefused(true);
@@ -151,12 +157,14 @@ function NoticeItem({ notice, onDone }: { notice: Notice; onDone: () => void }) 
   const button = "min-h-12 rounded-lg border border-white/70 px-4 text-sm font-semibold cursor-pointer disabled:opacity-50";
   return (
     <div role="alert" className="min-w-64 max-w-sm rounded-lg bg-red-600 px-4 py-3 text-white shadow-lg">
-      <p className="text-sm font-medium">{notice.message}</p>
-      {refused && <p className="text-sm">Still not saved.</p>}
+      <p className="text-sm font-medium">{said ?? notice.message}</p>
+      {refused && <p className="text-sm">Still not done.</p>}
       <div className="mt-2 flex gap-2">
-        <button type="button" disabled={busy} onClick={() => void retry()} className={button}>
-          Try again
-        </button>
+        {said === null && (
+          <button type="button" disabled={busy} onClick={() => void retry()} className={button}>
+            Try again
+          </button>
+        )}
         <button type="button" disabled={busy} onClick={onDone} className={button}>
           Dismiss
         </button>

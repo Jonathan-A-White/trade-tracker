@@ -23,7 +23,7 @@ export function saveFailedWords(err: unknown, failed: string = SAVE_FAILED): str
  * in the catch, is false while the page is there (say it on the page). Once he has left, it shows the app-wide notice with
  * `message`, which names what was not saved, and whose Try again runs `retry`; it then returns true, and the caller must not set
  * the page's state or move him. `retry` rejects to keep the notice, so it is the write itself, not the page's handler that
- * catches it.
+ * catches it. It may resolve with a NoticeSays when there is something he must still read.
  */
 export function useSayIfLeft() {
   const alive = useAlive();
@@ -33,9 +33,7 @@ export function useSayIfLeft() {
       if (alive()) return false;
       showNotice({
         message: saysWhy(err) ? `${message} ${err.message}` : message,
-        retry: async () => {
-          await retry();
-        },
+        retry: async () => retry(),
       });
       return true;
     },

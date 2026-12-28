@@ -3115,7 +3115,7 @@ describe("the Sort sheet: a note fails after leaving, or while he looks (mw-mr4x
     expect(within(await notSaved()).getByText(NOTED)).toBeInTheDocument();
     // still no room: the notice stays
     await user.click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
-    expect(await within(screen.getByRole("alert")).findByText("Still not saved.")).toBeInTheDocument();
+    expect(await within(screen.getByRole("alert")).findByText("Still not done.")).toBeInTheDocument();
     room();
     await notedByTheNotice(user);
     expect(await screen.findByRole("list", { name: "Sorted today" })).toBeInTheDocument();
