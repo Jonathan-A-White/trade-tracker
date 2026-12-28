@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.236
+_2026-12-28_
+- Fixed: A shop that your trips or saved prices use can no longer be deleted, so they keep its name.
+
 ## 0.1.235
 _2026-12-28_
 - Fixed: Settings now has a Stores row, so you can correct a shop's name or delete it.
