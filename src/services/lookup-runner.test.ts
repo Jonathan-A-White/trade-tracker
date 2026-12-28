@@ -1546,3 +1546,64 @@ describe("LookupRunner while an answer is saved", () => {
     expect(applied).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("LookupRunner while another lookup is being sent", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Holds every send from now until `letGo`. */
+  function holdSends(fake: ReturnType<typeof fakeClient>) {
+    const send = fake.client.send;
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => (letGo = resolve));
+    fake.client.send = vi.fn(async (request: LookupRequest) => {
+      await held;
+      return send(request);
+    });
+    return { letGo: () => letGo() };
+  }
+
+  const waitsFor = (fake: ReturnType<typeof fakeClient>, txid: string) =>
+    vi.mocked(fake.client.awaitAnswer).mock.calls.filter(([waited]) => waited === txid).length;
+
+  it("a lookup answered while another is being sent is not waited on a second time", async () => {
+    const trip = await startTrip();
+    const first = await queueLookup(trip.id, "111");
+    const fake = fakeClient();
+    const applied = vi.spyOn(PendingLookupRepository.prototype, "applyAnswer");
+    const runner = makeRunner(fake.client);
+    await waitFor(() => expect(fake.waiting.has("direct:tx1")).toBe(true));
+    const sends = holdSends(fake);
+    await queueLookup(trip.id, "222");
+    await waitFor(() => expect(fake.client.send).toHaveBeenCalled());
+
+    fake.waiting.get("direct:tx1")!.resolve(answered("direct:tx1", goodAnswer));
+    await waitFor(async () => expect((await lookups.getById(first.id))?.status).toBe("applied"));
+    await waitFor(() => expect(runner["settling"].size).toBe(0));
+    sends.letGo();
+
+    // the older lookup comes first in the pass, so by the wait for the newer one it has been passed over
+    await waitFor(() => expect(fake.waiting.has("direct:tx2")).toBe(true));
+    expect(waitsFor(fake, "direct:tx1")).toBe(1);
+    expect(applied).toHaveBeenCalledTimes(1);
+  });
+
+  it("a lookup discarded while another is being sent is not waited on when the send is let go", async () => {
+    const trip = await startTrip();
+    const first = await queueLookup(trip.id, "111");
+    await lookups.markSent(first.id, "direct:first");
+    await new Promise((r) => setTimeout(r, 5));
+    await queueLookup(trip.id, "222");
+    const fake = fakeClient();
+    const sends = holdSends(fake);
+    makeRunner(fake.client);
+    await waitFor(() => expect(fake.client.send).toHaveBeenCalled());
+
+    await lookups.discard(first.id);
+    sends.letGo();
+
+    await waitFor(() => expect(fake.waiting.has("direct:tx1")).toBe(true));
+    expect(waitsFor(fake, "direct:first")).toBe(0);
+  });
+});

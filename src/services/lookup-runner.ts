@@ -249,13 +249,24 @@ export class LookupRunner {
     // a timer can fire a hair before the clock says the backoff is over: wait out the rest
     if (Date.now() < this.retryAt && !this.retryTimer) this.armRetryTimer();
 
+    let sent = false;
     if (Date.now() >= this.retryAt) {
       for (const lookup of lookups) {
         if (lookup.status !== "waiting-to-send" || this.resting.has(lookup.id)) continue;
         // posted already: only its mark is owed
         if (this.owed.get(lookup.id)?.from === "waiting-to-send") continue;
         if (this.stopped || this.client !== client || !this.online) return;
+        sent = true;
         if (!(await this.send(client, lookup))) break;
+      }
+    }
+
+    // the sends took time: a lookup answered or discarded meanwhile is not waited on from its old row
+    if (sent) {
+      try {
+        lookups = await this.repo.listRunnable();
+      } catch {
+        return;
       }
     }
 
