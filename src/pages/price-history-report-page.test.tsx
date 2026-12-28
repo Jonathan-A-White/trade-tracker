@@ -1,4 +1,5 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import PriceHistoryReportPage from "./price-history-report-page";
 import { ThemeProvider } from "@/contexts/theme-context";
@@ -116,5 +117,59 @@ describe("PriceHistoryReportPage a stored price of 0", () => {
     expect(screen.queryByRole("option", { name: "Corner Shop" })).not.toBeInTheDocument();
 
     expect((await db.priceHistory.get("p0"))?.price).toBe(0);
+  });
+});
+
+describe("PriceHistoryReportPage with nothing to reckon from", () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+    localStorage.setItem("tradetracker-theme", "light");
+  });
+
+  function expectNoStats() {
+    for (const label of ["Lowest", "Highest", "Average", "Current"]) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+    expect(document.body).not.toHaveTextContent("$0.00");
+    expect(screen.getByText("No price records found")).toBeInTheDocument();
+  }
+
+  it.each([
+    ["none at all", []],
+    ["only a stored 0", [{ price: 0 }]],
+  ])("leaves the four cards out of an item with no priced history: %s", async (_name, prices) => {
+    await seed(prices);
+    renderReport();
+
+    expect(await screen.findByText("Milk")).toBeInTheDocument();
+    // the same read as the page's, asked after it: it answers after the page's own has
+    await act(async () => {
+      await db.priceHistory.where("itemId").equals("milk").sortBy("recordedAt");
+    });
+    expectNoStats();
+  });
+
+  // the filter only offers stores with entries, so it is left with none when the chosen store's go
+  it("leaves them out when the store filter leaves no entry, and brings them back for a store with some", async () => {
+    await seed([{ price: 4 }, { price: 6, storeId: "s2" }]);
+    renderReport();
+    const user = userEvent.setup();
+
+    await screen.findByRole("option", { name: "Old Market" });
+    const filter = screen.getByLabelText("Filter by Store");
+    await user.selectOptions(filter, "Old Market");
+    expect(stat("Current")).toHaveTextContent("$6.00");
+
+    await act(async () => {
+      await db.priceHistory.delete("p1");
+    });
+    await waitFor(() => expect(screen.queryByRole("table")).not.toBeInTheDocument());
+    expectNoStats();
+
+    await user.selectOptions(filter, "Corner Shop");
+    for (const label of ["Lowest", "Highest", "Average", "Current"]) {
+      expect(stat(label)).toHaveTextContent("$4.00");
+    }
   });
 });

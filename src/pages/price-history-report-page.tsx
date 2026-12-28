@@ -51,10 +51,9 @@ export default function PriceHistoryReportPage() {
     [filteredHistory, storeMap],
   );
 
+  // nothing to reckon from is no stats, never four prices of $0.00
   const stats = useMemo(() => {
-    if (!filteredHistory.length) {
-      return { lowest: 0, highest: 0, average: 0, current: 0 };
-    }
+    if (!filteredHistory.length) return null;
     const prices = filteredHistory.map((ph) => ph.price);
     const lowest = Math.min(...prices);
     const highest = Math.max(...prices);
@@ -113,12 +112,14 @@ export default function PriceHistoryReportPage() {
         </div>
 
         {/* Stats */}
-        <div className="grid grid-cols-2 gap-3">
-          <StatCard label="Lowest" value={formatCurrency(stats.lowest)} />
-          <StatCard label="Highest" value={formatCurrency(stats.highest)} />
-          <StatCard label="Average" value={formatCurrency(stats.average)} />
-          <StatCard label="Current" value={formatCurrency(stats.current)} />
-        </div>
+        {stats && (
+          <div className="grid grid-cols-2 gap-3">
+            <StatCard label="Lowest" value={formatCurrency(stats.lowest)} />
+            <StatCard label="Highest" value={formatCurrency(stats.highest)} />
+            <StatCard label="Average" value={formatCurrency(stats.average)} />
+            <StatCard label="Current" value={formatCurrency(stats.current)} />
+          </div>
+        )}
 
         {/* Chart */}
         <div>
