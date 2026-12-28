@@ -237,7 +237,7 @@ export function BudgetIdeas() {
     } catch (err) {
       console.error(err);
       if (sayIfLeft(err, `The budget idea ${idea.name} was not added to YNAB.`, () => makeCategory(idea, forgot.groupId))) return;
-      setError(`Could not add it in YNAB (${ownWords(err, "YNAB did not answer")}). ${howToAdd(idea, forgot.groupName)}`);
+      setError(`Could not add it in YNAB (${ownWords(err, "YNAB did not answer", "this phone could not do that")}). ${howToAdd(idea, forgot.groupName)}`);
     } finally {
       setBusy(null);
     }

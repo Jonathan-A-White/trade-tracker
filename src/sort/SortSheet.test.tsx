@@ -17,7 +17,7 @@ import { fakeAlerts, type FakeAlerts } from "@/family/fake-alerts";
 import { appRoutes } from "@/routes";
 import type { PasskeyPort } from "@/services/passkey";
 import { setFamilyOn, setYnabOn } from "@/settings/connections";
-import { createYnabClient } from "@/ynab/api";
+import { YnabError, createYnabClient } from "@/ynab/api";
 import { accountOf, fakeYnab, groupOf, type FakeYnab, type FakeYnabTransaction } from "@/ynab/fake-ynab";
 import { SHORT_RULE_KEY } from "@/ynab/payee-rules";
 import { refreshTally, TALLY_KEY } from "@/ynab/tally";
@@ -619,15 +619,24 @@ describe("the Sort sheet: a transaction not kept in plain words (mw-mr4xgrw.209)
     noInternals();
   });
 
-  it("says database failure in plain words when the balances cannot be kept", async () => {
+  it.each([
+    ["a Dexie error", new Dexie.DatabaseClosedError(INTERNAL), "This phone could not do that. These balances are from before."],
+    ["a DOMException", new DOMException("The transaction was aborted.", "AbortError"), "This phone could not do that. These balances are from before."],
+    ["a TypeError", new TypeError("Cannot read properties of undefined"), "This phone could not do that. These balances are from before."],
+    [
+      "an unreached YNAB",
+      new YnabError("Could not reach YNAB. Check the connection and try again."),
+      "Could not reach YNAB. Check the connection and try again. These balances are from before.",
+    ],
+  ])("phone failed, not YNAB: the balances failing with %s", async (_name, failure, words) => {
     const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: new Date().toISOString() });
     renderPhone(`/sort/${alert.id}`, {
       refreshBalances: async () => {
-        throw new Dexie.DatabaseClosedError(INTERNAL);
+        throw failure;
       },
     });
     const sheet = await screen.findByRole("dialog", { name: "$8.50 at Dunkin'" });
-    expect(await within(sheet).findByText("YNAB could not be reached. These balances are from before.")).toBeInTheDocument();
+    expect(await within(sheet).findByText(words)).toBeInTheDocument();
     noInternals();
   });
 });

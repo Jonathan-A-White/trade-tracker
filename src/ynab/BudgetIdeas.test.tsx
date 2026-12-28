@@ -12,7 +12,7 @@ import { SortProvider, type SortSeams } from "@/sort/sort-context";
 import type { SortChargeAsk } from "@/sort/suggest";
 import { BudgetIdeas } from "./BudgetIdeas";
 import { CHARGES_KEY, isDismissed, monthsBefore, readDismissed, readKinds, type IdeaCharge } from "./budget-ideas";
-import { YnabRefusedError, createYnabClient } from "./api";
+import { YnabError, YnabRefusedError, createYnabClient } from "./api";
 import { fakeYnab, groupOf } from "./fake-ynab";
 import type { IdeaReplyAsk } from "./budget-idea-reply";
 import { day } from "./tally";
@@ -154,14 +154,19 @@ describe("Budget ideas: each payee is asked what it is for (mw-mr4xgrw.84)", () 
   });
 });
 
-describe("Budget ideas: Add with a database failure in plain words (mw-mr4xgrw.209)", () => {
+describe("Budget ideas: phone failed, not YNAB (mw-mr4xgrw.250)", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
+  const PHONE = "Could not add it in YNAB (this phone could not do that).";
+
   it.each([
-    ["the database refuses", new Dexie.DatabaseClosedError("DatabaseClosedError: Database has been closed"), "Could not add it in YNAB (YNAB did not answer)."],
+    ["the database refuses", new Dexie.DatabaseClosedError("DatabaseClosedError: Database has been closed"), PHONE],
+    ["a DOMException is thrown", new DOMException("The transaction was aborted.", "AbortError"), PHONE],
+    ["a TypeError is thrown", new TypeError("Cannot read properties of undefined"), PHONE],
     ["YNAB refuses in its own words", new YnabRefusedError(), "Could not add it in YNAB (YNAB did not accept this token.)."],
+    ["YNAB was never reached", new YnabError("Could not reach YNAB."), "Could not add it in YNAB (Could not reach YNAB.)."],
   ])("when %s", async (_name, refusal, words) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     keepCharges(["Aa", "Bb", "Cc", "Dd"]);

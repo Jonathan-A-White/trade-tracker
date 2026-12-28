@@ -70,18 +70,22 @@ describe("Approved for you: a write that fails after leaving Home", () => {
     expect(await new PayeeRuleRepository().get("chewy")).toBeUndefined();
   });
 
-  it("says a database failure in plain words when the Undo is refused", async () => {
+  it.each([
+    ["a Dexie error", new Dexie.DatabaseClosedError("DatabaseClosedError: Database has been closed")],
+    ["a DOMException", new DOMException("The transaction was aborted.", "AbortError")],
+    ["a TypeError", new TypeError("Cannot read properties of undefined")],
+  ])("phone failed, not YNAB: the Undo refused by %s blames the phone", async (_name, failure) => {
     const writer = {
       create: vi.fn(),
       restore: vi.fn(async () => {
-        throw new Dexie.DatabaseClosedError("DatabaseClosedError: Database has been closed");
+        throw failure;
       }),
     } satisfies SortWriter;
     const user = userEvent.setup();
     renderList(writer);
     await user.click(await screen.findByRole("button", { name: "Undo" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not undo that: YNAB did not answer\.$/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Could not undo that: This phone could not do that\.$/);
     expect(console.error).toHaveBeenCalled();
   });
 
