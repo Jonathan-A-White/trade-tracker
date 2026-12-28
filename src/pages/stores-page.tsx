@@ -74,16 +74,16 @@ export function StoresPage() {
               >
                 <div className="flex items-center justify-between">
                   <div className="min-w-0 flex-1">
-                    <p className="font-medium text-gray-900 dark:text-gray-100 truncate">
+                    <p className="font-medium text-gray-900 dark:text-gray-100 break-words">
                       {store.name}
                     </p>
                     {(store.city || store.state) && (
-                      <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5 truncate">
+                      <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5 break-words">
                         {[store.city, store.state].filter(Boolean).join(", ")}
                       </p>
                     )}
                     {store.notes && (
-                      <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5 truncate">
+                      <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5 break-words">
                         {store.notes}
                       </p>
                     )}
