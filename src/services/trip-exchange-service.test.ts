@@ -897,3 +897,51 @@ describe("a number barcode that lost its leading zero", () => {
     expect((await db.items.toArray()).map((i) => i.barcode)).toEqual([stored]);
   });
 });
+
+describe("an unreadable date in a trip file", () => {
+  const fileWith = (trip: object) =>
+    JSON.stringify({
+      type: "trip-import",
+      store: { name: "Corner Shop" },
+      trip,
+      items: [{ name: "Milk", currentPrice: 3, unitType: "each" }],
+      tripItems: [{ itemIndex: 0, price: 3, quantity: 1 }],
+    });
+  const errorsWith = (trip: object) => validateTripImportData(JSON.parse(fileWith(trip))).errors;
+  const refusal = (field: string) =>
+    `trip: ${field} must be a date (like 2025-01-15 or 2025-01-15T10:30:00Z) or epoch milliseconds`;
+
+  it.each(["startedAt", "endedAt"])("names %s when it is there but cannot be read", (field) => {
+    for (const value of ["last Tuesday", "", true, false, {}, [], 1e20]) {
+      expect(errorsWith({ [field]: value }), JSON.stringify(value)).toEqual([refusal(field)]);
+    }
+  });
+
+  it("refuses the whole file and writes nothing", async () => {
+    await expect(importTripFromAI(fileWith({ startedAt: "last Tuesday" }))).rejects.toThrow(refusal("startedAt"));
+
+    expect([await db.trips.count(), await db.items.count(), await db.stores.count()]).toEqual([0, 0, 0]);
+  });
+
+  it.each([undefined, null])("takes the time it is when the dates are %s, not an unreadable date", async (value) => {
+    const before = Date.now();
+
+    const { tripId } = await importTripFromAI(fileWith({ startedAt: value, endedAt: value }));
+
+    const trip = await db.trips.get(tripId);
+    expect(trip?.startedAt).toBeGreaterThanOrEqual(before);
+    expect(trip?.startedAt).toBeLessThanOrEqual(Date.now());
+    expect(trip?.endedAt).toBe(trip?.startedAt);
+  });
+
+  it.each([
+    "2025-01-15",
+    "2025-01-15T10:30:00Z",
+    "2025-01-15T10:30:00-05:00",
+    "January 15, 2025",
+    "1/15/2025",
+    1736937000000,
+  ])("still reads %j, not an unreadable date", (value) => {
+    expect(errorsWith({ startedAt: value, endedAt: value })).toEqual([]);
+  });
+});

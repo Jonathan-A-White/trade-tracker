@@ -308,6 +308,11 @@ export function validateTripImportData(data: unknown): {
   } else {
     const trip = record.trip as Record<string, unknown>;
     if (!isTextField(trip.note)) errors.push("trip: note must be text");
+    for (const field of ["startedAt", "endedAt"]) {
+      if (!isAbsent(trip[field]) && readTimestamp(trip[field]) === undefined) {
+        errors.push(`trip: ${field} must be a date (like 2025-01-15 or 2025-01-15T10:30:00Z) or epoch milliseconds`);
+      }
+    }
     for (const field of ["actualTotal", "budget"]) {
       if (!isAbsent(trip[field]) && typeof trip[field] !== "number") {
         errors.push(`trip: ${field} must be a number`);
@@ -383,15 +388,21 @@ export function validateTripImportData(data: unknown): {
   return { valid: errors.length === 0, errors };
 }
 
-function parseTimestamp(value: unknown): number {
-  if (typeof value === "number") return value;
-  if (typeof value === "string") {
+/** The instant a file's date names, or undefined when it cannot be read. */
+function readTimestamp(value: unknown): number | undefined {
+  let time = NaN;
+  if (typeof value === "number") {
+    time = value;
+  } else if (typeof value === "string") {
     // a day with no time is that day on this phone's calendar; new Date() would read it as UTC midnight, a day early west of UTC
-    if (isDay(value)) return dayStart(value).getTime();
-    const parsed = new Date(value).getTime();
-    if (!isNaN(parsed)) return parsed;
+    time = isDay(value) ? dayStart(value).getTime() : new Date(value).getTime();
   }
-  return Date.now();
+  return Number.isNaN(new Date(time).getTime()) ? undefined : time;
+}
+
+/** A checked file's date; one not given is now. */
+function parseTimestamp(value: unknown): number {
+  return readTimestamp(value) ?? Date.now();
 }
 
 /** A file's text as the data to write: refused with the validator's list, else each optional field in its own type. */
