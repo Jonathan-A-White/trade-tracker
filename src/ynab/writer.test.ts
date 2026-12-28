@@ -1,3 +1,4 @@
+import Dexie from "dexie";
 import { db } from "@/db/database";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { YnabOutboxRepository } from "@/db/repositories/ynab-outbox-repository";
@@ -991,5 +992,82 @@ describe("the YNAB writer: drop an unapproved transaction (mw-mr4xgrw.68)", () =
     await expect(writer.drop("hold-1")).rejects.toThrow(/YNAB is busy/);
     expect(ynab.requests).toHaveLength(before);
     expect(ynab.transactions).toHaveLength(1);
+  });
+});
+
+/** The phone's own failures (mw-mr4xgrw.250): its database, and the code itself. */
+const PHONE_FAILURES: [string, () => Error][] = [
+  ["a Dexie error", () => new Dexie.DatabaseClosedError("DatabaseClosedError: Database has been closed")],
+  ["a DOMException", () => new DOMException("The transaction was aborted.", "AbortError")],
+  ["a TypeError", () => new TypeError("Cannot read properties of undefined")],
+];
+const PHONE = "This phone could not do that.";
+
+describe("the YNAB writer: outbox reason in plain words (mw-mr4xgrw.248)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const reason = async () => (await db.ynabOutbox.toArray())[0]?.reason;
+
+  it.each(PHONE_FAILURES)("keeps %s inside send as words that blame the phone, never its own text", async (_name, failure) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await setup();
+    vi.spyOn(YnabOutboxRepository.prototype, "getLink").mockRejectedValue(failure());
+
+    await writer.create(entry);
+    await writer.settled();
+
+    expect(await reason()).toBe(PHONE);
+    expect(lastStatus()?.line).toBe(`Will try again: ${PHONE}`);
+    expect(console.error).toHaveBeenCalled();
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("keeps a YNAB refusal's reason as YNAB worded it", async () => {
+    await setup();
+    const client = createYnabClient("revoked", ynab.fetch);
+    stop();
+    writer = createYnabWriter({ getClient: async () => client, page, onStatus: (s) => statuses.push(s) });
+    stop = writer.start();
+
+    await writer.create(entry);
+    await writer.settled();
+
+    expect(await reason()).toBe("YNAB did not accept this token.");
+  });
+});
+
+describe("the YNAB writer: the phone refuses after the merge patch (mw-mr4xgrw.263)", () => {
+  const pair = { keepId: "bank-cleaners", removeId: "tt-cleaners", categoryId: "c2", memo: "TT:alert-0000000000000001" };
+  const second = { keepId: "bank-taqueria", removeId: "tt-taqueria", categoryId: "c1", memo: "TT:alert-0000000000000002" };
+  const deletes = () => ynab.requests.filter((r) => r.method === "DELETE");
+  const patches = () => ynab.requests.filter((r) => r.method === "PATCH");
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each(PHONE_FAILURES)("says the bank's copies were sorted when %s refuses the read after it, and a second Merge deletes each copy once", async (_name, failure) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await setup();
+    const { bank, tracker } = doubledCharges();
+    ynab.transactions.push(...bank, ...tracker);
+    const real = YnabRepository.prototype.getConnection;
+    let reads = 0;
+    vi.spyOn(YnabRepository.prototype, "getConnection").mockImplementation(async function (this: YnabRepository) {
+      // the first read is the patch's, the second the one before the deletes
+      if (++reads === 2) throw failure();
+      return real.call(this);
+    });
+
+    await expect(writer.mergePairs([pair, second])).rejects.toThrow(new Error("The bank's copies were sorted, but this phone could not go on. Merge again."));
+    expect(patches()).toHaveLength(1);
+    expect(deletes()).toHaveLength(0);
+    expect(console.error).toHaveBeenCalled();
+
+    await writer.mergePairs([pair, second]);
+    expect(deletes()).toHaveLength(2);
+    expect(ynab.transactions.map((t) => t.id)).toEqual(["bank-cleaners", "bank-taqueria"]);
   });
 });
