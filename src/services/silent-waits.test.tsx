@@ -65,6 +65,30 @@ describe("a silent server or phone", () => {
     updates.stop();
   });
 
+  it.each([
+    ["no headers ever come", (signal?: AbortSignal | null) =>
+      new Promise<Response>((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason)))],
+    ["its body stalls", async (signal?: AbortSignal | null) =>
+      new Response(new ReadableStream({ start: (body) => signal?.addEventListener("abort", () => body.error(signal.reason)) }))],
+  ])("aborts the changelog read's request after 30 s when %s", async (_what, answer) => {
+    let signal: AbortSignal | null | undefined;
+    const fetcher: typeof fetch = (_input, init) => {
+      signal = init?.signal;
+      return answer(signal);
+    };
+    let outcome: unknown = "waiting";
+    readServedChangelog(fetcher, "/changelog.md")().then(
+      (value) => (outcome = value),
+      (error: unknown) => (outcome = error),
+    );
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(outcome).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(2_000);
+    for (let turn = 0; turn < 5; turn += 1) await realTurn();
+    expect(signal?.aborted).toBe(true);
+    expect(outcome).toMatchObject({ name: "AbortError" });
+  });
+
   it("does not leave Notify me unread on a phone whose service worker never registers", async () => {
     vi.stubGlobal("Notification", { permission: "granted" });
     vi.stubGlobal("PushManager", class {});

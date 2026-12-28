@@ -219,7 +219,7 @@ describe('a waiting build judged by its changelog', () => {
     const fetcher = served(WITHOUT_NEWS);
     startJudged(setup, fetcher);
     await settle();
-    expect(fetcher).toHaveBeenCalledWith('/changelog.md', { cache: 'no-store' });
+    expect(fetcher).toHaveBeenCalledWith('/changelog.md', { cache: 'no-store', signal: expect.any(AbortSignal) });
     expect(screen.queryByText('Update ready, tap to reload')).toBeNull();
     expect(waiting.postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
   });
