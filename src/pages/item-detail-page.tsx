@@ -183,10 +183,16 @@ export function ItemDetailPage() {
             <div className="bg-white dark:bg-gray-800 rounded-lg border dark:border-gray-700 p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-                  {formatCurrency(item.currentPrice)}
-                  <span className="text-sm font-normal text-gray-500 dark:text-gray-400 ml-1">
-                    {unitLabel}
-                  </span>
+                  {isPrice(item.currentPrice) ? (
+                    <>
+                      {formatCurrency(item.currentPrice)}
+                      <span className="text-sm font-normal text-gray-500 dark:text-gray-400 ml-1">
+                        {unitLabel}
+                      </span>
+                    </>
+                  ) : (
+                    "Not priced yet"
+                  )}
                 </span>
                 {item.category && (
                   <span className="inline-flex items-center rounded-full bg-gray-100 dark:bg-gray-700 px-2.5 py-0.5 text-xs font-medium text-gray-700 dark:text-gray-300">

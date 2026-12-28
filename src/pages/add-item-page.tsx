@@ -7,6 +7,7 @@ import type { Item, UnitType } from "@/contracts/types";
 import { db } from "@/db/database";
 import { TripItemRepository } from "@/db/repositories/trip-item-repository";
 import { ItemRepository } from "@/db/repositories/item-repository";
+import { isPrice } from "@/db/repositories/price-history-repository";
 import { PageHeader } from "@/components/layout/page-header";
 import { ItemForm } from "@/components/forms/item-form";
 import { formatCurrency } from "@/core/pricing";
@@ -127,8 +128,11 @@ export default function AddItemPage() {
                 {quantityPrompt.item.name}
               </h2>
               <p className="text-sm text-gray-500 dark:text-gray-400">
-                {formatCurrency(quantityPrompt.item.currentPrice)} /{" "}
-                {quantityPrompt.item.unitType === "per_lb" ? "lb" : "each"}
+                {isPrice(quantityPrompt.item.currentPrice)
+                  ? `${formatCurrency(quantityPrompt.item.currentPrice)} / ${
+                      quantityPrompt.item.unitType === "per_lb" ? "lb" : "each"
+                    }`
+                  : "Not priced yet"}
               </p>
 
               {quantityPrompt.item.unitType === "per_lb" ? (
@@ -266,7 +270,7 @@ export default function AddItemPage() {
                         </p>
                       </div>
                       <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                        {formatCurrency(item.currentPrice)}
+                        {isPrice(item.currentPrice) ? formatCurrency(item.currentPrice) : "Not priced yet"}
                       </p>
                     </div>
                   </button>

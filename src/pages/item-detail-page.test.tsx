@@ -332,6 +332,20 @@ describe("ItemDetailPage a stored price of 0", () => {
     expect(screen.queryByRole("button", { name: "View Full Price History Report" })).not.toBeInTheDocument();
     expect((await db.priceHistory.get("p0"))?.price).toBe(0);
   });
+
+  it("says 'Not priced yet' at the top when the item's current price is that 0, and Edit still holds it", async () => {
+    const milk = await itemRepo.create({ barcode: "111", name: "Milk", currentPrice: 0, unitType: "each" });
+    const user = userEvent.setup();
+    renderPage(milk.id);
+
+    expect(await screen.findByText("Not priced yet")).toBeInTheDocument();
+    expect(screen.queryByText(/\$0\.00/)).not.toBeInTheDocument();
+    expect(screen.queryByText("/ea")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Price")).toHaveValue(0);
+    expect((await db.items.get(milk.id))?.currentPrice).toBe(0);
+  });
 });
 
 describe("ItemDetailPage View Full Price History Report", () => {
