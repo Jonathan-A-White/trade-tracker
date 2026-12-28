@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.224
+_2026-12-28_
+- Fixed: A trip file from AI with a broken entry now says which one, and a barcode that lost its leading zero finds your item again.
+
 ## 0.1.223
 _2026-12-27_
 - Fixed: When something on your phone fails while you move, sort or clean up, the app now says so in plain words instead of showing technical text.
