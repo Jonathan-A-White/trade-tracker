@@ -1,7 +1,14 @@
 import { db } from "@/db/database";
 import type { Item, PriceHistoryEntry, TripItem } from "@/contracts/types";
-import { importItemsData, importTripsData } from "@/services/import-service";
-import { exportItemsData, exportTripsData } from "@/services/export-service";
+import {
+  importAllData,
+  importItemsData,
+  importTripsData,
+  validateImportData,
+  validateItemsImportData,
+  validateTripsImportData,
+} from "@/services/import-service";
+import { exportAllData, exportItemsData, exportTripsData } from "@/services/export-service";
 
 function item(id: string, name: string, barcode: string): Item {
   return { id, name, barcode, currentPrice: 1, unitType: "each", createdAt: 1, updatedAt: 1 };
@@ -292,5 +299,208 @@ describe("a number barcode that lost its leading zero, in an items or trips file
     await importItemsData(JSON.stringify({ type: "items", items: [numbered] }));
 
     expect((await db.items.get("file"))?.barcode).toBe("041570052129");
+  });
+});
+
+type List = "stores" | "items" | "trips" | "tripItems" | "priceHistory";
+type FileRows = Record<List, unknown[]> & { type?: string };
+
+const noTables = () => Promise.all(db.tables.map((table) => table.clear()));
+
+/** A file with one good row in every list. */
+function goodFile(): FileRows {
+  return {
+    stores: [{ id: "s", name: "Shop", createdAt: 1, updatedAt: 1 }],
+    items: [item("a", "Milk", "111")],
+    trips: [{
+      id: "t", storeId: "s", status: "completed", startedAt: 1, endedAt: 2,
+      scannedSubtotal: 2, createdAt: 1, updatedAt: 1,
+    }],
+    tripItems: [line("line-a", "a")],
+    priceHistory: [paid("a", "a")],
+  };
+}
+
+/** The good file with a second row in `list`: the first one again under another id, with `changes` (null: a null row). */
+function withRow(list: List, changes: Record<string, unknown> | null): FileRows {
+  const file = goodFile();
+  const good = file[list][0] as Record<string, unknown>;
+  file[list].push(changes && { ...good, id: "second", barcode: "222", ...changes });
+  return file;
+}
+
+/** What a phone holds before an import: rows no file here names. */
+async function phoneWithRows() {
+  await noTables();
+  await db.stores.add({ id: "mine", name: "Mine", createdAt: 1, updatedAt: 1 });
+  await db.items.add(item("mine", "Figs", "999"));
+}
+
+const wrongRows: [string, List, Record<string, unknown> | null, string][] = [
+  ["a trip total given as text", "trips", { scannedSubtotal: "4.00" }, "trips[1]: scannedSubtotal must be a number"],
+  ["an actual total given as text", "trips", { actualTotal: "4.00" }, "trips[1]: actualTotal must be a number"],
+  ["a budget given as text", "trips", { budget: "40" }, "trips[1]: budget must be a number"],
+  ["a price given as text", "tripItems", { price: "2.00" }, "tripItems[1]: price must be a number"],
+  ["a null line total", "tripItems", { lineTotal: null }, "tripItems[1]: lineTotal must be a number"],
+  ["a quantity given as text", "tripItems", { quantity: "1" }, "tripItems[1]: quantity must be a number"],
+  ["a weight given as text", "tripItems", { weightLbs: "1.5" }, "tripItems[1]: weightLbs must be a number"],
+  ["a deposit given as text", "tripItems", { bottleDeposit: "0.05" }, "tripItems[1]: bottleDeposit must be a number"],
+  ["a line time given as text", "tripItems", { addedAt: "soon" }, "tripItems[1]: addedAt must be a number"],
+  ["a null row", "trips", null, "trips[1]: must be an object"],
+  ["a start of 'soon'", "trips", { startedAt: "soon" }, "trips[1]: startedAt must be a number"],
+  ["a start that is a bare day", "trips", { startedAt: "2026-12-26" }, "trips[1]: startedAt must be a number"],
+  ["an end of 'soon'", "trips", { endedAt: "soon" }, "trips[1]: endedAt must be a number"],
+  ["a completedAt of 'soon'", "trips", { completedAt: "soon" }, "trips[1]: completedAt must be a number"],
+  ["a made time given as text", "trips", { createdAt: "soon" }, "trips[1]: createdAt must be a number"],
+  ["a price paid given as text", "priceHistory", { price: "2" }, "priceHistory[1]: price must be a number"],
+  ["a price's time given as text", "priceHistory", { recordedAt: "2026-12-26" }, "priceHistory[1]: recordedAt must be a number"],
+  ["an item's price given as text", "items", { currentPrice: "1.00" }, "items[1]: currentPrice must be a number"],
+  ["an item's pricing time as text", "items", { pricedAt: "soon" }, "items[1]: pricedAt must be a number"],
+  ["a store's time given as text", "stores", { updatedAt: "soon" }, "stores[1]: updatedAt must be a number"],
+  ["an id that is a number", "tripItems", { id: 7 }, "tripItems[1]: id must be text"],
+  ["a sent time given as text", "trips", { receiptPending: { txid: "x", sentAt: "soon" } }, "trips[1]: receiptPending.sentAt must be a number"],
+  [
+    "an unmatched receipt price given as text",
+    "trips",
+    { receiptReconcile: { changes: [], unmatched: [{ text: "MILK", price: "2" }], added: [], total: null } },
+    "trips[1]: receiptReconcile.unmatched[0].price must be a number",
+  ],
+  [
+    "a null receipt change",
+    "trips",
+    { receiptReconcile: { changes: [null], unmatched: [], added: [], total: null } },
+    "trips[1]: receiptReconcile.changes[0] must be an object",
+  ],
+];
+
+describe("trips file row that is wrong", () => {
+  beforeEach(phoneWithRows);
+
+  it.each(wrongRows)("refuses %s and writes nothing", async (_, list, changes, message) => {
+    const file = JSON.stringify({ type: "trips", ...withRow(list, changes) });
+    const before = await everything();
+
+    expect(validateTripsImportData(JSON.parse(file))).toEqual({ valid: false, errors: [message] });
+    await expect(importTripsData(file)).rejects.toThrow(message);
+    expect(await everything()).toEqual(before);
+  });
+});
+
+describe("full backup with a wrong row", () => {
+  beforeEach(phoneWithRows);
+
+  it.each(wrongRows)("refuses %s and keeps the old data", async (_, list, changes, message) => {
+    const file = JSON.stringify(withRow(list, changes));
+    const before = await everything();
+
+    expect(validateImportData(JSON.parse(file))).toEqual({ valid: false, errors: [message] });
+    await expect(importAllData(file)).rejects.toThrow(message);
+    expect(await everything()).toEqual(before);
+  });
+});
+
+describe("items file with a wrong row", () => {
+  beforeEach(phoneWithRows);
+
+  it.each(wrongRows.filter(([, list]) => list === "items"))(
+    "refuses %s and writes nothing",
+    async (_, list, changes, message) => {
+      const file = JSON.stringify({ type: "items", items: withRow(list, changes).items });
+      const before = await everything();
+
+      expect(validateItemsImportData(JSON.parse(file))).toEqual({ valid: false, errors: [message] });
+      await expect(importItemsData(file)).rejects.toThrow(message);
+      expect(await everything()).toEqual(before);
+    },
+  );
+
+  it("refuses a null row", async () => {
+    const before = await everything();
+
+    await expect(importItemsData(JSON.stringify({ type: "items", items: [null] }))).rejects.toThrow(
+      "items[0]: must be an object",
+    );
+    expect(await everything()).toEqual(before);
+  });
+});
+
+/** The good file, its optional money, weight and time fields all given, and a receipt read with its nulls. */
+function fullRows(): FileRows {
+  const file = goodFile();
+  Object.assign(file.items[0] as object, { pricedAt: 3 });
+  Object.assign(file.trips[0] as object, {
+    actualTotal: 2.1,
+    budget: 40,
+    receiptReconcile: {
+      changes: [{
+        tripItemId: "line-a", name: "Milk", oldPrice: 1, newPrice: 2,
+        oldQuantity: 1, newQuantity: 1, oldWeightLbs: null, newWeightLbs: null,
+      }],
+      unmatched: [{ text: "BAG", price: 0.1, quantity: 1, weightLbs: null, tripItemId: null, confidence: "low" }],
+      added: [{ tripItemId: "line-a", name: "Milk", price: 2 }],
+      matchedTripItemIds: ["line-a"],
+      total: null,
+      unreadable: null,
+    },
+    receiptPending: { txid: "x", sentAt: 4, request: { store: "Shop", lines: [] } },
+  });
+  Object.assign(file.tripItems[0] as object, { weightLbs: 1.5, bottleDeposit: 0.05 });
+  return file;
+}
+
+/** The good file with every optional field left out. */
+function bareRows(): FileRows {
+  const file = goodFile();
+  delete (file.trips[0] as { endedAt?: number }).endedAt;
+  return file;
+}
+
+const tablesOf = async () => ({
+  stores: await db.stores.toArray(),
+  items: await db.items.toArray(),
+  trips: await db.trips.toArray(),
+  tripItems: await db.tripItems.toArray(),
+  priceHistory: await db.priceHistory.toArray(),
+});
+
+describe("trips file row that is right", () => {
+  beforeEach(noTables);
+
+  it.each([
+    ["every optional field", fullRows],
+    ["no optional field", bareRows],
+  ])("still imports the app's own exports, rows with %s", async (_, rows) => {
+    const file = rows();
+    await importAllData(JSON.stringify(file));
+    expect(await tablesOf()).toEqual(file);
+    const files = [await exportAllData(), await exportItemsData(), await exportTripsData()] as const;
+
+    await noTables();
+    await importAllData(files[0]);
+    expect(await tablesOf()).toEqual(file);
+
+    await noTables();
+    await importItemsData(files[1]);
+    expect(await db.items.toArray()).toEqual(file.items);
+
+    await noTables();
+    await importTripsData(files[2]);
+    expect(await tablesOf()).toEqual(file);
+  });
+
+  it.each([
+    ["a full backup", async (rows: FileRows) => importAllData(JSON.stringify(rows))],
+    ["a trips file", async (rows: FileRows) => importTripsData(JSON.stringify({ type: "trips", ...rows }))],
+  ])("takes a null optional field of %s as not given", async (_, run) => {
+    const file = goodFile();
+    Object.assign(file.items[0] as object, { pricedAt: null });
+    Object.assign(file.trips[0] as object, {
+      endedAt: null, actualTotal: null, budget: null, receiptReconcile: null, receiptPending: null,
+    });
+    Object.assign(file.tripItems[0] as object, { weightLbs: null, bottleDeposit: null });
+
+    await run(file);
+
+    expect(await tablesOf()).toStrictEqual(bareRows());
   });
 });

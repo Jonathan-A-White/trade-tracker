@@ -1,6 +1,6 @@
 import { db } from "@/db/database";
 import { ItemRepository } from "@/db/repositories/item-repository";
-import { barcodeText, isManualBarcode, newManualBarcode } from "@/services/trip-exchange-service";
+import { barcodeText, isEntry, isManualBarcode, newManualBarcode } from "@/services/trip-exchange-service";
 import type {
   Store,
   Item,
@@ -32,6 +32,106 @@ interface ImportTripsData {
   priceHistory: PriceHistoryEntry[];
 }
 
+/** What of a row, or of a record inside one, must be what types.ts says when the file gives it. */
+interface RowShape {
+  /** money, quantity, weight and time fields */
+  numbers?: string[];
+  /** fields that may be null. On a row itself null is "not given", as in the AI trip file, and is not written. */
+  optional?: string[];
+  records?: Record<string, RowShape>;
+  lists?: Record<string, RowShape>;
+}
+
+const ROW_SHAPES: Record<keyof ImportData, RowShape> = {
+  stores: { numbers: ["createdAt", "updatedAt"] },
+  items: { numbers: ["currentPrice", "pricedAt", "createdAt", "updatedAt"], optional: ["pricedAt"] },
+  trips: {
+    numbers: ["startedAt", "endedAt", "completedAt", "scannedSubtotal", "actualTotal", "budget", "createdAt", "updatedAt"],
+    optional: ["endedAt", "completedAt", "actualTotal", "budget", "receiptReconcile", "receiptPending"],
+    records: {
+      receiptReconcile: {
+        numbers: ["total"],
+        optional: ["total"],
+        lists: {
+          changes: {
+            numbers: ["oldPrice", "newPrice", "oldQuantity", "newQuantity", "oldWeightLbs", "newWeightLbs"],
+            optional: ["oldWeightLbs", "newWeightLbs"],
+          },
+          unmatched: { numbers: ["price", "quantity", "weightLbs"], optional: ["weightLbs"] },
+          added: { numbers: ["price"] },
+        },
+      },
+      receiptPending: { numbers: ["sentAt"] },
+    },
+  },
+  tripItems: {
+    numbers: ["price", "quantity", "weightLbs", "lineTotal", "bottleDeposit", "addedAt"],
+    optional: ["weightLbs", "bottleDeposit"],
+  },
+  priceHistory: { numbers: ["price", "recordedAt"] },
+};
+
+/** `path` leads from the row to `record`: empty, or ending in a dot. */
+function fieldErrors(record: Record<string, unknown>, shape: RowShape, path: string): string[] {
+  const errors: string[] = [];
+  const given = (field: string) =>
+    record[field] !== undefined && !(record[field] === null && shape.optional?.includes(field));
+
+  for (const field of shape.numbers ?? []) {
+    if (given(field) && !Number.isFinite(record[field])) errors.push(`${path}${field} must be a number`);
+  }
+  for (const [field, inner] of Object.entries(shape.records ?? {})) {
+    const value = record[field];
+    if (!given(field)) continue;
+    if (!isEntry(value)) errors.push(`${path}${field} must be an object`);
+    else errors.push(...fieldErrors(value, inner, `${path}${field}.`));
+  }
+  for (const [field, inner] of Object.entries(shape.lists ?? {})) {
+    const value = record[field];
+    if (!given(field)) continue;
+    if (!Array.isArray(value)) {
+      errors.push(`${path}${field} must be an array`);
+      continue;
+    }
+    value.forEach((entry: unknown, i) => {
+      if (!isEntry(entry)) errors.push(`${path}${field}[${i}] must be an object`);
+      else errors.push(...fieldErrors(entry, inner, `${path}${field}[${i}].`));
+    });
+  }
+  return errors;
+}
+
+/** What is wrong in the rows of the file's `lists`, each named by list, number and field. */
+function rowErrors(file: Record<string, unknown>, lists: (keyof ImportData)[]): string[] {
+  const errors: string[] = [];
+  for (const list of lists) {
+    const rows = file[list];
+    // a list that is missing or no list is said by the caller
+    if (!Array.isArray(rows)) continue;
+    rows.forEach((row: unknown, i) => {
+      const at = `${list}[${i}]`;
+      if (!isEntry(row)) {
+        errors.push(`${at}: must be an object`);
+        return;
+      }
+      if (typeof row.id !== "string") errors.push(`${at}: id must be text`);
+      errors.push(...fieldErrors(row, ROW_SHAPES[list], "").map((error) => `${at}: ${error}`));
+    });
+  }
+  return errors;
+}
+
+/** Takes the null optional fields off a checked file's rows, so none is written: a screen would draw it as a number. */
+function leaveOutNulls(file: Partial<Record<keyof ImportData, object[]>>): void {
+  for (const [list, shape] of Object.entries(ROW_SHAPES)) {
+    for (const row of (file[list as keyof ImportData] ?? []) as Record<string, unknown>[]) {
+      for (const field of shape.optional ?? []) {
+        if (row[field] === null) delete row[field];
+      }
+    }
+  }
+}
+
 export function validateImportData(data: unknown): {
   valid: boolean;
   errors: string[];
@@ -59,6 +159,7 @@ export function validateImportData(data: unknown): {
       errors.push(`"${key}" must be an array`);
     }
   }
+  errors.push(...rowErrors(record, requiredKeys));
 
   return { valid: errors.length === 0, errors };
 }
@@ -74,6 +175,7 @@ export async function importAllData(jsonString: string): Promise<void> {
   }
 
   const data = parsed as ImportData;
+  leaveOutNulls(data);
 
   await db.transaction(
     "rw",
@@ -118,6 +220,7 @@ export function validateItemsImportData(data: unknown): {
   } else if (!Array.isArray(record.items)) {
     errors.push('"items" must be an array');
   }
+  errors.push(...rowErrors(record, ["items"]));
 
   return { valid: errors.length === 0, errors };
 }
@@ -157,6 +260,7 @@ export function validateTripsImportData(data: unknown): {
   if ("items" in record && !Array.isArray(record.items)) {
     errors.push('"items" must be an array');
   }
+  errors.push(...rowErrors(record, ["stores", "items", "trips", "tripItems", "priceHistory"]));
 
   return { valid: errors.length === 0, errors };
 }
@@ -189,6 +293,7 @@ export async function importItemsData(jsonString: string): Promise<ItemsImportRe
   }
 
   const data = parsed as ImportItemsData;
+  leaveOutNulls(data);
   const items = new ItemRepository();
   let added = 0;
   let skipped = 0;
@@ -231,6 +336,7 @@ export async function importTripsData(jsonString: string): Promise<TripsImportRe
   }
 
   const data = parsed as ImportTripsData;
+  leaveOutNulls(data);
   let added = 0;
   let skipped = 0;
   let mended = 0;
