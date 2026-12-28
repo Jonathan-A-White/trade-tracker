@@ -35,6 +35,28 @@ describe("restore backup", () => {
     expect((await db.items.toArray()).map((i) => i.name)).toEqual(["Oat Milk"]);
   });
 
+  it("says which data a restore replaces, and that the rest is left as it is", async () => {
+    const backup = { stores: [], items: [], trips: [], tripItems: [], priceHistory: [] };
+    const user = userEvent.setup();
+    const { container } = render(
+      <MemoryRouter>
+        <ExportPage />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByText(/Importing a backup will replace your stores, items, trips and price history\./),
+    ).toBeInTheDocument();
+    const input = container.querySelectorAll<HTMLInputElement>('input[type="file"]')[1];
+
+    await user.upload(input, new File([JSON.stringify(backup)], "backup.json"));
+
+    const box = await screen.findByText(/with the contents of the backup file/);
+    expect(box).toHaveTextContent("replace your stores, items, trips and price history");
+    expect(box).toHaveTextContent("drop any lookups still waiting on the factory");
+    expect(box).toHaveTextContent("Everything else, such as your YNAB connection and family cards, is left as it is.");
+    expect(screen.queryByText(/all existing data/)).not.toBeInTheDocument();
+  });
+
   it("says a refused restore in plain words and changes nothing", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await db.items.add(item("phone", "Oat Milk", "111"));

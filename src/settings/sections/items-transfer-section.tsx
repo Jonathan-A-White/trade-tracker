@@ -94,7 +94,8 @@ export function ItemsTransferSection() {
       <SectionCard title="Export / Import Items">
         <SectionNote>
           Export all items as a JSON file, or import items from a previously exported file.
-          Importing will add new items without overwriting existing ones.
+          Importing adds items without overwriting existing ones, and leaves out an item whose barcode is already
+          on this phone.
         </SectionNote>
         <div className="flex gap-3">
           <button
@@ -138,7 +139,7 @@ export function ItemsTransferSection() {
       {showConfirm && (
         <ConfirmModal
           title="Import Items?"
-          message="New items will be added to your library. Existing items with the same ID will be skipped."
+          message="Items this phone lacks are added to your library. Items already here are skipped, and an item whose barcode is already on this phone is left out."
           confirmLabel="Import"
           confirmClass="bg-blue-600 hover:bg-blue-700"
           onCancel={handleCancelImport}

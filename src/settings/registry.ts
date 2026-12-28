@@ -171,7 +171,7 @@ export const ROWS: readonly SettingsRow<SectionId>[] = rowsInOrder<SectionId, Se
     section: "items-transfer",
     label: "Export / Import Items",
     hint: "Save all items to a JSON file, or add items from one.",
-    help: "Importing adds new items without overwriting existing ones.",
+    help: "Importing adds items without overwriting existing ones, and leaves out an item whose barcode is already on this phone.",
   },
   {
     key: "trips-transfer",

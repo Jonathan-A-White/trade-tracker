@@ -323,8 +323,8 @@ export default function ExportPage() {
             Restore Backup
           </h2>
           <p className="text-xs text-amber-600 bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-700 rounded-lg p-3">
-            Warning: Importing a backup will overwrite all existing data. Make
-            sure to export a backup first.
+            Warning: Importing a backup will replace your stores, items, trips
+            and price history. Make sure to export a backup first.
           </p>
           <label className="block w-full rounded-lg border-2 border-dashed border-gray-300 dark:border-gray-600 p-6 text-center cursor-pointer hover:border-gray-400 dark:hover:border-gray-500 transition-colors">
             <svg
@@ -378,8 +378,11 @@ export default function ExportPage() {
               Confirm Import
             </h3>
             <p className="text-sm text-gray-600 dark:text-gray-400">
-              This will replace all existing data with the contents of the
-              backup file. This action cannot be undone.
+              This will replace your stores, items, trips and price history with
+              the contents of the backup file, and drop any lookups still
+              waiting on the factory. Everything else, such as your YNAB
+              connection and family cards, is left as it is. This action cannot
+              be undone.
             </p>
             <div className="flex gap-3">
               <button
