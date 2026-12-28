@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.232
+_2026-12-28_
+- Fixed: the price report of an item you have no price for no longer shows zero as its lowest, highest, average and current price.
+
 ## 0.1.230
 _2026-12-28_
 - Fixed: a budget idea or reply that fails after you leave Home is now reported, and a charge your phone could not note is shown as entered in YNAB and is not entered twice.
