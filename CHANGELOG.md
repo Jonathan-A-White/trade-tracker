@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.237
+_2026-12-28_
+- Fixed: When something goes wrong on your phone itself, the app now says so instead of blaming YNAB or the factory.
+
 ## 0.1.236
 _2026-12-28_
 - Fixed: A shop that your trips or saved prices use can no longer be deleted, so they keep its name.
