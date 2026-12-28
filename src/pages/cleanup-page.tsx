@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent 
 import { Link } from "react-router";
 import type { CheckImage, YnabCategory, YnabPayeeRule, YnabRestore } from "@/contracts/types";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
-import { ownWords } from "@/core/own-words";
+import { PHONE_FAILED, ownWords } from "@/core/own-words";
 import { SaveError } from "@/components/feedback/save-error";
 import { PageHeader } from "@/components/layout/page-header";
 import { UndoNotice } from "@/components/undo-notice";
@@ -409,11 +409,17 @@ function PayeeRules({ restore }: { restore: ((restores: readonly YnabRestore[]) 
       // YNAB has the put back and only the rule is left: never say it failed, and never send it again
       const taken = err instanceof AfterYnabError ? err : null;
       const left = taken ? `They were put back, but the rule for ${rule.payee} was not removed.` : `The rule for ${rule.payee} was not removed.`;
+      // the next Remove asks only while something is left to put back (kept on the rule, or still listed); else it just removes.
+      // Read before sayIfLeft, so nothing is awaited between it and the words
+      const asks = taken !== null && (await putBackOf(rule).then((back) => back.length > 0, () => false));
       if (sayIfLeft(err, left, taken?.retry ?? write)) return;
       setAsking(null);
-      // only a put back goes to YNAB, whose reason helps him
-      if (taken) setError("They were put back, but the rule was not removed. Tap Remove, then Just remove.");
-      else setError(putBack ? `Could not put them back: ${ownWords(err, "YNAB did not answer.")}` : REMOVE_FAILED);
+      if (taken) {
+        setError(`They were put back, but the rule was not removed. ${asks ? "Tap Remove, then Just remove." : "Tap Remove again."}`);
+      } else {
+        // only a put back goes to YNAB, whose reason helps him
+        setError(putBack ? `Could not put them back: ${ownWords(err, "YNAB did not answer.", PHONE_FAILED)}` : REMOVE_FAILED);
+      }
     } finally {
       setBusy(false);
     }
@@ -584,7 +590,7 @@ export default function CleanupPage() {
         setPhase({ state: "ready" });
       } catch (err) {
         console.error(err);
-        if (!cancelled) setPhase({ state: "failed", error: ownWords(err, "YNAB could not be read.") });
+        if (!cancelled) setPhase({ state: "failed", error: ownWords(err, "YNAB could not be read.", PHONE_FAILED) });
       }
     })();
     return () => {
@@ -688,17 +694,23 @@ export default function CleanupPage() {
     if (!readCheck) return note(item.id, null);
     note(item.id, READING);
     // a read that ends after another image took this one's place (replaced, or put back by Undo) writes nothing: the card's note is that one's
-    const onCard = async () => (await repo.get(item.id))?.addedAt === kept.addedAt;
+    // a phone that cannot say which image the card holds is taken to hold this one
+    const onCard = async () => (await repo.get(item.id).catch(() => kept))?.addedAt === kept.addedAt;
     const run = new AbortController();
     const deadline = setTimeout(() => run.abort(), checkTimeoutMs);
     try {
       const request = { check: item.payee, date: item.date, amount: Math.abs(item.amount), categories: categories.filter((c) => !isInflowCategory(c)).slice(0, 150).map((c) => ({ name: c.name.slice(0, 60) })) };
       const answer = await readCheck(request, image, run.signal);
       const keepRead = () => repo.setRead(item.id, kept.addedAt, answer);
-      await keepRead().catch((err: unknown) => {
+      try {
+        await keepRead();
+      } catch (err) {
+        // the factory answered: it is the phone that would not keep it
+        console.error(err);
         sayIfLeft(err, `What the check image for ${item.payee} says was not saved.`, keepRead);
-        throw err;
-      });
+        if (await onCard()) note(item.id, "The image was read, but this phone could not save what it says.", READING);
+        return;
+      }
       if (!(await onCard())) return;
       const read = resolveCheckRead(answer, categories);
       const keepChoice = choicesOf(item.id) !== since;
@@ -795,7 +807,7 @@ export default function CleanupPage() {
       setWriteError(
         taken
           ? `YNAB approved these, but this phone could not save the rule for ${group.payee}. Tap Always ${categoryName} again to save it.`
-          : `Could not approve these: ${ownWords(err, "YNAB did not answer.")}`,
+          : `Could not approve these: ${ownWords(err, "YNAB did not answer.", PHONE_FAILED)}`,
       );
     } finally {
       setSaving(false);
@@ -832,7 +844,7 @@ export default function CleanupPage() {
         return;
       }
       if (sayIfLeft(err, "Your approvals were not undone.", write)) return;
-      setWriteError(`Could not undo: ${ownWords(err, "YNAB did not answer.")}`);
+      setWriteError(`Could not undo: ${ownWords(err, "YNAB did not answer.", PHONE_FAILED)}`);
     } finally {
       setSaving(false);
     }
@@ -858,7 +870,7 @@ export default function CleanupPage() {
     } catch (err) {
       console.error(err);
       if (sayIfLeft(err, "The transactions were not merged.", write)) return;
-      setWriteError(`Could not merge these: ${ownWords(err, "YNAB did not answer.")}`);
+      setWriteError(`Could not merge these: ${ownWords(err, "YNAB did not answer.", PHONE_FAILED)}`);
     } finally {
       setSaving(false);
     }
@@ -890,7 +902,7 @@ export default function CleanupPage() {
     } catch (err) {
       console.error(err);
       if (sayIfLeft(err, `The ${item.payee} charge was not dropped.`, write)) return;
-      setWriteError(`Could not drop this: ${ownWords(err, "YNAB did not answer.")}`);
+      setWriteError(`Could not drop this: ${ownWords(err, "YNAB did not answer.", PHONE_FAILED)}`);
     } finally {
       setSaving(false);
     }
@@ -914,7 +926,7 @@ export default function CleanupPage() {
     } catch (err) {
       console.error(err);
       if (sayIfLeft(err, picked.length === 1 ? "1 transaction was not approved." : `${picked.length} transactions were not approved.`, write)) return;
-      setWriteError(`Could not approve these: ${ownWords(err, "YNAB did not answer.")}`);
+      setWriteError(`Could not approve these: ${ownWords(err, "YNAB did not answer.", PHONE_FAILED)}`);
     } finally {
       setSaving(false);
     }

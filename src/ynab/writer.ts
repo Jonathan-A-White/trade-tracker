@@ -1,6 +1,7 @@
 import { createOutbox, PermanentSendError } from "pwa-kit/outbox";
 import type { Outbox, OutboxItem, OutboxPage, OutboxStatus } from "pwa-kit/outbox";
 import { YnabOutboxRepository } from "@/db/repositories/ynab-outbox-repository";
+import { PHONE_FAILED, isPhoneFailure, ownWords } from "@/core/own-words";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import type { YnabApproval, YnabMerge, YnabRestore, YnabTransactionInput, YnabWrite } from "@/contracts/types";
 import { YnabError, YnabNotFoundError, YnabRateLimitedError, YnabRefusedError, type YnabClient } from "./api";
@@ -20,6 +21,8 @@ const SEND_TIMEOUT_MS = 40_000;
 const BUSY_PREFIX = "YNAB is busy, waiting until ";
 /** Merge's words when the phone's store refuses to move a link (never the store's own text). */
 const MERGE_NOT_SAVED = "The bank's copies were sorted, but this phone could not save. Merge again.";
+/** Merge's words when the phone fails between the patch and the deletes. */
+const MERGE_STOPPED = "The bank's copies were sorted, but this phone could not go on. Merge again.";
 
 /** The sentence for the screen while YNAB's hour is used up. */
 export function busyLine(untilMs: number): string {
@@ -125,6 +128,15 @@ function toWire(input: YnabTransactionInput, localId: string): YnabTransactionWi
 
 const BANK_COPY_AMBIGUOUS = "Which one? YNAB already holds more than one bank copy of this charge. Sort the right one in YNAB, then discard this.";
 const BANK_COPY_SPLIT = "The bank's copy of this charge is already in YNAB, and a split cannot be made on it from here. Split it in YNAB, then discard this.";
+
+/** The reason a queued write is kept with: a phone failure in plain words (its own text is logged), anything else in its own. */
+function reasonOf(err: unknown): string {
+  if (isPhoneFailure(err)) {
+    console.error(err);
+    return PHONE_FAILED;
+  }
+  return err instanceof Error ? err.message || err.name : String(err);
+}
 
 /** The bank's imports of this charge that nobody has sorted or linked: same account and amount, a date within BANK_COPY_DAYS, no TT marker. */
 async function bankCopies(client: YnabClient, budgetId: string, wire: YnabTransactionWire, call: { signal: AbortSignal }, taken: ReadonlySet<string>): Promise<YnabTransactionWire[]> {
@@ -303,6 +315,7 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
     timeoutMs: options.timeoutMs ?? SEND_TIMEOUT_MS,
     backoff: options.backoff,
     newId: options.newId,
+    reasonOf,
     words: {
       // the rate-limit sentence is already the whole label
       willRetry: (reason) => (reason.startsWith(BUSY_PREFIX) ? reason : `Will try again: ${reason}`),
@@ -359,7 +372,11 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
         })),
       );
       // only now, with the bank's copies holding what the others held, are the others deleted; one already gone is as good as deleted
-      const { client, budgetId } = await awaited();
+      const { client, budgetId } = await awaited().catch((err: unknown) => {
+        if (!isPhoneFailure(err)) throw err;
+        console.error(MERGE_STOPPED, err);
+        throw new Error(MERGE_STOPPED);
+      });
       for (const m of merges) {
         // the link moves before the delete: the bank's copy holds everything, and a refused save must not leave a link on a deleted one
         try {
@@ -373,7 +390,9 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
         } catch (err) {
           if (err instanceof YnabRateLimitedError) throw beBusy(err.retryAfterMs);
           if (!(err instanceof YnabNotFoundError)) {
-            throw new Error(`The bank's copies were sorted, but a copy Trade Tracker entered could not be deleted (${err instanceof Error && err.message ? err.message : "YNAB did not answer"}). Merge again.`);
+            console.error(err);
+            const why = ownWords(err, "YNAB did not answer", "this phone could not go on");
+            throw new Error(`The bank's copies were sorted, but a copy Trade Tracker entered could not be deleted (${why}). Merge again.`);
           }
         }
       }
@@ -385,6 +404,8 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
       } catch (err) {
         if (err instanceof YnabRateLimitedError) throw beBusy(err.retryAfterMs);
         if (err instanceof YnabNotFoundError) return;
+        // the code broke here: no word from YNAB to pass on, and the caller says it was the phone
+        if (isPhoneFailure(err)) throw err;
         throw new Error(`YNAB did not delete it (${err instanceof Error && err.message ? err.message : "no answer"}).`);
       }
     },

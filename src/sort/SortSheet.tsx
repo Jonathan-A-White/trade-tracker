@@ -8,7 +8,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { openWithin, LaunchTimeout } from "pwa-kit/launch-gate";
 import type { LaunchTiming } from "pwa-kit/launch-gate";
 import { useSettled, useTapGuard } from "pwa-kit/tap";
-import { ownWords } from "@/core/own-words";
+import { PHONE_FAILED, ownWords } from "@/core/own-words";
 import { useSayIfLeft } from "@/hooks/use-save";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import type { YnabCategory, YnabTransactionInput } from "@/contracts/types";
@@ -154,7 +154,7 @@ function useBalances(enabled: boolean, refresh: () => Promise<void>, timing: Lau
         setError(
           err instanceof LaunchTimeout
             ? `YNAB did not answer in ${seconds(timeoutMs)}; these balances are from before.`
-            : `${ownWords(err, "YNAB could not be reached.")} These balances are from before.`,
+            : `${ownWords(err, "YNAB could not be reached.", PHONE_FAILED)} These balances are from before.`,
         );
       },
     );

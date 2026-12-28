@@ -1,3 +1,4 @@
+import Dexie from "dexie";
 import { db } from "@/db/database";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { createYnabClient } from "./api";
@@ -472,5 +473,28 @@ describe("YNAB takes a write and the phone then refuses (mw-mr4xgrw.220)", () =>
     vi.spyOn(PayeeRuleRepository.prototype, "remove").mockRejectedValueOnce(no());
     await retried(removeRule((await rules.get("chewy"))!, writer.restore));
     expect(await rules.get("chewy")).toBeUndefined();
+  });
+});
+
+describe("the payee rules: phone failed, not YNAB (mw-mr4xgrw.250)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["a Dexie error", new Dexie.DatabaseClosedError("Database has been closed")],
+    ["a DOMException", new DOMException("The transaction was aborted.", "AbortError")],
+    ["a TypeError", new TypeError("Cannot read properties of undefined")],
+  ])("says the phone could not approve them on %s", async (_name, failure) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    ynab.transactions.push(tx("s1", "Shell"));
+    await rule("shell");
+
+    const read = await unapprovedWithRules(client(), "b1", async () => {
+      throw failure;
+    });
+
+    expect(read.error).toBe("Could not approve 1 from payee rules: This phone could not do that.");
+    expect(read.rows.map((r) => r.id)).toContain("s1");
   });
 });

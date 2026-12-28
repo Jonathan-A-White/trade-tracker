@@ -1880,23 +1880,47 @@ describe("Clean up: a payee rule's removal is refused", () => {
   });
 });
 
-describe("Clean up: a database failure in plain words (mw-mr4xgrw.209)", () => {
-  const INTERNAL = "DatabaseClosedError: Database has been closed";
+/** The phone's own failures (mw-mr4xgrw.250): its database, and the code itself. */
+const DB_TEXT = "DatabaseClosedError: Database has been closed";
+const PHONE_FAILURES: [string, () => Error][] = [
+  ["a Dexie error", () => new Dexie.DatabaseClosedError(DB_TEXT)],
+  ["a DOMException", () => new DOMException("The Database transaction was aborted.", "AbortError")],
+  ["a TypeError", () => new TypeError("Database is not a function")],
+];
+const PHONE = "This phone could not do that.";
+
+const writerWith = (over: Partial<ReturnType<typeof createYnabWriter>>) => ({
+  writer: { ...createYnabWriter({ getClient: async () => createYnabClient("good", ynab.fetch) }), ...over },
+});
+const says = async (words: string) => {
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(words));
+  expect(document.body).not.toHaveTextContent(/Database|YNAB did not answer|YNAB could not be/);
+  expect(console.error).toHaveBeenCalled();
+};
+const approveAlways = async (user: ReturnType<typeof userEvent.setup>) => {
+  const tj = await screen.findByRole("group", { name: "Trader Joe's" });
+  await user.click(within(tj).getByRole("button", { name: "Always Groceries" }));
+};
+const removeAsked = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(screen.getByRole("button", { name: "Payee rules" }));
+  const item = within(await screen.findByRole("list", { name: "Payee rules" })).getByRole("listitem");
+  await user.click(within(item).getByRole("button", { name: "Remove" }));
+  return screen.findByRole("button", { name: "Yes" });
+};
+const dropIt = async (user: ReturnType<typeof userEvent.setup>) => {
+  const small = await screen.findByRole("group", { name: "NORWALK HOS DANBURY USA" });
+  await user.click(within(small).getByRole("button", { name: "Drop $0.01 on 2026-11-21" }));
+  await user.click(within((await screen.findByRole("heading", { name: "Drop this charge?" })).parentElement!).getByRole("button", { name: "Drop" }));
+};
+const twice = () => {
+  const { bank, tracker } = doubledCharges("a1");
+  ynab.transactions.push(...bank, ...tracker);
+};
+const hold = () => ynab.transactions.push(unapproved("NORWALK HOS DANBURY USA", null, "2026-11-21", { id: "dh3", amount: -10 }));
+
+describe.each(PHONE_FAILURES)("Clean up: phone failed, not YNAB: %s (mw-mr4xgrw.250)", (_name, failure) => {
   const refused = async (): Promise<never> => {
-    throw new Dexie.DatabaseClosedError(INTERNAL);
-  };
-  // YNAB saying no in its own words, for one method only
-  const yNabSaysNo = (method: string) => {
-    const real = ynab.fetch;
-    ynab.fetch = async (input, init) => ((init?.method ?? "GET") === method ? new Response("{}", { status: 401 }) : real(input, init));
-  };
-  const writerWith = (over: Partial<ReturnType<typeof createYnabWriter>>) => ({
-    writer: { ...createYnabWriter({ getClient: async () => createYnabClient("good", ynab.fetch) }), ...over },
-  });
-  const says = async (words: string) => {
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(words));
-    expect(document.body).not.toHaveTextContent("Database");
-    expect(console.error).toHaveBeenCalled();
+    throw failure();
   };
 
   beforeEach(() => {
@@ -1908,7 +1932,77 @@ describe("Clean up: a database failure in plain words (mw-mr4xgrw.209)", () => {
 
   it("reading YNAB", async () => {
     renderPage({ ynabClient: refused });
-    await says("YNAB could not be read.");
+    await says(PHONE);
+  });
+
+  it("the payee rules' approval on opening", async () => {
+    await db.ynabPayeeRules.put({ key: "shell", budgetId: "b1", payee: "Shell", categoryId: "c2", createdAt: 1, approved: 0 });
+    renderPage(writerWith({ approve: refused }));
+    await says(`Could not approve 1 from payee rules: ${PHONE}`);
+  });
+
+  it("approve", async () => {
+    const user = userEvent.setup();
+    renderPage(writerWith({ approve: refused }));
+    await screen.findByRole("group", { name: "Trader Joe's" });
+    await user.click(screen.getByRole("button", { name: "Approve 2" }));
+    await says(`Could not approve these: ${PHONE}`);
+  });
+
+  it("Always", async () => {
+    const user = userEvent.setup();
+    renderPage(writerWith({ approve: refused }));
+    await approveAlways(user);
+    await says(`Could not approve these: ${PHONE}`);
+  });
+
+  it("undo", async () => {
+    const user = userEvent.setup();
+    renderPage(writerWith({ restore: refused }));
+    await screen.findByRole("group", { name: "Trader Joe's" });
+    await user.click(screen.getByRole("button", { name: "Approve 2" }));
+    await user.click(await screen.findByRole("button", { name: "Undo" }));
+    await says(`Could not undo: ${PHONE}`);
+  });
+
+  it("put back", async () => {
+    const user = userEvent.setup();
+    renderPage(writerWith({ restore: refused }));
+    await approveAlways(user);
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    await user.click(await removeAsked(user));
+    await says(`Could not put them back: ${PHONE}`);
+  });
+
+  it("merge", async () => {
+    twice();
+    const user = userEvent.setup();
+    renderPage(writerWith({ mergePairs: refused }));
+    await user.click(await screen.findByRole("button", { name: "Merge all 2" }));
+    await says(`Could not merge these: ${PHONE}`);
+  });
+
+  it("drop", async () => {
+    hold();
+    const user = userEvent.setup();
+    renderPage(writerWith({ drop: refused }));
+    await dropIt(user);
+    await says(`Could not drop this: ${PHONE}`);
+  });
+});
+
+describe("Clean up: phone failed, not YNAB: a refusal or an unreached YNAB reads as today (mw-mr4xgrw.250)", () => {
+  // YNAB saying no in its own words, for one method only
+  const yNabSaysNo = (method: string) => {
+    const real = ynab.fetch;
+    ynab.fetch = async (input, init) => ((init?.method ?? "GET") === method ? new Response("{}", { status: 401 }) : real(input, init));
+  };
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("reading YNAB: a refusal's own words stay", async () => {
@@ -1917,26 +2011,12 @@ describe("Clean up: a database failure in plain words (mw-mr4xgrw.209)", () => {
     await says("YNAB did not accept this token.");
   });
 
-  it("the payee rules' approval on opening", async () => {
-    await db.ynabPayeeRules.put({ key: "shell", budgetId: "b1", payee: "Shell", categoryId: "c2", createdAt: 1, approved: 0 });
-    renderPage(writerWith({ approve: refused }));
-    await says("Could not approve 1 from payee rules: YNAB did not answer.");
-  });
-
-  it("approve", async () => {
-    const user = userEvent.setup();
-    renderPage(writerWith({ approve: refused }));
-    await screen.findByRole("group", { name: "Trader Joe's" });
-    await user.click(screen.getByRole("button", { name: "Approve 2" }));
-    await says("Could not approve these: YNAB did not answer.");
-  });
-
-  it("Always", async () => {
-    const user = userEvent.setup();
-    renderPage(writerWith({ approve: refused }));
-    const tj = await screen.findByRole("group", { name: "Trader Joe's" });
-    await user.click(within(tj).getByRole("button", { name: "Always Groceries" }));
-    await says("Could not approve these: YNAB did not answer.");
+  it("reading YNAB: a YNAB that was never reached", async () => {
+    ynab.fetch = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    renderPage();
+    await says("Could not reach YNAB. Check the connection and try again.");
   });
 
   it("approve: a refusal's own words stay", async () => {
@@ -1946,15 +2026,6 @@ describe("Clean up: a database failure in plain words (mw-mr4xgrw.209)", () => {
     ynab.failNextBulk = 400;
     await user.click(screen.getByRole("button", { name: "Approve 2" }));
     await says("Could not approve these: YNAB did not accept these (400).");
-  });
-
-  it("undo", async () => {
-    const user = userEvent.setup();
-    renderPage(writerWith({ restore: refused }));
-    await screen.findByRole("group", { name: "Trader Joe's" });
-    await user.click(screen.getByRole("button", { name: "Approve 2" }));
-    await user.click(await screen.findByRole("button", { name: "Undo" }));
-    await says("Could not undo: YNAB did not answer.");
   });
 
   it("undo: a refusal's own words stay", async () => {
@@ -1968,88 +2039,188 @@ describe("Clean up: a database failure in plain words (mw-mr4xgrw.209)", () => {
     await says("Could not undo: YNAB did not accept these (400).");
   });
 
-  const removePuttingBack = async (user: ReturnType<typeof userEvent.setup>) => {
-    const tj = await screen.findByRole("group", { name: "Trader Joe's" });
-    await user.click(within(tj).getByRole("button", { name: "Always Groceries" }));
-    await waitFor(() => expect(patches()).toHaveLength(1));
-    await user.click(screen.getByRole("button", { name: "Payee rules" }));
-    const item = within(await screen.findByRole("list", { name: "Payee rules" })).getByRole("listitem");
-    await user.click(within(item).getByRole("button", { name: "Remove" }));
-    await user.click(await screen.findByRole("button", { name: "Yes" }));
-  };
-
-  it("put back, the database's refusal and then YNAB's own", async () => {
+  it("put back: a refusal's own words stay", async () => {
     const user = userEvent.setup();
-    const real = createYnabWriter({ getClient: async () => createYnabClient("good", ynab.fetch) });
-    renderPage(writerWith({ restore: vi.fn(real.restore).mockImplementationOnce(refused) }));
-    await removePuttingBack(user);
-    await says("Could not put them back: YNAB did not answer.");
-
-    // the rule still stands: he removes it again, and this time it is YNAB that says no
+    renderPage();
+    await approveAlways(user);
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    const yes = await removeAsked(user);
     ynab.failNextBulk = 400;
-    await user.click(within(screen.getByRole("list", { name: "Payee rules" })).getByRole("button", { name: "Remove" }));
-    await user.click(await screen.findByRole("button", { name: "Yes" }));
+    await user.click(yes);
     await says("Could not put them back: YNAB did not accept these (400).");
   });
 
-  describe("charges in YNAB twice", () => {
-    beforeEach(() => {
-      const { bank, tracker } = doubledCharges("a1");
-      ynab.transactions.push(...bank, ...tracker);
-    });
-
-    it("merge", async () => {
-      const user = userEvent.setup();
-      renderPage(writerWith({ mergePairs: refused }));
-      await user.click(await screen.findByRole("button", { name: "Merge all 2" }));
-      await says("Could not merge these: YNAB did not answer.");
-    });
-
-    it("merge: a refusal's own words stay", async () => {
-      const user = userEvent.setup();
-      renderPage();
-      await screen.findByRole("button", { name: "Merge all 2" });
-      ynab.failNextBulk = 400;
-      await user.click(screen.getByRole("button", { name: "Merge all 2" }));
-      await says("Could not merge these: YNAB did not accept these (400).");
-    });
-  });
-
-  describe("a possible duplicate hold", () => {
-    beforeEach(() => {
-      ynab.transactions.push(unapproved("NORWALK HOS DANBURY USA", null, "2026-11-21", { id: "dh3", amount: -10 }));
-    });
-
-    const dropIt = async (user: ReturnType<typeof userEvent.setup>) => {
-      const small = await screen.findByRole("group", { name: "NORWALK HOS DANBURY USA" });
-      await user.click(within(small).getByRole("button", { name: "Drop $0.01 on 2026-11-21" }));
-      await user.click(within((await screen.findByRole("heading", { name: "Drop this charge?" })).parentElement!).getByRole("button", { name: "Drop" }));
-    };
-
-    it("drop", async () => {
-      const user = userEvent.setup();
-      renderPage(writerWith({ drop: refused }));
-      await dropIt(user);
-      await says("Could not drop this: YNAB did not answer.");
-    });
-
-    it("drop: a refusal's own words stay", async () => {
-      const user = userEvent.setup();
-      yNabSaysNo("DELETE");
-      renderPage();
-      await dropIt(user);
-      await says("Could not drop this: YNAB did not delete it (YNAB did not accept this token.).");
-    });
-  });
-
-  it("the read of a check image", async () => {
-    ynab.transactions.push(unapproved("CHECK 1089 *8368", null, "2026-01-22", { id: "ck1", amount: -15_000 }));
+  it("merge: a refusal's own words stay", async () => {
+    twice();
     const user = userEvent.setup();
-    renderPage({ readCheck: refused });
+    renderPage();
+    await screen.findByRole("button", { name: "Merge all 2" });
+    ynab.failNextBulk = 400;
+    await user.click(screen.getByRole("button", { name: "Merge all 2" }));
+    await says("Could not merge these: YNAB did not accept these (400).");
+  });
+
+  it("drop: a refusal's own words stay", async () => {
+    hold();
+    const user = userEvent.setup();
+    yNabSaysNo("DELETE");
+    renderPage();
+    await dropIt(user);
+    await says("Could not drop this: YNAB did not delete it (YNAB did not accept this token.).");
+  });
+});
+
+describe("Clean up: check read not saved says so (mw-mr4xgrw.250)", () => {
+  const NOT_SAVED = "The image was read, but this phone could not save what it says.";
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    ynab.transactions.push(unapproved("CHECK 1089 *8368", null, "2026-01-22", { id: "ck1", amount: -15_000 }));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const giveImage = async (readCheck: CheckReader) => {
+    const user = userEvent.setup();
+    renderPage({ readCheck });
     const card = await screen.findByRole("group", { name: "CHECK 1089 *8368" });
     await user.upload(within(card).getByTestId("check-file-input"), new File([new Uint8Array([1])], "check.jpg", { type: "image/jpeg" }));
+    return card;
+  };
+
+  it("the factory answers and the phone refuses to keep the read", async () => {
+    vi.spyOn(CheckImageRepository.prototype, "setRead").mockRejectedValueOnce(new Dexie.QuotaExceededError("QuotaExceededError"));
+    const card = await giveImage(async () => ({ payTo: "Corner Diner", memo: "", category: "Groceries", confidence: "high", why: "A diner." }));
+
+    expect(await within(card).findByText(NOT_SAVED)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/factory|QuotaExceeded/);
+    expect(await new CheckImageRepository().get("ck1")).toBeDefined();
+    expect(console.error).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the fetch never reached it", new TypeError("Failed to fetch")],
+    ["the ask ended in a database error", new Dexie.DatabaseClosedError(DB_TEXT)],
+  ])("a factory that does not answer still reads as today: %s", async (_name, failure) => {
+    const card = await giveImage(async () => {
+      throw failure;
+    });
     expect(await within(card).findByText("The image is kept, but it could not be read: The factory did not answer.")).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("Database");
+  });
+});
+
+describe("Clean up: a phone refuses before YNAB is asked (mw-mr4xgrw.263)", () => {
+  const closed = () => new Dexie.DatabaseClosedError(DB_TEXT);
+  const unreached = () => {
+    const real = ynab.fetch;
+    ynab.fetch = async (input, init) => {
+      if (init?.method === "PATCH") throw new TypeError("Failed to fetch");
+      return real(input, init);
+    };
+  };
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function askToPutBack(user: ReturnType<typeof userEvent.setup>) {
+    await db.ynabPayeeRules.put({ key: "chewy", budgetId: "b1", payee: "Chewy", categoryId: "c2", createdAt: 1, approved: 1, alwaysRestores: [{ id: "tj1", categoryId: null }] });
+    renderPage();
+    await screen.findByRole("group", { name: "Trader Joe's" });
+    return removeAsked(user);
+  }
+
+  it("Remove: the rule's approvals cannot be read", async () => {
+    const user = userEvent.setup();
+    const yes = await askToPutBack(user);
+    vi.spyOn(RuleApprovalRepository.prototype, "recent").mockRejectedValueOnce(closed());
+    await user.click(yes);
+    await says(`Could not put them back: ${PHONE}`);
+    expect(patches()).toHaveLength(0);
+  });
+
+  it("Remove: the connection cannot be read", async () => {
+    const user = userEvent.setup();
+    const yes = await askToPutBack(user);
+    vi.spyOn(YnabRepository.prototype, "getConnection").mockRejectedValueOnce(closed());
+    await user.click(yes);
+    await says(`Could not put them back: ${PHONE}`);
+    expect(patches()).toHaveLength(0);
+  });
+
+  it("Remove: a YNAB that did not answer reads as today", async () => {
+    const user = userEvent.setup();
+    unreached();
+    await user.click(await askToPutBack(user));
+    await says("Could not put them back: Could not reach YNAB. Check the connection and try again.");
+  });
+
+  it("Merge: the connection cannot be read", async () => {
+    twice();
+    const user = userEvent.setup();
+    renderPage();
+    const all = await screen.findByRole("button", { name: "Merge all 2" });
+    vi.spyOn(YnabRepository.prototype, "getConnection").mockRejectedValueOnce(closed());
+    await user.click(all);
+    await says(`Could not merge these: ${PHONE}`);
+    expect(patches()).toHaveLength(0);
+  });
+
+  it("Merge: a YNAB that did not answer reads as today", async () => {
+    twice();
+    const user = userEvent.setup();
+    unreached();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Merge all 2" }));
+    await says("Could not merge these: Could not reach YNAB. Check the connection and try again.");
+  });
+});
+
+describe("Clean up: after a put back YNAB took, a rule with no kept restores or with some (mw-mr4xgrw.263)", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["a rule with kept restores", true, "They were put back, but the rule was not removed. Tap Remove, then Just remove."],
+    ["a rule with no kept restores", false, "They were put back, but the rule was not removed. Tap Remove again."],
+  ])("%s: the words name only a button the next tap shows", async (_name, kept, words) => {
+    await db.ynabPayeeRules.put({
+      key: "chewy",
+      budgetId: "b1",
+      payee: "Chewy",
+      categoryId: "c2",
+      createdAt: 1,
+      approved: 1,
+      ...(kept ? { alwaysRestores: [{ id: "tj1", categoryId: null }] } : {}),
+    });
+    if (!kept) {
+      await new RuleApprovalRepository().put([
+        { id: "tj1", budgetId: "b1", ruleKey: "chewy", payee: "Chewy", amount: -1_000, date: "2026-11-21", categoryId: "c2", previousCategoryId: null, approvedAt: Date.now(), undone: false },
+      ]);
+    }
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByRole("group", { name: "Trader Joe's" });
+    const yes = await removeAsked(user);
+    vi.spyOn(PayeeRuleRepository.prototype, "remove").mockRejectedValueOnce(new Dexie.DatabaseClosedError(DB_TEXT));
+    await user.click(yes);
+
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(words));
+    expect(patches()).toHaveLength(1);
+
+    await user.click(within(screen.getByRole("list", { name: "Payee rules" })).getByRole("button", { name: "Remove" }));
+    if (kept) await user.click(await screen.findByRole("button", { name: "Just remove" }));
+    expect(await screen.findByText("No payee rules yet.")).toBeInTheDocument();
+    expect(patches()).toHaveLength(1);
   });
 });
 
