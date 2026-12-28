@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.228
+_2026-12-28_
+- Fixed: When the connection drops half way through an answer from YNAB, the app now says the answer did not arrive whole instead of saying it cannot read it.
+
 ## 0.1.227
 _2026-12-28_
 - Fixed: A backup or import file with a broken entry is now refused, with nothing changed, instead of being saved and breaking a screen.
