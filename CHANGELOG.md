@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.227
+_2026-12-28_
+- Fixed: A backup or import file with a broken entry is now refused, with nothing changed, instead of being saved and breaking a screen.
+
 ## 0.1.226
 _2026-12-28_
 - Fixed: when YNAB has taken a payee rule change and your phone then cannot save, the app now says so instead of saying it failed.
