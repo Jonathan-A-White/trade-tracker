@@ -1,17 +1,20 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Dexie from "dexie";
 import { FactoryProvider } from "@/contexts/factory-context";
+import { ToastProvider } from "@/contexts/toast-context";
 import { db } from "@/db/database";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import type { PasskeyPort } from "@/services/passkey";
 import { setYnabOn } from "@/settings/connections";
+import { Leaving, holdToRefuse, leaveThenRefuse, tryAgain } from "@/test/leaving";
 import { SortProvider, type SortSeams } from "@/sort/sort-context";
 import type { SortChargeAsk } from "@/sort/suggest";
 import { BudgetIdeas } from "./BudgetIdeas";
-import { CHARGES_KEY, monthsBefore, readKinds, type IdeaCharge } from "./budget-ideas";
-import { YnabRefusedError } from "./api";
-import { groupOf } from "./fake-ynab";
+import { CHARGES_KEY, isDismissed, monthsBefore, readDismissed, readKinds, type IdeaCharge } from "./budget-ideas";
+import { YnabRefusedError, createYnabClient } from "./api";
+import { fakeYnab, groupOf } from "./fake-ynab";
+import type { IdeaReplyAsk } from "./budget-idea-reply";
 import { day } from "./tally";
 
 const noWebAuthn: PasskeyPort = {
@@ -36,11 +39,15 @@ async function draw(seams: SortSeams = { suggest: null }) {
   await new YnabRepository().applyCategories([groupOf("g1", "Everyday", [["f1", "Stuff I Forgot to Budget For"]])], 1);
   await setYnabOn(true);
   render(
-    <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "x" })} passkeyPort={noWebAuthn}>
-      <SortProvider writer={null} refreshBalances={async () => {}} pollMs={60_000} {...seams}>
-        <BudgetIdeas />
-      </SortProvider>
-    </FactoryProvider>,
+    <ToastProvider>
+      <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "x" })} passkeyPort={noWebAuthn}>
+        <SortProvider writer={null} refreshBalances={async () => {}} pollMs={60_000} {...seams}>
+          <Leaving>
+            <BudgetIdeas />
+          </Leaving>
+        </SortProvider>
+      </FactoryProvider>
+    </ToastProvider>,
   );
 }
 
@@ -169,5 +176,143 @@ describe("Budget ideas: Add with a database failure in plain words (mw-mr4xgrw.2
     expect(await screen.findByRole("alert")).toHaveTextContent(words);
     expect(document.body).not.toHaveTextContent("Database");
     expect(console.error).toHaveBeenCalled();
+  });
+});
+
+/** A YNAB with the one group the ideas go in, and the client that talks to it. */
+function ynabWithGroup() {
+  const ynab = fakeYnab("tok", [{ id: "b1", name: "Our Budget", categoryGroups: [groupOf("g1", "Everyday", [["f1", "Stuff I Forgot to Budget For"]])], accounts: [], payees: [] }]);
+  const client = createYnabClient("tok", ynab.fetch);
+  const posts = () => ynab.requests.filter((r) => r.method === "POST");
+  const made = () => ynab.budgets[0]!.categoryGroups[0]!.categories.filter((c) => c.name === "Yearly extras");
+  return { ynab, client, posts, made };
+}
+
+/** The idea 'Yearly extras' drawn over that YNAB, and its card. */
+async function drawIdea(seams: SortSeams) {
+  keepCharges(["Aa", "Bb", "Cc", "Dd"]);
+  await draw({ suggest: null, ...seams });
+  return screen.findByRole("listitem", { name: "Yearly extras" });
+}
+
+const NOT_ADDED = "The budget idea Yearly extras was not added to YNAB.";
+const NOT_ANSWERED = "Your reply about the budget idea Yearly extras got no answer.";
+
+describe("Budget ideas: an idea fails after leaving (mw-mr4xgrw.226)", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("Add: the notice names the idea, Try again makes the category, the notice goes", async () => {
+    const { client, made } = ynabWithGroup();
+    const user = userEvent.setup();
+    const idea = await drawIdea({ ynabClient: async () => client });
+    const write = holdToRefuse(client, "createCategory");
+    await user.click(within(idea).getByRole("button", { name: "Add" }));
+    await leaveThenRefuse(user, write, NOT_ADDED);
+    expect(made()).toHaveLength(0);
+
+    await tryAgain(user, NOT_ADDED);
+    expect(made()).toHaveLength(1);
+    expect(isDismissed(readDismissed(), "yearly:catch-all")).toBe(true);
+  });
+
+  it("reply: the notice names the idea, Try again sends the same words, the notice goes", async () => {
+    let no: (err: Error) => void = () => {};
+    const replyIdea = vi
+      .fn<IdeaReplyAsk>()
+      .mockImplementationOnce(() => new Promise((_, reject) => (no = reject)))
+      .mockResolvedValue({ outcome: "retire", say: "Gone." });
+    const user = userEvent.setup();
+    const idea = await drawIdea({ replyIdea });
+    await user.click(within(idea).getByRole("button", { name: "Reply" }));
+    await user.type(within(idea).getByLabelText("Your reply to Yearly extras"), "These are gifts");
+    await user.click(within(idea).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(replyIdea).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "leave" }));
+    await act(async () => no(new Error("no answer")));
+    expect(await screen.findByText(NOT_ANSWERED)).toBeInTheDocument();
+
+    await tryAgain(user, NOT_ANSWERED);
+    expect(replyIdea).toHaveBeenCalledTimes(2);
+    expect(replyIdea.mock.calls[1]![0]).toEqual(replyIdea.mock.calls[0]![0]);
+    expect(isDismissed(readDismissed(), "yearly:catch-all")).toBe(true);
+  });
+
+  it("while he is on the page a refused Add reads as before and no notice shows", async () => {
+    const { client } = ynabWithGroup();
+    holdToRefuse(client, "createCategory").spy.mockReset().mockRejectedValue(new Error("YNAB is down."));
+    const idea = await drawIdea({ ynabClient: async () => client });
+    await userEvent.setup().click(within(idea).getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not add it in YNAB (YNAB is down.).");
+    expect(screen.queryByText(NOT_ADDED)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it("while he is on the page a refused reply reads as before and no notice shows", async () => {
+    const idea = await drawIdea({ replyIdea: async () => Promise.reject(new Error("no answer")) });
+    const user = userEvent.setup();
+    await user.click(within(idea).getByRole("button", { name: "Reply" }));
+    await user.type(within(idea).getByLabelText("Your reply to Yearly extras"), "No");
+    await user.click(within(idea).getByRole("button", { name: "Send" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("No answer yet; try again");
+    expect(screen.queryByText(NOT_ANSWERED)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Budget ideas: an idea already made is not made twice (mw-mr4xgrw.226)", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** createCategory makes the category in YNAB, and its answer is lost: `lose` says when. */
+  function loseTheAnswer(client: ReturnType<typeof createYnabClient>) {
+    const real = client.createCategory.bind(client);
+    let lose: () => void = () => {};
+    const spy = vi.spyOn(client, "createCategory").mockImplementationOnce(async (...args) => {
+      await real(...args);
+      return new Promise((_, reject) => (lose = () => reject(new Error("The network was lost."))));
+    });
+    return { spy, lose: () => lose() };
+  }
+
+  it("Try again finds it by name in the group, creates nothing and ends as added", async () => {
+    const { client, posts, made } = ynabWithGroup();
+    const user = userEvent.setup();
+    const idea = await drawIdea({ ynabClient: async () => client });
+    const write = loseTheAnswer(client);
+    await user.click(within(idea).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(made()).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "leave" }));
+    await act(async () => write.lose());
+    expect(await screen.findByText(NOT_ADDED)).toBeInTheDocument();
+
+    await tryAgain(user, NOT_ADDED);
+    expect(posts()).toHaveLength(1);
+    expect(made()).toHaveLength(1);
+    expect(isDismissed(readDismissed(), "yearly:catch-all")).toBe(true);
+  });
+
+  it("Add tapped again on the page finds it too, and says it was added", async () => {
+    const { client, posts, made } = ynabWithGroup();
+    const user = userEvent.setup();
+    const idea = await drawIdea({ ynabClient: async () => client });
+    const write = loseTheAnswer(client);
+    await user.click(within(idea).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(made()).toHaveLength(1));
+    await act(async () => write.lose());
+    await screen.findByRole("alert");
+
+    await user.click(within(idea).getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Added Yearly extras to YNAB in the group Everyday");
+    expect(posts()).toHaveLength(1);
+    expect(made()).toHaveLength(1);
   });
 });
