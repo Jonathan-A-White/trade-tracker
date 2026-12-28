@@ -11,20 +11,34 @@ export function runningVersion(buildString: string = __APP_VERSION__): string {
   return /^v(\d+(?:\.\d+)*)/.exec(buildString)?.[1] ?? "";
 }
 
+/** The longest the changelog read may take, its headers and its body together: the door's limit. */
+const CHANGELOG_TIMEOUT_MS = 30_000;
+
 /**
  * Reads changelog.md fresh from the server (never the HTTP cache or the worker's). null when it cannot be told apart from a
- * changelog: a failed fetch, or an answer with no "## <version>" heading (a host that serves index.html for a missing file).
+ * changelog: an answer that is not ok, or one with no "## <version>" heading (a host that serves index.html for a missing file).
+ * A failed fetch rejects, and so does one past CHANGELOG_TIMEOUT_MS, whose request is aborted.
  */
 export function readServedChangelog(
   fetcher: typeof fetch = (input, init) => fetch(input, init),
   url: string = `${import.meta.env.BASE_URL}changelog.md`,
 ): ReadChangelog {
   return async (): Promise<readonly ChangelogEntry[] | null> => {
-    const response = await fetcher(url, { cache: "no-store" });
-    if (!response.ok) return null;
-    const text = await response.text();
-    if (!/^## \d/m.test(text)) return null;
-    return changelogEntries(text);
+    // pwa-kit stops waiting for a read by itself, but only an abort ends the request.
+    const request = new AbortController();
+    const clock = setTimeout(() => request.abort(), CHANGELOG_TIMEOUT_MS);
+    try {
+      const response = await fetcher(url, { cache: "no-store", signal: request.signal });
+      if (!response.ok) {
+        request.abort();
+        return null;
+      }
+      const text = await response.text();
+      if (!/^## \d/m.test(text)) return null;
+      return changelogEntries(text);
+    } finally {
+      clearTimeout(clock);
+    }
   };
 }
 
