@@ -300,6 +300,26 @@ describe("a number barcode that lost its leading zero, in an items or trips file
 
     expect((await db.items.get("file"))?.barcode).toBe("041570052129");
   });
+
+  it("leaves out the item the phone has stored without its zero", async () => {
+    await db.items.add(item("phone", "Oat Milk", "41570052129"));
+
+    const result = await importItemsData(JSON.stringify({ type: "items", items: [numbered] }));
+
+    expect(result.leftOut).toEqual([{ name: "Milk", holderName: "Oat Milk" }]);
+    expect((await db.items.toArray()).map((i) => [i.id, i.barcode])).toEqual([["phone", "41570052129"]]);
+  });
+
+  it("puts a trips file's line on the item stored without its zero", async () => {
+    await noTables();
+    await db.items.add(item("phone", "Oat Milk", "41570052129"));
+    const file = { ...goodFile(), type: "trips", items: [{ ...numbered, id: "a" }] };
+
+    await importTripsData(JSON.stringify(file));
+
+    expect((await db.items.toArray()).map((i) => [i.id, i.barcode])).toEqual([["phone", "41570052129"]]);
+    expect((await db.tripItems.toArray()).map((l) => l.itemId)).toEqual(["phone"]);
+  });
 });
 
 type List = "stores" | "items" | "trips" | "tripItems" | "priceHistory";

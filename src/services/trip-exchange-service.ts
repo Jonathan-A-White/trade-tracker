@@ -61,6 +61,8 @@ interface TripImportStore {
 interface TripImportItem {
   name: string;
   barcode?: string | null;
+  /** Not a field of the file: see zerolessBarcode. */
+  zerolessBarcode?: string;
   currentPrice: number;
   unitType: UnitType;
   category?: string;
@@ -269,6 +271,14 @@ export function barcodeText(value: unknown): string | undefined {
   return Number(upcA[11]) === gtinCheckDigit(upcA.slice(0, 11)) ? upcA : text;
 }
 
+/**
+ * A number barcode's bare digits, when barcodeText gives it zeros back: an item an earlier import saved
+ * from that number is stored so, and is looked for when none holds the full code.
+ */
+export function zerolessBarcode(value: unknown): string | undefined {
+  return typeof value === "number" && barcodeText(value) !== String(value) ? String(value) : undefined;
+}
+
 /** An entry of a list must be an object to have fields to check. */
 export function isEntry(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -424,7 +434,12 @@ function readTripImport(jsonString: string): TripImportData {
       actualTotal: data.trip.actualTotal ?? undefined,
       budget: data.trip.budget ?? undefined,
     },
-    items: data.items.map((item) => ({ ...item, barcode: barcodeText(item.barcode), category: asText(item.category) })),
+    items: data.items.map((item) => ({
+      ...item,
+      barcode: barcodeText(item.barcode),
+      zerolessBarcode: zerolessBarcode(item.barcode),
+      category: asText(item.category),
+    })),
     tripItems: data.tripItems.map((line) => ({
       ...line,
       weightLbs: line.weightLbs ?? undefined,
@@ -526,7 +541,8 @@ interface ResolvedImportItem {
 /**
  * Resolves an imported line to an item id, matching an existing item where
  * possible and creating one otherwise. Resolution order:
- *   1. Exact barcode match (when the import carries a real barcode).
+ *   1. Exact barcode match (when the import carries a real barcode), else one on a number's
+ *      zerolessBarcode; the matched item keeps the barcode it has.
  *   2. Fuzzy description + price match — reuses the existing item and, when the
  *      import supplies a real barcode the match is missing, adopts that barcode.
  *   3. Otherwise create a new item, generating a placeholder barcode if none
@@ -552,10 +568,10 @@ async function resolveImportItem(
 
   // 1. Match by exact barcode.
   if (importBarcode) {
-    const existingByBarcode = await db.items
-      .where("barcode")
-      .equals(importBarcode)
-      .first();
+    const holding = (barcode: string) => db.items.where("barcode").equals(barcode).first();
+    const existingByBarcode =
+      (await holding(importBarcode)) ??
+      (importItem.zerolessBarcode ? await holding(importItem.zerolessBarcode) : undefined);
     if (existingByBarcode) {
       await db.items.update(existingByBarcode.id, await priceIfCurrent(existingByBarcode.id));
       return {

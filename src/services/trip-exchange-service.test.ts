@@ -898,6 +898,60 @@ describe("a number barcode that lost its leading zero", () => {
   });
 });
 
+describe("an item stored without its zero by an earlier import", () => {
+  // the name is not the file's "Oat Milk", so only the barcode can match
+  const zeroless = () => makeItem({ name: "Almond drink", barcode: "41570052129" });
+  const numbered = () => oneLineFile({ item: { barcode: 41570052129 } });
+  const itemRows = async () => (await db.items.toArray()).map((i) => [i.id, i.barcode]);
+  const lineItemIds = async () => (await db.tripItems.toArray()).map((l) => l.itemId);
+
+  async function emptyTrip() {
+    const store = makeStore();
+    const trip = makeTrip(store.id);
+    await db.stores.add(store);
+    await db.trips.add(trip);
+    return trip.id;
+  }
+
+  it("is matched by the number in an import, and keeps its barcode", async () => {
+    const item = zeroless();
+    await db.items.add(item);
+
+    const result = await importTripFromAI(numbered());
+
+    expect([result.itemsMatched, result.itemsCreated]).toEqual([1, 0]);
+    expect(await itemRows()).toEqual([[item.id, "41570052129"]]);
+    expect(await lineItemIds()).toEqual([item.id]);
+  });
+
+  it("is matched by the number in a reimport, and keeps its barcode", async () => {
+    const item = zeroless();
+    await db.items.add(item);
+    const tripId = await emptyTrip();
+
+    const result = await reimportTripFromAI(tripId, numbered());
+
+    expect([result.itemsMatched, result.itemsCreated]).toEqual([1, 0]);
+    expect(await itemRows()).toEqual([[item.id, "41570052129"]]);
+    expect(await lineItemIds()).toEqual([item.id]);
+  });
+
+  it.each(["import", "reimport"])(
+    "stored without its zero beside the full code: the full code's item is matched in an %s",
+    async (how) => {
+      const short = zeroless();
+      const full = makeItem({ name: "Almond drink, new", barcode: "041570052129" });
+      await db.items.bulkAdd([short, full]);
+
+      const result =
+        how === "import" ? await importTripFromAI(numbered()) : await reimportTripFromAI(await emptyTrip(), numbered());
+
+      expect([result.itemsMatched, result.itemsCreated]).toEqual([1, 0]);
+      expect(await lineItemIds()).toEqual([full.id]);
+    },
+  );
+});
+
 describe("an unreadable date in a trip file", () => {
   const fileWith = (trip: object) =>
     JSON.stringify({
