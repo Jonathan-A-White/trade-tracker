@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.225
+_2026-12-28_
+- Fixed: If a change under Settings fails after you have moved to another screen, or a price list will not load, the app now tells you.
+
 ## 0.1.224
 _2026-12-28_
 - Fixed: A trip file from AI with a broken entry now says which one, and a barcode that lost its leading zero finds your item again.
