@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.235
+_2026-12-28_
+- Fixed: Settings now has a Stores row, so you can correct a shop's name or delete it.
+
 ## 0.1.234
 _2026-12-28_
 - Fixed: Restoring a backup and importing items now say exactly what they replace and what they leave out.
