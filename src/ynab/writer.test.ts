@@ -562,6 +562,35 @@ describe("the YNAB writer: a create whose answer is lost", () => {
     expect(lastStatus()?.state).toBe("sent");
   });
 
+  it("is not created twice when YNAB took it and the answer's body was cut off (mw-koe9mt7)", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    await setup();
+    let cutOff = false;
+    const cutting = createYnabClient("good", async (input, init) => {
+      const answer = await ynab.fetch(input, init);
+      if (cutOff || init?.method !== "POST") return answer;
+      cutOff = true;
+      return new Response(new ReadableStream({ start: (body) => body.error(new TypeError("terminated")) }), { status: answer.status });
+    });
+    stop();
+    writer = createYnabWriter({ getClient: async () => cutting, page, onStatus: (s) => statuses.push(s) });
+    stop = writer.start();
+
+    const localId = await writer.create(entry);
+    await writer.settled();
+    expect(ynab.transactions).toHaveLength(1);
+    expect(lastStatus()?.state).toBe("waiting");
+    expect(lastStatus()?.line).toMatch(/^Will try again: YNAB’s answer did not arrive whole/);
+
+    await vi.advanceTimersByTimeAsync(2_000);
+    await writer.settled();
+
+    expect(ynab.transactions).toHaveLength(1);
+    expect(posts()).toHaveLength(1);
+    expect(await new YnabOutboxRepository().ynabIdOf(localId)).toBe(ynab.transactions[0]!.id);
+    expect(lastStatus()?.state).toBe("sent");
+  });
+
   it("is found after a page closed in the middle of the send, too", async () => {
     await setup();
     const repo = new YnabOutboxRepository();

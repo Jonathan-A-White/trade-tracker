@@ -126,6 +126,38 @@ describe("the YNAB client's transaction writes", () => {
     await expect(client.createTransaction("b1", wire)).rejects.toThrow("Could not reach YNAB");
   });
 
+  /** A 200 whose body begins and then stops: at once with `cut`, else only when the request is aborted, as a browser's does. */
+  const halfAnswered =
+    (cut?: Error): typeof fetch =>
+    async (_input, init) =>
+      new Response(
+        new ReadableStream({
+          start(body) {
+            body.enqueue(new TextEncoder().encode('{"data":{'));
+            if (cut) body.error(cut);
+            else init?.signal?.addEventListener("abort", () => body.error(new DOMException("aborted", "AbortError")));
+          },
+        }),
+        { status: 200 },
+      );
+  const NOT_WHOLE = "YNAB’s answer did not arrive whole. Check the connection and try again.";
+
+  it.each([
+    ["stalls past the time limit", halfAnswered()],
+    ["is cut off by a dropped connection", halfAnswered(new TypeError("terminated"))],
+  ])("says the answer did not arrive whole when its body %s", async (_how, fetchImpl) => {
+    const client = createYnabClient("good", fetchImpl, { timeoutMs: 20 });
+    const failed = await client.createTransaction("b1", wire).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(YnabError);
+    expect((failed as YnabError).message).toBe(NOT_WHOLE);
+    expect((failed as YnabError).status).toBeUndefined();
+  });
+
+  it("says it cannot read an answer that is not JSON", async () => {
+    const client = createYnabClient("good", async () => new Response("<html>Sign in to this Wi-Fi</html>", { status: 200 }));
+    await expect(client.budgets()).rejects.toThrow("YNAB answered something this app cannot read.");
+  });
+
   it("stops a call when the caller's signal aborts", async () => {
     const hangs: typeof fetch = (_input, init) =>
       new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));

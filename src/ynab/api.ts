@@ -131,8 +131,11 @@ export function createYnabClient(
       let parsed: unknown;
       try {
         parsed = await response.json();
-      } catch {
-        throw new YnabError("YNAB answered something this app cannot read.");
+      } catch (err) {
+        if (err instanceof SyntaxError) throw new YnabError("YNAB answered something this app cannot read.");
+        // The time limit, the caller's abort or a dropped connection cut the body off. YNAB was reached and a write may be done,
+        // so this is no 'could not reach'; with no status the outbox tries again and looks for its marker first.
+        throw new YnabError("YNAB’s answer did not arrive whole. Check the connection and try again.");
       }
       const data = (parsed as { data?: unknown } | null)?.data;
       if (typeof data !== "object" || data === null) throw new YnabError("YNAB answered something this app cannot read.");
