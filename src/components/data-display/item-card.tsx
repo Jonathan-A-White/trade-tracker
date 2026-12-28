@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { isPrice } from "@/db/repositories/price-history-repository";
 import { shownBarcode } from "@/services/trip-exchange-service";
 
 interface Item {
@@ -24,8 +25,14 @@ export function ItemCard({ item, onPress, trailing }: ItemCardProps) {
       </div>
       <div className="flex items-center gap-3 ml-3">
         <span className="inline-flex items-center rounded-full bg-green-100 dark:bg-green-900 px-2.5 py-0.5 text-sm font-medium text-green-800 dark:text-green-200">
-          ${item.currentPrice.toFixed(2)}
-          <span className="text-xs text-green-600 dark:text-green-400 ml-1">/{item.unitType}</span>
+          {isPrice(item.currentPrice) ? (
+            <>
+              ${item.currentPrice.toFixed(2)}
+              <span className="text-xs text-green-600 dark:text-green-400 ml-1">/{item.unitType}</span>
+            </>
+          ) : (
+            "Not priced yet"
+          )}
         </span>
         {trailing && <div>{trailing}</div>}
       </div>

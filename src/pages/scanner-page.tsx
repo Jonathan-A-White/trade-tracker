@@ -4,6 +4,7 @@ import { useAlive } from "pwa-kit/alive";
 import { db } from "@/db/database";
 import type { Item } from "@/contracts/types";
 import { TripItemRepository } from "@/db/repositories/trip-item-repository";
+import { isPrice } from "@/db/repositories/price-history-repository";
 import { ScannerViewfinder } from "@/components/scanner/scanner-viewfinder";
 import { formatCurrency } from "@/core/pricing";
 
@@ -106,14 +107,18 @@ export default function ScannerPage() {
                 </p>
               </div>
               <p className="text-xl font-bold text-green-600">
-                {formatCurrency(foundItem.currentPrice)}
+                {isPrice(foundItem.currentPrice)
+                  ? formatCurrency(foundItem.currentPrice)
+                  : "Not priced yet"}
               </p>
             </div>
 
-            <div className="text-xs text-gray-500 dark:text-gray-400">
-              Last price: {formatCurrency(foundItem.currentPrice)} /{" "}
-              {foundItem.unitType === "per_lb" ? "lb" : "each"}
-            </div>
+            {isPrice(foundItem.currentPrice) && (
+              <div className="text-xs text-gray-500 dark:text-gray-400">
+                Last price: {formatCurrency(foundItem.currentPrice)} /{" "}
+                {foundItem.unitType === "per_lb" ? "lb" : "each"}
+              </div>
+            )}
 
             {foundItem.unitType === "per_lb" ? (
               <div>

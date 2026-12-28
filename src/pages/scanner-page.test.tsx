@@ -87,6 +87,17 @@ describe("ScannerPage", () => {
     expect(screen.getByRole("button", { name: "Add to Trip" })).toBeInTheDocument();
   });
 
+  it("says 'Not priced yet' for a known item whose stored price is 0", async () => {
+    await db.items.where("barcode").equals("111").modify({ currentPrice: 0 });
+    const user = userEvent.setup();
+    renderScanner();
+    await user.click(screen.getByText("read known"));
+
+    expect(await screen.findByText("Not priced yet")).toBeInTheDocument();
+    expect(screen.queryByText(/\$0\.00/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Last price/)).not.toBeInTheDocument();
+  });
+
   it("opens the same item for a DataBar scan of PLU 4959 as a typed 4959 does", async () => {
     const user = userEvent.setup();
     renderScanner();
