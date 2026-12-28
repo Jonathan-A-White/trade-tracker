@@ -4,6 +4,7 @@ import { link } from "pwa-kit/settings";
 import { useAlive } from "pwa-kit/alive";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useFactory } from "@/factory";
+import { useSayIfLeft } from "@/hooks/use-save";
 import { useSaveOnLeaving } from "@/hooks/use-save-on-leaving";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { browserStorage } from "@/services/factory-service";
@@ -14,7 +15,7 @@ import { readIdeaSettings, writeIdeaSettings } from "@/ynab/budget-ideas";
 import { readReasons, removeReason } from "@/ynab/budget-idea-reply";
 import { readShortMode, writeShortMode, type ShortMode } from "@/ynab/payee-rules";
 import { disconnectYnab } from "@/ynab/disconnect";
-import { openToken, sealToken } from "@/ynab/token";
+import { forgetToken, openToken, sealToken } from "@/ynab/token";
 import type { YnabBudgetSummary } from "@/ynab/types";
 import { SettingRow } from "../setting-row";
 import { setYnabOn, useYnabOn } from "../connections";
@@ -35,6 +36,7 @@ function messageOf(err: unknown): string {
 export function YnabSection() {
   const { door, getKey } = useFactory();
   const alive = useAlive();
+  const sayIfLeft = useSayIfLeft();
   const on = useYnabOn();
   // undefined while read, null with no connection
   const connection = useLiveQuery(async () => (await repo.getConnection()) ?? null, []);
@@ -80,10 +82,12 @@ export function YnabSection() {
     setError(null);
     if (connected) {
       setBusy(true);
+      const turnOff = () => disconnectYnab(browserStorage());
       try {
-        await disconnectYnab(browserStorage());
+        await turnOff();
       } catch (err) {
-        if (alive()) setError(messageOf(err));
+        console.error(err);
+        if (!sayIfLeft(err, "YNAB was not turned off.", turnOff)) setError(messageOf(err));
       } finally {
         if (alive()) setBusy(false);
       }
@@ -111,22 +115,34 @@ export function YnabSection() {
   }
 
   async function handleChoose(budget: YnabBudgetSummary) {
-    const key = getKey();
-    if (!key) {
+    if (!getKey()) {
       setError("Unlock the key under Factory first.");
       return;
     }
     setBusy(true);
     setError(null);
-    try {
-      const pat = token.trim();
+    // the typed token is held here, in memory only, for as long as the notice may run the choice again
+    const pat = token.trim();
+    const connect = async () => {
+      const key = getKey();
+      if (!key) throw new Error("Unlock the key under Factory first.");
+      // all or nothing: a refusal here has kept nothing, so a connection made since (before a Try again) is left as it is
       await connectBudget(createYnabClient(pat), budget);
-      await sealToken(browserStorage(), key, pat);
-      await setYnabOn(true);
+      try {
+        await sealToken(browserStorage(), key, pat);
+        await setYnabOn(true);
+      } catch (err) {
+        // the half-made copy goes, the sealed token with it; a refusal of that must not hide the first one
+        await Promise.all([repo.clearAll(), forgetToken(browserStorage())]).catch((again) => console.error(again));
+        throw err;
+      }
+    };
+    try {
+      await connect();
       if (alive()) reset();
     } catch (err) {
-      await repo.clearAll();
-      if (!alive()) return;
+      console.error(err);
+      if (sayIfLeft(err, `YNAB was not connected to ${budget.name}.`, connect)) return;
       if (err instanceof YnabRefusedError) reset();
       setError(messageOf(err));
     } finally {
@@ -135,18 +151,23 @@ export function YnabSection() {
   }
 
   async function handleRefresh() {
-    const key = getKey();
-    if (!key) return;
+    if (!getKey()) return;
     setBusy(true);
     setError(null);
-    try {
+    const refresh = async () => {
+      const key = getKey();
+      if (!key) throw new Error("Unlock the key under Factory first.");
       const pat = await openToken(browserStorage(), key);
       if (pat === null) throw new Error("The token could not be opened. Turn YNAB off and on again to enter it.");
       await refreshCache(createYnabClient(pat));
       // the transactions kept for the Sort sheet (its history and the transfers YNAB holds) are read again at the next sheet
       staleTally();
+    };
+    try {
+      await refresh();
     } catch (err) {
-      if (alive()) setError(messageOf(err));
+      console.error(err);
+      if (!sayIfLeft(err, "YNAB was not refreshed.", refresh)) setError(messageOf(err));
     } finally {
       if (alive()) setBusy(false);
     }

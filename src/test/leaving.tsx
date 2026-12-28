@@ -6,7 +6,8 @@ import type { UserEvent } from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { ToastProvider } from "@/contexts/toast-context";
 
-function Leaving({ children }: { children: ReactNode }) {
+/** A button that takes its children off the screen; for a test whose providers must stay, as the app's do. */
+export function Leaving({ children }: { children: ReactNode }) {
   const [here, setHere] = useState(true);
   return (
     <>

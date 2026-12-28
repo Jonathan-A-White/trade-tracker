@@ -31,9 +31,13 @@ async function clearAllData(): Promise<void> {
     },
   );
   forgetDeviceData();
-  // YNAB goes Off with its sealed token and cached lists, so nothing of it outlives the data
-  await disconnectYnab(browserStorage());
-  announceDataCleared();
+  try {
+    // YNAB goes Off with its sealed token and cached lists, so nothing of it outlives the data
+    await disconnectYnab(browserStorage());
+  } finally {
+    // the data is gone whatever YNAB's disconnect did, so the other sections read again
+    announceDataCleared();
+  }
 }
 
 export function DangerZoneSection() {

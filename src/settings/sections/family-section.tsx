@@ -5,6 +5,8 @@ import { useAlive } from "pwa-kit/alive";
 import { useLiveQuery } from "dexie-react-hooks";
 import { MicRow } from "@/components/forms/mic-row";
 import { useFactory } from "@/factory";
+import { SaveError } from "@/components/feedback/save-error";
+import { REMOVE_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
 import { FamilyRepository } from "@/db/repositories/family-repository";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { ALERT_POLL_MS, makeAlertsClient } from "@/family/alerts-client";
@@ -137,22 +139,31 @@ function Cards() {
   const [owner, setOwner] = useState("");
   const [accountId, setAccountId] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const sayIfLeft = useSayIfLeft();
+  const { save: tryRemove, error: removeError } = useSave();
   const ownerId = useId();
 
   const offered = ynabOn && accounts && accounts.length > 0 ? accounts : null;
   const accountName = new Map((accounts ?? []).map((a) => [a.id, a.name]));
 
+  function removeCard(card: { id: string; lastFour: string }) {
+    return tryRemove(() => family.removeCard(card.id), { failed: REMOVE_FAILED, left: `Card ${card.lastFour} was not removed.` });
+  }
+
   async function handleAdd() {
     setError(null);
+    const input = { lastFour, owner, accountId: accountId || undefined };
+    const add = () => family.addCard(input);
     try {
-      await family.addCard({ lastFour, owner, accountId: accountId || undefined });
+      await add();
       if (alive()) {
         setLastFour("");
         setOwner("");
         setAccountId("");
       }
     } catch (err) {
-      if (alive()) setError(messageOf(err));
+      console.error(err);
+      if (!sayIfLeft(err, "The card was not added.", add)) setError(messageOf(err));
     }
   }
 
@@ -171,13 +182,14 @@ function Cards() {
                   <span className="block text-xs text-gray-500 dark:text-gray-400">{accountName.get(card.accountId)}</span>
                 )}
               </div>
-              <button type="button" aria-label={`Remove card ${card.lastFour}`} onClick={() => family.removeCard(card.id)} className={SMALL_BUTTON_CLASS}>
+              <button type="button" aria-label={`Remove card ${card.lastFour}`} onClick={() => void removeCard(card)} className={SMALL_BUTTON_CLASS}>
                 Remove
               </button>
             </li>
           ))}
         </ul>
       )}
+      <SaveError error={removeError} />
       <div className="grid grid-cols-[5rem_1fr] gap-2">
         <label className="block space-y-1">
           <span className="text-xs text-gray-600 dark:text-gray-400">Last four</span>
@@ -259,6 +271,8 @@ export function FamilySection() {
   const [error, setError] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
   const cursor = useRef(0);
+  const sayIfLeft = useSayIfLeft();
+  const { save: trySwitchOff, error: offError, clearError: clearOffError } = useSave();
 
   const licensed = door === "licensed";
 
@@ -316,10 +330,14 @@ export function FamilySection() {
   async function handleSwitch() {
     setError(null);
     setHint(null);
+    clearOffError();
     if (on) {
-      setAddress(null);
-      setSeen(null);
-      await setFamilyOn(false);
+      const off = await trySwitchOff(() => setFamilyOn(false), { failed: "Family was not turned off. Please try again.", left: "Family was not turned off." });
+      // kept while he stays On: a refused switch off leaves the address and the confirmation as they were
+      if (off && alive()) {
+        setAddress(null);
+        setSeen(null);
+      }
       return;
     }
     const key = getKey();
@@ -334,13 +352,20 @@ export function FamilySection() {
       return;
     }
     setBusy(true);
-    try {
-      // On only once the backend has given the family its address.
-      const found = await makeAlertsClient(backendUrl, key).address();
+    // On only once the backend has given the family its address. The key is read at each try, so a locked key is not used.
+    const turnOn = async () => {
+      const current = getKey();
+      if (!current) throw new Error("Unlock the key under Factory first.");
+      const found = await makeAlertsClient(backendUrl, current).address();
       await setFamilyOn(true);
+      return found;
+    };
+    try {
+      const found = await turnOn();
       if (alive()) setAddress(found);
     } catch (err) {
-      if (alive()) setError(messageOf(err));
+      console.error(err);
+      if (!sayIfLeft(err, "Family was not turned on.", turnOn)) setError(messageOf(err));
     } finally {
       if (alive()) setBusy(false);
     }
@@ -412,6 +437,7 @@ export function FamilySection() {
       )}
 
       {error && <ErrorNote>{error}</ErrorNote>}
+      <SaveError error={offError} />
     </SectionCard>
   );
 }

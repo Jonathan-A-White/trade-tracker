@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { useAlive } from "pwa-kit/alive";
+import { SaveError } from "@/components/feedback/save-error";
+import { useSave } from "@/hooks/use-save";
 import { seedItems } from "./seed-lists";
 import type { SeedList } from "./seed-lists";
 import { AddedSummary, OUTLINE_BUTTON_CLASS, SectionCard, SectionNote, SuccessNote } from "./parts";
@@ -17,17 +19,18 @@ export function SeedListCard({
   const alive = useAlive();
   const [seeding, setSeeding] = useState(false);
   const [result, setResult] = useState<{ added: number; skipped: number } | null>(null);
+  const { save, error } = useSave();
 
   async function handleLoad() {
     setSeeding(true);
-    try {
-      const added = await seedItems(list);
-      if (alive()) setResult(added);
-    } catch {
-      // silently fail
-    } finally {
-      if (alive()) setSeeding(false);
-    }
+    await save(
+      async () => {
+        const added = await seedItems(list);
+        if (alive()) setResult(added);
+      },
+      { failed: "The list was not loaded. Please try again.", left: `${list.title} was not loaded.` },
+    );
+    if (alive()) setSeeding(false);
   }
 
   return (
@@ -52,6 +55,7 @@ export function SeedListCard({
           {seeding ? "Loading..." : buttonLabel}
         </button>
       )}
+      <SaveError error={error} />
     </SectionCard>
   );
 }

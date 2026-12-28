@@ -1,12 +1,22 @@
 import { useState } from "react";
 import { useAlive } from "pwa-kit/alive";
 import { localDay } from "@/core/local-day";
+import { useSayIfLeft } from "@/hooks/use-save";
 import { ownWords } from "@/core/own-words";
 import { packCounts, packPhone, type PackCounts } from "@/move/pack";
 import { turnNotifyOff } from "@/move/notify-off";
 import { UnpackFile, UnpackedNote } from "@/move/unpack-file";
 import { downloadAsFile } from "@/services/export-service";
 import { ErrorNote, OUTLINE_BUTTON_CLASS, SectionCard, SectionNote, SuccessNote } from "../parts";
+
+/** Packs this phone, saves the file (once), then drops this address's push. */
+async function packAndSave() {
+  const pack = await packPhone();
+  const day = localDay(new Date(pack.when));
+  downloadAsFile(JSON.stringify(pack), `tradetracker-move-${day}.json`, "application/json");
+  const off = await turnNotifyOff();
+  return { pack, off };
+}
 
 /** Where the app lives from now on: the line after a pack says to open it and Unpack. */
 const NEW_ADDRESS = "https://trade.allmymind.org";
@@ -17,6 +27,7 @@ function countsLine(c: PackCounts): string {
 
 export function MoveSection() {
   const alive = useAlive();
+  const sayIfLeft = useSayIfLeft();
   const [packing, setPacking] = useState(false);
   const [packed, setPacked] = useState<PackCounts | null>(null);
   const [notifyKept, setNotifyKept] = useState(false);
@@ -28,16 +39,13 @@ export function MoveSection() {
     setPacked(null);
     setNotifyKept(false);
     try {
-      const pack = await packPhone();
-      const day = localDay(new Date(pack.when));
-      downloadAsFile(JSON.stringify(pack), `tradetracker-move-${day}.json`, "application/json");
-      const off = await turnNotifyOff();
+      const { pack, off } = await packAndSave();
       if (!alive()) return;
       setPacked(packCounts(pack));
       setNotifyKept(!off);
     } catch (err) {
       console.error(err);
-      if (alive()) setError(ownWords(err, "This phone could not be packed."));
+      if (!sayIfLeft(err, "This phone was not packed.", packAndSave)) setError(ownWords(err, "This phone could not be packed."));
     } finally {
       if (alive()) setPacking(false);
     }
