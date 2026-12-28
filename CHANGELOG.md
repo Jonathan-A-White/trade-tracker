@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.226
+_2026-12-28_
+- Fixed: when YNAB has taken a payee rule change and your phone then cannot save, the app now says so instead of saying it failed.
+
 ## 0.1.225
 _2026-12-28_
 - Fixed: If a change under Settings fails after you have moved to another screen, or a price list will not load, the app now tells you.
