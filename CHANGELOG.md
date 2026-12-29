@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.251
+_2026-12-29_
+- Fixed: Deleting a trip now also throws away its photos still waiting to be sent and the saved prices of items you had removed from it.
+
 ## 0.1.250
 _2026-12-29_
 - Fixed: Remove fingerprint now asks first, because without it only your 12 words can open the Factory key.
