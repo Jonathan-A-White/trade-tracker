@@ -249,8 +249,13 @@ function isAbsent(value: unknown): value is null | undefined {
   return value === undefined || value === null;
 }
 
+/** A number too large to hold (1e999) reads as Infinity, which a backup would write as null. */
+function isNumber(value: unknown): value is number {
+  return Number.isFinite(value);
+}
+
 function isTextField(value: unknown): boolean {
-  return isAbsent(value) || typeof value === "string" || typeof value === "number";
+  return isAbsent(value) || typeof value === "string" || isNumber(value);
 }
 
 /** A barcode given as a number must have digits to read: a whole one, short enough to be exact. */
@@ -324,7 +329,7 @@ export function validateTripImportData(data: unknown): {
       }
     }
     for (const field of ["actualTotal", "budget"]) {
-      if (!isAbsent(trip[field]) && typeof trip[field] !== "number") {
+      if (!isAbsent(trip[field]) && !isNumber(trip[field])) {
         errors.push(`trip: ${field} must be a number`);
       }
     }
@@ -342,7 +347,7 @@ export function validateTripImportData(data: unknown): {
       if (typeof item.name !== "string" || item.name.trim() === "") {
         errors.push(`items[${i}]: must have a non-empty name`);
       }
-      if (typeof item.currentPrice !== "number" || item.currentPrice < 0) {
+      if (!isNumber(item.currentPrice) || item.currentPrice < 0) {
         errors.push(`items[${i}]: currentPrice must be a non-negative number`);
       }
       if (item.unitType !== "each" && item.unitType !== "per_lb") {
@@ -371,10 +376,10 @@ export function validateTripImportData(data: unknown): {
       if (typeof ti.itemIndex !== "number" || !Number.isInteger(ti.itemIndex) || ti.itemIndex < 0 || ti.itemIndex >= itemCount) {
         errors.push(`tripItems[${i}]: itemIndex must reference a valid item (0-${itemCount - 1})`);
       }
-      if (typeof ti.price !== "number" || ti.price < 0) {
+      if (!isNumber(ti.price) || ti.price < 0) {
         errors.push(`tripItems[${i}]: price must be a non-negative number`);
       }
-      if (typeof ti.quantity !== "number" || ti.quantity < 1) {
+      if (!isNumber(ti.quantity) || ti.quantity < 1) {
         errors.push(`tripItems[${i}]: quantity must be at least 1`);
       }
       if (!isAbsent(ti.onSale) && typeof ti.onSale !== "boolean") {
@@ -385,11 +390,11 @@ export function validateTripImportData(data: unknown): {
       }
       if (
         !isAbsent(ti.bottleDeposit) &&
-        (typeof ti.bottleDeposit !== "number" || ti.bottleDeposit < 0)
+        (!isNumber(ti.bottleDeposit) || ti.bottleDeposit < 0)
       ) {
         errors.push(`tripItems[${i}]: bottleDeposit must be a non-negative number`);
       }
-      if (!isAbsent(ti.weightLbs) && (typeof ti.weightLbs !== "number" || ti.weightLbs < 0)) {
+      if (!isAbsent(ti.weightLbs) && (!isNumber(ti.weightLbs) || ti.weightLbs < 0)) {
         errors.push(`tripItems[${i}]: weightLbs must be a non-negative number`);
       }
     }

@@ -112,7 +112,7 @@ export interface PackCounts {
 export function packCounts(pack: Pack): PackCounts {
   const rows = (name: string) => pack.db.tables[name] ?? [];
   const photos = rows("pendingLookups").reduce<number>((sum, row) => {
-    const held = (row as { photos?: unknown }).photos;
+    const held = (row as { photos?: unknown } | null)?.photos;
     return sum + (Array.isArray(held) ? held.length : 0);
   }, 0);
   return {

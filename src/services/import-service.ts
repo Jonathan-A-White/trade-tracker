@@ -55,6 +55,15 @@ interface RowShape {
   optional?: string[];
   records?: Record<string, RowShape>;
   lists?: Record<string, RowShape>;
+  /** lists that are empty when the record lacks them, as one saved or exported by an older build may */
+  emptyWhenMissing?: string[];
+  /** a file's bytes as the pack wrote them (isPackedBlob) */
+  blobs?: string[];
+  blobLists?: string[];
+  /** fields the row or record cannot be without; the checks above pass one that is absent */
+  needed?: string[] | ((record: Record<string, unknown>) => string[]);
+  /** read whole or not at all: none of it is kept with a value left out */
+  whole?: boolean;
 }
 
 const ROW_SHAPES: Record<keyof ImportData, RowShape> = {
@@ -77,6 +86,7 @@ const ROW_SHAPES: Record<keyof ImportData, RowShape> = {
     optional: ["note", "endedAt", "completedAt", "actualTotal", "budget", "receiptReconcile", "receiptPending"],
     records: {
       receiptReconcile: {
+        emptyWhenMissing: ["changes", "unmatched", "added", "matchedTripItemIds"],
         numbers: ["total"],
         optional: ["total"],
         lists: {
@@ -106,9 +116,128 @@ const ROW_SHAPES: Record<keyof ImportData, RowShape> = {
   },
 };
 
+/** A YNAB write as the outbox sends it: half of one is never sent. */
+const QUEUED_WRITE: RowShape = {
+  whole: true,
+  needed: (write) => (write.kind === "delete" ? ["kind", "localId"] : ["kind", "localId", "transaction"]),
+  choices: { kind: ["create", "update", "delete"] },
+  texts: ["localId"],
+  optional: ["transaction"],
+  records: {
+    transaction: {
+      needed: ["accountId", "date", "amount"],
+      texts: ["accountId", "date", "payeeName", "categoryId", "memo"],
+      numbers: ["amount"],
+      optional: ["payeeName", "categoryId", "memo", "transfer", "splits"],
+      records: { transfer: { needed: ["accountId", "payeeId"], texts: ["accountId", "payeeId"] } },
+      lists: {
+        splits: { needed: ["categoryId", "amount"], texts: ["categoryId", "memo"], numbers: ["amount"], optional: ["memo"] },
+      },
+    },
+  },
+};
+
+/**
+ * The move file's other tables (every table of the database that is not in ROW_SHAPES). A row that cannot be read is left out and counted,
+ * never refused, and nothing stands in for a value of it; a null a field may hold stays.
+ */
+const OTHER_SHAPES: Record<string, RowShape> = {
+  pendingLookups: {
+    needed: ["id", "barcode", "tripId", "itemId", "photos", "status"],
+    texts: ["id", "barcode", "tripId", "itemId", "status", "gristTxid", "answer", "error"],
+    choices: { mode: ["new-item", "price-only", "estimate"] },
+    numbers: ["sentAt", "resentAt", "createdAt"],
+    flags: ["notBack", "noPrice"],
+    blobLists: ["photos"],
+    optional: ["mode", "gristTxid", "sentAt", "resentAt", "notBack", "answer", "error", "noPrice"],
+  },
+  ynabConnection: {
+    needed: ["id", "budgetId"],
+    choices: { id: ["connection"] },
+    texts: ["budgetId", "budgetName"],
+    numbers: ["connectedAt", "categoriesKnowledge", "accountsKnowledge", "payeesKnowledge"],
+  },
+  ynabCategories: {
+    needed: ["id", "groupId", "groupName", "name"],
+    texts: ["id", "groupId", "groupName", "name"],
+    flags: ["hidden"],
+    numbers: ["balance"],
+    optional: ["balance"],
+  },
+  ynabAccounts: { needed: ["id", "name"], texts: ["id", "name", "type"], flags: ["onBudget", "closed"] },
+  ynabPayees: { needed: ["id", "name"], texts: ["id", "name", "transferAccountId"], optional: ["transferAccountId"] },
+  ynabOutbox: {
+    // a row with no stage is never sent; one with a stage is a write the outbox acts on
+    needed: (row) => (row.stage === undefined ? ["clientId"] : ["clientId", "payload", "queuedAt", "attempts"]),
+    texts: ["clientId", "reason"],
+    choices: { stage: ["waiting", "sending", "sent", "failed"] },
+    numbers: ["queuedAt", "attempts", "nextAt", "sentAt"],
+    optional: ["nextAt", "reason", "sentAt"],
+    records: { payload: QUEUED_WRITE },
+  },
+  ynabLinks: {
+    needed: ["localId"],
+    texts: ["localId", "ynabId", "bankMemo"],
+    numbers: ["startedAt"],
+    flags: ["bank"],
+    optional: ["ynabId", "bank", "bankMemo"],
+  },
+  ynabPayeeRules: {
+    needed: ["key", "budgetId", "payee", "categoryId"],
+    texts: ["key", "budgetId", "payee", "categoryId"],
+    numbers: ["createdAt", "approved"],
+    optional: ["alwaysRestores"],
+    lists: {
+      alwaysRestores: { whole: true, needed: ["id"], texts: ["id", "categoryId", "memo"], optional: ["categoryId", "memo"] },
+    },
+  },
+  ynabRuleApprovals: {
+    needed: ["id", "budgetId", "payee", "amount", "date", "categoryId"],
+    texts: ["id", "budgetId", "ruleKey", "payee", "date", "categoryId", "previousCategoryId"],
+    numbers: ["amount", "approvedAt", "shortBy"],
+    flags: ["undone"],
+    optional: ["previousCategoryId", "shortBy"],
+  },
+  familyCards: {
+    needed: ["id", "lastFour", "owner"],
+    texts: ["id", "lastFour", "owner", "accountId"],
+    numbers: ["createdAt"],
+    optional: ["accountId"],
+  },
+  checkImages: {
+    needed: ["transactionId", "image"],
+    texts: ["transactionId"],
+    numbers: ["addedAt"],
+    blobs: ["image"],
+    optional: ["read"],
+    records: {
+      read: {
+        needed: ["payTo", "memo", "confidence", "why"],
+        texts: ["payTo", "memo", "category", "why"],
+        choices: { confidence: ["high", "medium", "low"] },
+        optional: ["category"],
+      },
+    },
+  },
+};
+
+/** A Blob as the pack carries it (src/move/pack.ts), with bytes that can be read back. */
+export function isPackedBlob(value: unknown): value is { blob: string; type: string } {
+  if (!isEntry(value) || Object.keys(value).length !== 2) return false;
+  if (typeof value.blob !== "string" || typeof value.type !== "string") return false;
+  try {
+    atob(value.blob);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** How a file is read. The phone's own copy (a full backup, a move file) mends what it can; a file from elsewhere is only checked. */
 interface Reading {
   own: boolean;
+  /** nothing takes the place of a value that cannot be read: it, or its row, is left out */
+  noStandIns?: boolean;
   /** values of the phone's own copy that could not be read, and are not restored as they were */
   leftOut: number;
 }
@@ -123,6 +252,7 @@ function plainNumber(value: unknown): number | undefined {
 /** `path` leads from the row to `record`: empty, or ending in a dot. The phone's own copy is mended in place. */
 function fieldErrors(record: Record<string, unknown>, shape: RowShape, path: string, reading: Reading): string[] {
   const errors: string[] = [];
+  const leftOutBefore = reading.leftOut;
   const optional = (field: string) => shape.optional?.includes(field) ?? false;
   const given = (field: string) => record[field] !== undefined && !(record[field] === null && optional(field));
 
@@ -137,12 +267,33 @@ function fieldErrors(record: Record<string, unknown>, shape: RowShape, path: str
     }
     reading.leftOut++;
     if (instead !== undefined) record[field] = instead;
-    else if (path === "") delete record[field];
+    else if (path === "" || reading.noStandIns) delete record[field];
     else record[field] = null;
   }
   /** What a field that must hold something gets when its own value cannot be read. */
-  const unlessOptional = (field: string, value: unknown) => (optional(field) ? undefined : value);
+  const unlessOptional = (field: string, value: unknown) => (optional(field) || reading.noStandIns ? undefined : value);
 
+  const needed = typeof shape.needed === "function" ? shape.needed(record) : (shape.needed ?? []);
+  for (const field of needed) {
+    if (record[field] === undefined || record[field] === null) errors.push(`${path}${field} is missing`);
+  }
+  for (const field of shape.emptyWhenMissing ?? []) {
+    record[field] ??= [];
+  }
+  for (const field of shape.blobs ?? []) {
+    if (given(field) && !isPackedBlob(record[field])) wrong(field, "a file");
+  }
+  for (const field of shape.blobLists ?? []) {
+    const value = record[field];
+    if (!given(field)) continue;
+    if (!Array.isArray(value)) {
+      wrong(field, "an array");
+      continue;
+    }
+    const kept = value.filter(isPackedBlob);
+    reading.leftOut += value.length - kept.length;
+    record[field] = kept;
+  }
   for (const field of shape.numbers ?? []) {
     // on a row of the phone's own copy a null is a number that was lost, and is said
     const lost = reading.own && path === "" && record[field] === null && optional(field);
@@ -211,6 +362,7 @@ function fieldErrors(record: Record<string, unknown>, shape: RowShape, path: str
     });
     record[field] = kept;
   }
+  if (shape.whole && errors.length === 0 && reading.leftOut > leftOutBefore) errors.push(`${path}could not be read whole`);
   return errors;
 }
 
@@ -274,6 +426,25 @@ export function readOwnCopy(file: Record<string, unknown>): { errors: string[]; 
     barcodesAsText(file.items);
   }
   return { errors, leftOut: reading.leftOut };
+}
+
+/**
+ * The rows of a move file's other tables, mended in place as readOwnCopy mends the five: a row that cannot be read is taken out of its
+ * table and counts once. Answers how many values were left out.
+ */
+export function readOtherTables(tables: Record<string, unknown[]>): number {
+  const reading: Reading = { own: true, noStandIns: true, leftOut: 0 };
+  for (const [name, shape] of Object.entries(OTHER_SHAPES)) {
+    const rows = tables[name];
+    if (!Array.isArray(rows)) continue;
+    tables[name] = rows.filter((row) => {
+      const before = reading.leftOut;
+      if (isEntry(row) && fieldErrors(row, shape, "", reading).length === 0) return true;
+      reading.leftOut = before + 1;
+      return false;
+    });
+  }
+  return reading.leftOut;
 }
 
 /** What is wrong in a full backup; its rows are mended in place, as readOwnCopy says. */
@@ -370,11 +541,20 @@ export function validateTripsImportData(data: unknown): {
   valid: boolean;
   errors: string[];
 } {
+  // the check must not change what it was given
+  const { errors } = readTripsFile(structuredClone(data));
+  return { valid: errors.length === 0, errors };
+}
+
+/** What is wrong in a trips file; a list its receipt read lacks is given to it here, empty. */
+function readTripsFile(data: unknown): {
+  errors: string[];
+} {
   const errors: string[] = [];
 
   if (typeof data !== "object" || data === null) {
     errors.push("Import data must be a JSON object");
-    return { valid: false, errors };
+    return { errors };
   }
 
   const record = data as Record<string, unknown>;
@@ -403,7 +583,7 @@ export function validateTripsImportData(data: unknown): {
   }
   errors.push(...rowErrors(record, ["stores", "items", "trips", "tripItems", "priceHistory"], { own: false, leftOut: 0 }));
 
-  return { valid: errors.length === 0, errors };
+  return { errors };
 }
 
 // a hand-edited file may hold a number, or no barcode at all
@@ -476,10 +656,10 @@ export interface TripsImportResult {
 
 export async function importTripsData(jsonString: string): Promise<TripsImportResult> {
   const parsed: unknown = JSON.parse(jsonString);
-  const validation = validateTripsImportData(parsed);
+  const { errors } = readTripsFile(parsed);
 
-  if (!validation.valid) {
-    throw new Error(`Invalid import data: ${firstErrors(validation.errors, "; ")}`);
+  if (errors.length > 0) {
+    throw new Error(`Invalid import data: ${firstErrors(errors, "; ")}`);
   }
 
   const data = parsed as ImportTripsData;
