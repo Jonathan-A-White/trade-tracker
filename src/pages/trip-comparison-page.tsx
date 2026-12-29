@@ -91,17 +91,15 @@ export default function TripComparisonPage() {
     [tripsWithActual, storeMap, tripTaxData],
   );
 
-  const avgDifference = useMemo(() => {
-    if (rows.length === 0) return 0;
-    return rows.reduce((sum, r) => sum + r.absDiff, 0) / rows.length;
-  }, [rows]);
-
-  const accuracy = useMemo(() => {
-    if (rows.length === 0) return 100;
-    const totalActual = rows.reduce((sum, r) => sum + r.actual, 0);
-    if (totalActual === 0) return 100;
+  // no trip with an actual total is no stats; actual totals adding up to 0 have no accuracy
+  const stats = useMemo(() => {
+    if (rows.length === 0) return null;
     const totalAbsDiff = rows.reduce((sum, r) => sum + r.absDiff, 0);
-    return Math.max(0, (1 - totalAbsDiff / totalActual) * 100);
+    const totalActual = rows.reduce((sum, r) => sum + r.actual, 0);
+    return {
+      avgDifference: totalAbsDiff / rows.length,
+      accuracy: totalActual === 0 ? null : Math.max(0, (1 - totalAbsDiff / totalActual) * 100),
+    };
   }, [rows]);
 
   const chartData = useMemo(
@@ -119,10 +117,15 @@ export default function TripComparisonPage() {
 
       <div className="flex-1 p-4 space-y-6">
         {/* Stats */}
-        <div className="grid grid-cols-2 gap-3">
-          <StatCard label="Avg Difference" value={formatCurrency(avgDifference)} />
-          <StatCard label="Accuracy" value={`${accuracy.toFixed(1)}%`} />
-        </div>
+        {stats && (
+          <div className="grid grid-cols-2 gap-3">
+            <StatCard label="Avg Difference" value={formatCurrency(stats.avgDifference)} />
+            <StatCard
+              label="Accuracy"
+              value={stats.accuracy === null ? null : `${stats.accuracy.toFixed(1)}%`}
+            />
+          </div>
+        )}
 
         {/* Chart */}
         {chartData.length > 0 && (

@@ -116,7 +116,7 @@ export default function SpendingReportPage() {
   );
 
   const averagePerTrip = useMemo(
-    () => (completedTrips.length > 0 ? totalSpent / completedTrips.length : 0),
+    () => (completedTrips.length > 0 ? totalSpent / completedTrips.length : null),
     [completedTrips, totalSpent],
   );
 
@@ -163,7 +163,10 @@ export default function SpendingReportPage() {
 
         <div className="grid grid-cols-3 gap-3">
           <StatCard label="Total Spent" value={formatCurrency(totalSpent)} />
-          <StatCard label="Avg / Trip" value={formatCurrency(averagePerTrip)} />
+          <StatCard
+            label="Avg / Trip"
+            value={averagePerTrip === null ? null : formatCurrency(averagePerTrip)}
+          />
           <StatCard label="Trips" value={completedTrips.length} />
         </div>
 

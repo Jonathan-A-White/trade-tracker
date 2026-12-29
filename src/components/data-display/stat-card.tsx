@@ -3,7 +3,8 @@ import { Link } from "react-router";
 
 interface StatCardProps {
   label: string;
-  value: string | number;
+  /** null when there is nothing to reckon the figure from: drawn as a dash, read out as "none yet" */
+  value: string | number | null;
   trend?: "up" | "down" | "stable";
   icon?: ReactNode;
   to?: string;
@@ -49,7 +50,14 @@ export function StatCard({ label, value, trend, icon, to }: StatCardProps) {
         {icon && <div className="text-gray-400 dark:text-gray-500">{icon}</div>}
       </div>
       <div className="flex items-end justify-between">
-        <span className="text-2xl font-bold text-gray-900 dark:text-gray-100">{value}</span>
+        <span className="text-2xl font-bold text-gray-900 dark:text-gray-100">
+          {value ?? (
+            <>
+              <span aria-hidden="true">—</span>
+              <span className="sr-only">none yet</span>
+            </>
+          )}
+        </span>
         {trend && <TrendIndicator trend={trend} />}
       </div>
     </>
