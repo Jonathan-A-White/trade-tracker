@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.242
+_2026-12-29_
+- Fixed: On a trip, an item with no price yet now says so instead of showing $0.00.
+
 ## 0.1.241
 _2026-12-29_
 - Fixed: averages no longer show $0.00, or 100% accuracy, when there are no trips to work them out from.
