@@ -660,3 +660,23 @@ describe("a lookup answered after its trip ended", () => {
     expect(await entries(item.id, 4)).toEqual([endedAt]);
   });
 });
+
+describe("an answer that ends after its lookup is gone", () => {
+  it("puts nothing back when the lookups are cleared between reading the lookup and filling it", async () => {
+    const trip = await startTrip();
+    const lookup = await lookups.create({ barcode: "0099", tripId: trip.id, photos: [] });
+    const row = await lookups.getById(lookup.id);
+    // the read answers with the row as Clear All Data clears the tables behind it
+    vi.spyOn(db.pendingLookups, "get").mockImplementationOnce((async () => {
+      await Promise.all([db.pendingLookups, db.items, db.tripItems, db.trips, db.priceHistory].map((table) => table.clear()));
+      return row;
+    }) as never);
+
+    await lookups.applyAnswer(lookup.id, { name: "Oat Bars", unitType: "each", category: "other", price: 4.25, confidence: "high" });
+    vi.restoreAllMocks();
+
+    expect(await db.pendingLookups.count()).toBe(0);
+    expect(await db.items.count()).toBe(0);
+    expect(await db.priceHistory.count()).toBe(0);
+  });
+});

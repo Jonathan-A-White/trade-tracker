@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { SaveError } from "@/components/feedback/save-error";
 import { db } from "@/db/database";
+import { YnabOutboxRepository } from "@/db/repositories/ynab-outbox-repository";
 import { useSave } from "@/hooks/use-save";
 import { browserStorage } from "@/services/factory-service";
 import { disconnectYnab } from "@/ynab/disconnect";
@@ -16,13 +17,31 @@ const CLEAR_FAILED_LEFT = "Clear All Data did not finish. Try again deletes all 
 async function clearAllData(): Promise<void> {
   await db.transaction(
     "rw",
-    [db.stores, db.items, db.trips, db.tripItems, db.priceHistory, db.ynabPayeeRules, db.ynabRuleApprovals, db.checkImages],
+    [
+      db.stores,
+      db.items,
+      db.trips,
+      db.tripItems,
+      db.priceHistory,
+      db.pendingLookups,
+      db.familyCards,
+      db.ynabOutbox,
+      db.ynabLinks,
+      db.ynabPayeeRules,
+      db.ynabRuleApprovals,
+      db.checkImages,
+    ],
     async () => {
       await db.stores.clear();
       await db.items.clear();
       await db.trips.clear();
       await db.tripItems.clear();
       await db.priceHistory.clear();
+      // the lookups still waiting (with their photos) and the family's cards
+      await db.pendingLookups.clear();
+      await db.familyCards.clear();
+      // purchases not yet sent to YNAB and the links to those sent, so none goes when YNAB is connected again
+      await new YnabOutboxRepository().clearAll();
       // his payee rules (Clean up's "Always") go with the rest of his data
       await db.ynabPayeeRules.clear();
       await db.ynabRuleApprovals.clear();
@@ -59,8 +78,9 @@ export function DangerZoneSection() {
     <>
       <SectionCard title="Danger Zone">
         <SectionNote>
-          Permanently delete all stores, items, trips, and price history.
-          This cannot be undone.
+          Permanently delete all stores, items, trips, price history, waiting
+          lookups, family cards and purchases not yet sent to YNAB. This cannot
+          be undone.
         </SectionNote>
         {cleared ? (
           <SuccessNote>All data has been cleared.</SuccessNote>
@@ -79,7 +99,7 @@ export function DangerZoneSection() {
       {showConfirm && (
         <ConfirmModal
           title="Clear All Data?"
-          message="This will permanently delete all your stores, items, trips, and price history. Consider exporting a backup first."
+          message="This will permanently delete all your stores, items, trips, price history, waiting lookups, family cards and purchases not yet sent to YNAB. Consider exporting a backup first."
           confirmLabel={clearing ? "Clearing..." : "Delete Everything"}
           confirmClass="bg-red-600 hover:bg-red-700 disabled:opacity-50"
           confirmDisabled={clearing}

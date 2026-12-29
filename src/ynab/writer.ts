@@ -170,7 +170,11 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
     if (until > Date.now()) throw new Error(busyLine(until));
     if (until) storage?.removeItem(YNAB_BUSY_KEY);
 
+    // cleared since the queue was read (Clear All Data): nothing is sent, and nothing is kept of it
+    if (!(await repo.table.get(item.clientId))) return;
     const write = item.payload;
+    // a link is kept only while its write is still queued, so an answer that comes after a clear puts none back
+    const keepLink = (ynabId: string, options?: { bank?: boolean; bankMemo?: string }) => repo.whileQueued(item.clientId, () => repo.setYnabId(write.localId, ynabId, options));
     const connection = await connections.getConnection();
     if (!connection) throw new PermanentSendError("YNAB is not connected.");
     const client = await options.getClient();
@@ -194,7 +198,7 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
           // a transfer may carry the memo on both its sides: the side signed like this charge is the one that was entered
           const found = marked.find((t) => Math.sign(t.amount) === Math.sign(wire.amount)) ?? marked[0];
           if (found?.id) {
-            await repo.setYnabId(write.localId, found.id, { bank: !!found.import_id });
+            await keepLink(found.id, { bank: !!found.import_id });
             return;
           }
         }
@@ -202,10 +206,12 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
         const copies = await bankCopies(client, budgetId, wire, call, await repo.linkedYnabIds());
         if (copies.length > 1) throw new PermanentSendError(BANK_COPY_AMBIGUOUS);
         if (copies.length === 1 && write.transaction.splits && write.transaction.splits.length > 0) throw new PermanentSendError(BANK_COPY_SPLIT);
-        if (!link) {
-          await repo.markStarted(write.localId);
-          freshlyStarted = true;
-        }
+        // the recheck took time: a write cleared meanwhile is not posted
+        const queued = await repo.whileQueued(item.clientId, async () => {
+          if (!link) await repo.markStarted(write.localId);
+        });
+        if (!queued) return;
+        freshlyStarted = !link;
         if (copies.length === 1) {
           const copy = copies[0]!;
           const memo = write.transaction.memo?.trim() || copy.memo?.trim() || undefined;
@@ -221,11 +227,11 @@ export function createYnabWriter(options: YnabWriterOptions): YnabWriter {
             ],
             call,
           );
-          await repo.setYnabId(write.localId, copy.id!, { bank: true, bankMemo: copy.memo?.trim() ?? "" });
+          await keepLink(copy.id!, { bank: true, bankMemo: copy.memo?.trim() ?? "" });
           return;
         }
         const created = await client.createTransaction(budgetId, wire, call);
-        await repo.setYnabId(write.localId, created.id);
+        await keepLink(created.id);
       } else if (write.kind === "update") {
         const link = await repo.getLink(write.localId);
         const ynabId = link?.ynabId;
