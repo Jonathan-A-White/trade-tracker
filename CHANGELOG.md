@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.254
+_2026-12-29_
+- Fixed: A damaged record in a file you unpack or restore is now left out or repaired, and a trip file with an impossibly large number is refused.
+
 ## 0.1.253
 _2026-12-29_
 - Fixed: Clear All Data now also removes waiting lookups, family cards and purchases not yet sent to YNAB, and says so before you confirm.
