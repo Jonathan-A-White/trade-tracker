@@ -216,7 +216,9 @@ describe("Notify me: these places in plain words (mw-mr4xgrw.247)", () => {
     expect(logged).toHaveBeenCalledWith(err);
   });
 
-  it("the kit's own refusal still says why", async () => {
-    expect(await turnOnRefusedWith(new PushError("The phone could not set up notifications."))).toBe("The phone could not set up notifications.");
+  it("the kit's own refusal still says why, and is logged", async () => {
+    const err = new PushError("The phone could not set up notifications.");
+    expect(await turnOnRefusedWith(err)).toBe("The phone could not set up notifications.");
+    expect(logged).toHaveBeenCalledWith(err);
   });
 });

@@ -216,8 +216,9 @@ describe("useAlerts: these places in plain words (mw-mr4xgrw.247)", () => {
     expect(logged).toHaveBeenCalledWith(err);
   });
 
-  it("a dropped fetch still says the backend was not reached, and a refusal still says why", async () => {
+  it("a dropped fetch still says the backend was not reached, a refusal still says why, and both are logged", async () => {
     expect(await readRefusedWith(new TypeError("Failed to fetch"))).toBe("Could not reach the backend. Check the connection.");
     expect(await readRefusedWith(new Error("This key may not read the family's alerts."))).toBe("This key may not read the family's alerts.");
+    expect(logged).toHaveBeenCalledTimes(2);
   });
 });

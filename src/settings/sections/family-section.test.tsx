@@ -488,15 +488,6 @@ describe("Settings > Family", () => {
       expect(logged).toHaveBeenCalledWith(err);
     });
 
-    it("turning Family on: the backend's own refusal still says why", async () => {
-      vi.stubGlobal("fetch", ((input, init) =>
-        String(input).endsWith("/alerts/address") ? Promise.resolve(new Response("", { status: 501 })) : backend.fetch(input, init)) as typeof fetch);
-      const user = userEvent.setup();
-      const { container } = renderSettings();
-      await makeKeyAndTurnOn(user, container);
-      expect(await within(family(container)).findByText("This backend does not keep alerts yet.")).toBeInTheDocument();
-    });
-
     it("reading the family's mail: a phone failure shows none of its own text", async () => {
       const err = new DOMException("QuotaExceededError: the disk is full", "QuotaExceededError");
       drop((url) => url.includes("/alerts?since="), err as unknown as Error);

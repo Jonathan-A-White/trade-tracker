@@ -894,7 +894,9 @@ describe("reconcileReceipt: these places in plain words (mw-mr4xgrw.247)", () =>
     expect(logged).toHaveBeenCalledWith("Failed to send the receipt:", err);
   });
 
-  it("a worded refusal still says why", async () => {
-    expect(await sendRefusedWith(new Error("The factory is locked."))).toBe("The receipt could not be sent: The factory is locked.");
+  it("a worded refusal still says why, and is logged", async () => {
+    const err = new Error("The factory is locked.");
+    expect(await sendRefusedWith(err)).toBe("The receipt could not be sent: The factory is locked.");
+    expect(logged).toHaveBeenCalledWith("Failed to send the receipt:", err);
   });
 });
