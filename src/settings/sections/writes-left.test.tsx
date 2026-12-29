@@ -234,7 +234,7 @@ describe("a write under YNAB that fails after leaving the page", () => {
     ynab.rateLimited = {};
 
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Still not done.")).toBeInTheDocument();
+    expect(await screen.findByText("That failed again.")).toBeInTheDocument();
     expect(await db.ynabConnection.count()).toBe(1);
     expect(localStorage.getItem(YNAB_TOKEN_KEY)).toBe("sealed since");
   });

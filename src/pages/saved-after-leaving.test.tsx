@@ -430,7 +430,7 @@ describe("a write that fails after leaving the page: the app says what was not s
     await tripRepo.create({ storeId: "s1", startedAt: Date.now() });
     await user.click(screen.getByRole("button", { name: "Try again" }));
 
-    expect(await screen.findByText("Still not done.")).toBeInTheDocument();
+    expect(await screen.findByText("That failed again.")).toBeInTheDocument();
     expect(await db.trips.count()).toBe(1);
   });
 

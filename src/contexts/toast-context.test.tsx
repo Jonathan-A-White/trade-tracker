@@ -26,7 +26,26 @@ describe("refused try again words", () => {
     await user.click(screen.getByRole("button", { name: "raise" }));
     await user.click(screen.getByRole("button", { name: "Try again" }));
 
-    expect(await screen.findByText("Still not done.")).toBeInTheDocument();
+    expect(await screen.findByText("That failed again.")).toBeInTheDocument();
     expect(screen.getByRole("alert")).not.toHaveTextContent(/saved/);
+  });
+});
+
+describe("notice words", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("a Try again that fails again says 'That failed again.'", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    render(
+      <ToastProvider>
+        <Raise />
+      </ToastProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "raise" }));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("That failed again.")).toBeInTheDocument();
   });
 });

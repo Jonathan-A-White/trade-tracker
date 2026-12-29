@@ -158,7 +158,7 @@ function NoticeItem({ notice, onDone }: { notice: Notice; onDone: () => void }) 
   return (
     <div role="alert" className="min-w-64 max-w-sm rounded-lg bg-red-600 px-4 py-3 text-white shadow-lg">
       <p className="text-sm font-medium">{said ?? notice.message}</p>
-      {refused && <p className="text-sm">Still not done.</p>}
+      {refused && <p className="text-sm">That failed again.</p>}
       <div className="mt-2 flex gap-2">
         {said === null && (
           <button type="button" disabled={busy} onClick={() => void retry()} className={button}>
