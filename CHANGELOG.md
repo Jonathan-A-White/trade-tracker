@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.246
+_2026-12-29_
+- Fixed: the phone's Back no longer reopens a form you have finished, the bottom bar shows where you are, and the City box is wide enough for a town's name.
+
 ## 0.1.245
 _2026-12-29_
 - Fixed: A reply to a budget idea that arrives after you leave Home is now there when you come back, and the app says so when your phone cannot save your answer.
