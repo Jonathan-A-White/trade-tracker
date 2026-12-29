@@ -999,3 +999,42 @@ describe("an unreadable date in a trip file", () => {
     expect(errorsWith({ startedAt: value, endedAt: value })).toEqual([]);
   });
 });
+
+// mw-mr4xgrw.276: JSON.parse reads 1e999 as Infinity, which a later backup writes as null.
+describe("an AI trip file with too large a number", () => {
+  const good = () => ({
+    type: "trip-import",
+    version: 1,
+    store: { name: "Shop", city: "Town" },
+    trip: { actualTotal: 1, budget: 2, note: "n" },
+    items: [{ name: "Milk", currentPrice: 3, unitType: "per_lb", category: "dairy" }],
+    tripItems: [{ itemIndex: 0, price: 3, quantity: 1, weightLbs: 1, onSale: false, bottleDeposit: 0 }],
+  });
+  /** The file's text with `1e999` where `spoil` puts the marker. */
+  const fileWith = (spoil: (file: ReturnType<typeof good>) => void) => {
+    const file = good();
+    spoil(file);
+    return JSON.stringify(file).replace('"HUGE"', "1e999");
+  };
+  const huge = "HUGE" as unknown as number;
+
+  it.each([
+    ["currentPrice", (f: ReturnType<typeof good>) => (f.items[0].currentPrice = huge), "items[0]: currentPrice must be a non-negative number"],
+    ["price", (f: ReturnType<typeof good>) => (f.tripItems[0].price = huge), "tripItems[0]: price must be a non-negative number"],
+    ["quantity", (f: ReturnType<typeof good>) => (f.tripItems[0].quantity = huge), "tripItems[0]: quantity must be at least 1"],
+    ["weightLbs", (f: ReturnType<typeof good>) => (f.tripItems[0].weightLbs = huge), "tripItems[0]: weightLbs must be a non-negative number"],
+    ["bottleDeposit", (f: ReturnType<typeof good>) => (f.tripItems[0].bottleDeposit = huge), "tripItems[0]: bottleDeposit must be a non-negative number"],
+    ["actualTotal", (f: ReturnType<typeof good>) => (f.trip.actualTotal = huge), "trip: actualTotal must be a number"],
+    ["budget", (f: ReturnType<typeof good>) => (f.trip.budget = huge), "trip: budget must be a number"],
+    ["note", (f: ReturnType<typeof good>) => (f.trip.note = "HUGE"), "trip: note must be text"],
+    ["city", (f: ReturnType<typeof good>) => (f.store.city = "HUGE"), "store: city must be text"],
+    ["category", (f: ReturnType<typeof good>) => (f.items[0].category = "HUGE"), 'items[0] "Milk": category must be text'],
+  ])("refuses it in %s, naming the field", async (_, spoil, words) => {
+    const text = fileWith(spoil);
+    expect(text).toContain("1e999");
+
+    expect(validateTripImportData(JSON.parse(text)).errors).toEqual([words]);
+    await expect(importTripFromAI(text)).rejects.toThrow(words);
+    expect(await db.trips.count()).toBe(0);
+  });
+});
