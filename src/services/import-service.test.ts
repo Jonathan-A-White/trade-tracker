@@ -9,6 +9,9 @@ import {
   validateTripsImportData,
 } from "@/services/import-service";
 import { exportAllData, exportItemsData, exportTripsData } from "@/services/export-service";
+import { addReceiptLineAsItem, matchLateReceiptLines, matchReceiptLine } from "@/services/receipt-reconcile";
+import { packPhone, type Pack } from "@/move/pack";
+import { unpackPhone } from "@/move/unpack";
 
 function item(id: string, name: string, barcode: string): Item {
   return { id, name, barcode, currentPrice: 1, unitType: "each", createdAt: 1, updatedAt: 1 };
@@ -461,14 +464,14 @@ const mendedFromBackup: [string, List, Record<string, unknown>, Record<string, u
     "an unmatched receipt price given as text",
     "trips",
     { receiptReconcile: { changes: [], unmatched: [{ text: "MILK", price: "2", weightLbs: "abc" }], added: [], total: "x" } },
-    { receiptReconcile: { changes: [], unmatched: [{ text: "MILK", price: 2, weightLbs: null }], added: [], total: null } },
+    { receiptReconcile: { changes: [], unmatched: [{ text: "MILK", price: 2, weightLbs: null }], added: [], matchedTripItemIds: [], total: null } },
     2,
   ],
   [
     "a null receipt change",
     "trips",
     { receiptReconcile: { changes: [null], unmatched: [], added: [], total: null } },
-    { receiptReconcile: { changes: [], unmatched: [], added: [], total: null } },
+    { receiptReconcile: { changes: [], unmatched: [], added: [], matchedTripItemIds: [], total: null } },
     1,
   ],
   ["a null item name", "items", { name: null }, { name: "" }, 1],
@@ -637,5 +640,93 @@ describe("trips file row that is right", () => {
     await run(file);
 
     expect(await tablesOf()).toStrictEqual(bareRows());
+  });
+});
+
+// mw-mr4xgrw.278: a saved receipt read that lacks a list is read by record.unmatched.length and the like.
+describe("a receipt read without its lists", () => {
+  const LISTS = ["changes", "unmatched", "added", "matchedTripItemIds"] as const;
+
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((t) => t.clear()));
+    localStorage.clear();
+  });
+
+  /** A phone with one completed trip of one line and a receipt read; `lacking` takes lists off it. */
+  async function phone(lacking: readonly string[]) {
+    await db.stores.add({ id: "s", name: "Shop", createdAt: 1, updatedAt: 1 });
+    await db.items.add(item("a", "Milk", "111"));
+    await db.trips.add({
+      id: "t", storeId: "s", status: "completed", startedAt: 1, endedAt: 2, scannedSubtotal: 2, createdAt: 1, updatedAt: 1,
+    });
+    await db.tripItems.add(line("l", "a"));
+    const read: Record<string, unknown> = {
+      changes: [], added: [], matchedTripItemIds: [], stillAtFactoryIds: ["l"], total: null, unreadable: null,
+      unmatched: [{ text: "Milk", price: 3, quantity: 1, weightLbs: null, tripItemId: null, confidence: "low" }],
+    };
+    for (const list of lacking) delete read[list];
+    await db.trips.update("t", { receiptReconcile: read as never });
+  }
+
+  async function empty() {
+    await Promise.all(db.tables.map((t) => t.clear()));
+  }
+
+  async function fromBackup() {
+    const file = await exportAllData();
+    await empty();
+    await importAllData(file);
+  }
+
+  async function fromMoveFile() {
+    const pack = JSON.parse(JSON.stringify(await packPhone({ origin: "http://old.example" }))) as Pack;
+    await empty();
+    expect(await unpackPhone(pack)).toBe(0);
+  }
+
+  async function fromTripsFile() {
+    const file = await exportTripsData();
+    await empty();
+    await importTripsData(file);
+  }
+
+  const ways = [
+    ["a full backup", fromBackup],
+    ["a move file", fromMoveFile],
+    ["a trips file", fromTripsFile],
+  ] as const;
+
+  describe.each(ways)("from %s", (_, restore) => {
+    it.each(LISTS)("gives a read lacking %s an empty one, and the receipt can be settled on it", async (list) => {
+      await phone([list]);
+
+      await restore();
+
+      const read = (await db.trips.get("t"))!.receiptReconcile!;
+      for (const name of LISTS) expect(Array.isArray(read[name]), name).toBe(true);
+      expect(read[list]).toEqual([]);
+      await expect(matchLateReceiptLines("t")).resolves.toEqual(expect.any(Number));
+      await expect(matchReceiptLine("t", 0, "l")).resolves.toEqual(expect.any(Boolean));
+      await expect(addReceiptLineAsItem("t", 0)).resolves.toEqual(expect.any(Boolean));
+    });
+
+    it("leaves a read with all four lists as it was", async () => {
+      await phone([]);
+      const before = await db.trips.get("t");
+
+      await restore();
+
+      expect(await db.trips.get("t")).toStrictEqual(before);
+    });
+  });
+
+  it("does not change what validateTripsImportData was given", () => {
+    const data = {
+      type: "trips", stores: [], tripItems: [], priceHistory: [],
+      trips: [{ id: "t", receiptReconcile: { total: null, unreadable: null } }],
+    };
+    const before = structuredClone(data);
+    expect(validateTripsImportData(data).valid).toBe(true);
+    expect(data).toStrictEqual(before);
   });
 });

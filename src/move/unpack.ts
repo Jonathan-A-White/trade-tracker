@@ -1,7 +1,7 @@
 import { vault } from "bsv-kit/bsv";
 import { firstErrors } from "@/core/file-errors";
 import { db as appDb, type TradeTrackerDB } from "@/db/database";
-import { readOwnCopy } from "@/services/import-service";
+import { isPackedBlob, readOtherTables, readOwnCopy } from "@/services/import-service";
 import { ownsKey, PER_ADDRESS_KEYS } from "./keys";
 import { turnNotifyOff } from "./notify-off";
 import { PACK_APP, PACK_VERSION, packCounts, type Pack, type PackCounts } from "./pack";
@@ -35,19 +35,19 @@ function base64ToBytes(text: string): Uint8Array<ArrayBuffer> {
 function decode(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(decode);
   if (!isRecord(value)) return value;
-  const keys = Object.keys(value);
-  if (keys.length === 2 && typeof value.blob === "string" && typeof value.type === "string") {
-    return new Blob([base64ToBytes(value.blob)], { type: value.type });
-  }
-  return Object.fromEntries(keys.map((k) => [k, decode(value[k])]));
+  if (isPackedBlob(value)) return new Blob([base64ToBytes(value.blob)], { type: value.type });
+  return Object.fromEntries(Object.keys(value).map((k) => [k, decode(value[k])]));
 }
 
-/** The pack's tables as this phone will hold them (readOwnCopy, on a copy of them), or a plain sentence thrown when a row cannot be restored. */
+/**
+ * The pack's tables as this phone will hold them (readOwnCopy and readOtherTables, on a copy of them), or a plain sentence thrown when a
+ * row cannot be restored.
+ */
 function readTables(tables: Pack["db"]["tables"]): { tables: Pack["db"]["tables"]; leftOut: number } {
   const copy = structuredClone(tables);
   const { errors, leftOut } = readOwnCopy(copy);
   if (errors.length > 0) throw new NotAPackError(`This pack cannot be unpacked: ${firstErrors(errors)}`);
-  return { tables: copy, leftOut };
+  return { tables: copy, leftOut: leftOut + readOtherTables(copy) };
 }
 
 /**
