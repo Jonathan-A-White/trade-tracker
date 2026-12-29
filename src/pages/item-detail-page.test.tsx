@@ -396,3 +396,35 @@ describe("ItemDetailPage View Full Price History Report", () => {
     expect(screen.queryByText("This page doesn't exist.")).not.toBeInTheDocument();
   });
 });
+
+describe("ItemDetailPage with no such item", () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+    localStorage.setItem("tradetracker-theme", "light");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("says a missing item is not found", async () => {
+    renderPage("gone");
+
+    expect(await screen.findByText("Item not found.")).toBeInTheDocument();
+    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+  });
+
+  it("says Loading..., and nothing about not found, while the item is being read", async () => {
+    let answer: (row: undefined) => void = () => {};
+    const get = vi.spyOn(db.items, "get").mockImplementation((() => new Promise<undefined>((resolve) => { answer = resolve; })) as never);
+    renderPage("gone");
+    await waitFor(() => expect(get).toHaveBeenCalled());
+
+    expect(screen.getByText("Loading...")).toBeInTheDocument();
+    expect(screen.queryByText("Item not found.")).not.toBeInTheDocument();
+
+    act(() => answer(undefined));
+    expect(await screen.findByText("Item not found.")).toBeInTheDocument();
+  });
+});

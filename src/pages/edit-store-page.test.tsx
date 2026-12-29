@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { EditStorePage } from "./edit-store-page";
@@ -102,5 +102,36 @@ describe("EditStorePage delete", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(ONE_TRIP);
     expect(screen.queryByText("Left the page")).not.toBeInTheDocument();
     expect(await db.stores.get("s1")).toBeDefined();
+  });
+});
+
+describe("EditStorePage with no such store", () => {
+  const renderMissing = () =>
+    render(
+      <MemoryRouter initialEntries={["/stores/gone/edit"]}>
+        <Routes>
+          <Route path="/stores/:id/edit" element={<EditStorePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+  it("says a missing store is not found", async () => {
+    renderMissing();
+
+    expect(await screen.findByText("Store not found.")).toBeInTheDocument();
+    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+  });
+
+  it("says Loading..., and nothing about not found, while the store is being read", async () => {
+    let answer: (row: undefined) => void = () => {};
+    const get = vi.spyOn(db.stores, "get").mockImplementation((() => new Promise<undefined>((resolve) => { answer = resolve; })) as never);
+    renderMissing();
+    await waitFor(() => expect(get).toHaveBeenCalled());
+
+    expect(screen.getByText("Loading...")).toBeInTheDocument();
+    expect(screen.queryByText("Store not found.")).not.toBeInTheDocument();
+
+    act(() => answer(undefined));
+    expect(await screen.findByText("Store not found.")).toBeInTheDocument();
   });
 });

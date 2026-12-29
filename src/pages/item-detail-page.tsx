@@ -15,6 +15,7 @@ import type { UnitType } from "@/contracts/types";
 import { sendHoldText, useSendHold } from "@/factory/send-hold";
 import { UndoNotice } from "@/components/undo-notice";
 import { useUndo } from "@/hooks/use-undo";
+import { useRow } from "@/hooks/use-row";
 import { SaveError } from "@/components/feedback/save-error";
 import { PUT_BACK_FAILED, REMOVE_FAILED, useSave } from "@/hooks/use-save";
 
@@ -28,10 +29,7 @@ export function ItemDetailPage() {
   const [isEditing, setIsEditing] = useState(false);
   const [storeFilter, setStoreFilter] = useState<string>("");
 
-  const item = useLiveQuery(() => {
-    if (!id) return undefined;
-    return db.items.get(id);
-  }, [id]);
+  const item = useRow((itemId) => db.items.get(itemId), id);
 
   // a stored 0 (an old import wrote some) is no price: the row stays, the screen leaves it out
   const priceHistory = useLiveQuery(async () => {

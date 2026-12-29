@@ -9,6 +9,7 @@ import { StoreRepository, storeInUseMessage } from "@/db/repositories/store-repo
 import { SaveError } from "@/components/feedback/save-error";
 import { DELETE_FAILED, useSave } from "@/hooks/use-save";
 import { useLeave } from "@/hooks/use-leave";
+import { useRow } from "@/hooks/use-row";
 
 const storeRepo = new StoreRepository();
 
@@ -19,10 +20,7 @@ export function EditStorePage() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const { save: tryDelete, error: deleteError, clearError: clearDeleteError } = useSave();
 
-  const store = useLiveQuery(() => {
-    if (!id) return undefined;
-    return db.stores.get(id);
-  }, [id]);
+  const store = useRow((storeId) => db.stores.get(storeId), id);
   // undefined while it is being counted, when neither the line nor the button is drawn
   const uses = useLiveQuery(() => (id ? storeRepo.uses(id) : undefined), [id]);
   const inUse = uses && storeInUseMessage(uses);
