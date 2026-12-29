@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.239
+_2026-12-29_
+- Fixed: if unpacking a file, a Factory key action or turning off notifications fails after you leave the screen, the app now tells you, and a full phone no longer blanks the screen when you change the theme.
+
 ## 0.1.238
 _2026-12-29_
 - Fixed: If your phone cannot save a sorting tap, the app now says so instead of doing nothing.
