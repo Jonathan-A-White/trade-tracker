@@ -465,3 +465,34 @@ describe("Check against the receipt: a write that fails after leaving the page",
     expect(client.send).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("Check against the receipt: these places in plain words (mw-mr4xgrw.247)", () => {
+  const logged = vi.fn();
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+    vi.spyOn(console, "error").mockImplementation(logged);
+  });
+  afterEach(() => {
+    logged.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  async function unlockRefusedWith(err: Error) {
+    await seedLockedKey(fakePort());
+    const user = userEvent.setup();
+    renderCard(fakePort({ getPrfSecret: async () => Promise.reject(err) }), async () => held);
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
+  }
+
+  it.each([
+    ["a database error", new Dexie.DatabaseClosedError("the database was closed under us")],
+    ["a browser error", new DOMException("closed under us", "SecurityError")],
+    ["a TypeError", new TypeError("closed under us")],
+  ])("Unlock refused by %s shows plain words", async (_, err) => {
+    await unlockRefusedWith(err);
+    expect(await screen.findByRole("alert")).toHaveTextContent("The fingerprint did not work.");
+    expect(document.body).not.toHaveTextContent("closed under us");
+    expect(logged).toHaveBeenCalled();
+  });
+});

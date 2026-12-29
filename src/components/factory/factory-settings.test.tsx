@@ -1,3 +1,4 @@
+import Dexie from "dexie";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { create } from "qrcode";
@@ -307,5 +308,95 @@ describe("FactorySettings fails after leaving", () => {
     await user.tab();
     expect(await screen.findByText("The backend address was not saved.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Factory: these places in plain words (mw-mr4xgrw.247)", () => {
+  const logged = vi.fn();
+  const full = () => new DOMException("QuotaExceededError: the disk is full", "QuotaExceededError");
+  const webAuthn: PasskeyPort = {
+    isAvailable: () => true,
+    create: async () => ({ credentialId: new Uint8Array([1, 2, 3, 4]).buffer, prfSupported: true }),
+    getPrfSecret: async () => new Uint8Array(32).fill(7).buffer,
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.spyOn(console, "error").mockImplementation(logged);
+  });
+  afterEach(() => {
+    logged.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  async function shows(words: string, err: unknown) {
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("disk is full");
+    expect(logged).toHaveBeenCalledWith(err);
+  }
+
+  it("Make key", async () => {
+    const err = full();
+    vi.spyOn(factoryService, "makeKey").mockRejectedValueOnce(err);
+    const user = userEvent.setup();
+    renderFactorySettings();
+    await user.click(screen.getByRole("button", { name: "Make key" }));
+    await shows("The key was not made.", err);
+  });
+
+  it("Unlock, and the app's own refusal still says why", async () => {
+    const user = userEvent.setup();
+    const first = renderFactorySettings();
+    await user.click(screen.getByRole("button", { name: "Make key" }));
+    await screen.findByText(/Key made/);
+    first.unmount();
+    await endTheDay();
+    renderFactorySettings();
+    await user.click(await screen.findByRole("button", { name: "Unlock" }));
+    expect(await screen.findByText("Type your 12 words first.")).toBeInTheDocument();
+
+    const err = full();
+    vi.spyOn(factoryService, "unlockWithWords").mockRejectedValueOnce(err);
+    await user.click(screen.getByRole("button", { name: "Unlock" }));
+    await shows("The key was not unlocked.", err);
+  });
+
+  it("Remove fingerprint", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "x" })} passkeyPort={webAuthn}>
+          <FactorySettings />
+        </FactoryProvider>
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("button", { name: "Make key" }));
+    const remove = await screen.findByRole("button", { name: "Remove fingerprint" });
+    const err = full();
+    vi.spyOn(factoryService, "removeFingerprint").mockRejectedValueOnce(err);
+    await waitFor(() => expect(remove).toBeEnabled());
+    await user.click(remove);
+    await shows("The fingerprint was not removed.", err);
+  });
+
+  it("the notice after he leaves names what was not done, with none of the error's text", async () => {
+    const user = userEvent.setup();
+    let refuse!: (err: unknown) => void;
+    const made = vi.spyOn(factoryService, "makeKey").mockImplementationOnce(() => new Promise((_, reject) => (refuse = reject)));
+    render(
+      <ToastProvider>
+        <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "x" })} passkeyPort={noWebAuthn}>
+          <Leaving>
+            <FactorySettings />
+          </Leaving>
+        </FactoryProvider>
+      </ToastProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Make key" }));
+    await waitFor(() => expect(made).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "leave" }));
+    await act(async () => refuse(new Dexie.DatabaseClosedError("the disk is full")));
+    expect(await screen.findByText("The key was not made.")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("disk is full");
   });
 });

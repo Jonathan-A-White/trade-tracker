@@ -1,3 +1,4 @@
+import Dexie from "dexie";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -338,5 +339,67 @@ describe("The form door's Send fails after leaving", () => {
 
     expect(await screen.findByText("The store Aldi was not saved.")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+  });
+});
+
+describe("The form door: refused send in plain words (mw-mr4xgrw.247)", () => {
+  const logged = vi.fn();
+  const ready = () => fakeGrind([{ answer: "Ready to send.", form_values: [] }]).ask;
+  const values = { name: "Aldi", city: "Danbury", state: "CT", notes: "" };
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(logged);
+  });
+  afterEach(() => {
+    logged.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  async function send(onSubmit: () => Promise<void>) {
+    const user = userEvent.setup();
+    renderToLeave(
+      withTutor(ready(), <FormDoor form={STORE_FORM} command={storeSaveCommand(onSubmit)} values={values} onFill={() => true} />),
+    );
+    await user.click(screen.getByRole("button", OPEN));
+    await user.click(await screen.findByRole("button", { name: "Send" }));
+    return user;
+  }
+
+  it.each([
+    ["a database error", new Dexie.DatabaseClosedError("closed under us")],
+    ["a browser error", new DOMException("closed under us", "QuotaExceededError")],
+    ["a TypeError", new TypeError("closed under us")],
+  ])("%s shows plain words, without the command's name or the error's text", async (_, err) => {
+    await send(vi.fn().mockRejectedValue(err));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The Store form was not sent.");
+    expect(document.body).not.toHaveTextContent("closed under us");
+    expect(document.body).not.toHaveTextContent("store-save");
+    expect(logged).toHaveBeenCalledWith(err);
+  });
+
+  it("the app's own refusal still shows its words, without the command's name", async () => {
+    await send(vi.fn().mockRejectedValue(new Error("The phone is full.")));
+    expect((await screen.findByRole("alert")).textContent).toBe("The phone is full.");
+  });
+
+  it("after he leaves, the notice says the plain words once and Try again is refused the same way", async () => {
+    let refuse!: (err: unknown) => void;
+    const onSubmit = vi.fn().mockImplementationOnce(() => new Promise<void>((_, reject) => (refuse = reject)));
+    const user = await send(onSubmit);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "leave" }));
+    await act(async () => refuse(new Dexie.DatabaseClosedError("closed under us")));
+    expect(await screen.findByText("The Store form was not sent.")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("closed under us");
+  });
+
+  it("the tutor's own call failing on a TypeError says nothing of its text", async () => {
+    const err = new TypeError("closed under us");
+    const user = userEvent.setup();
+    render(withTutor(fakeGrind([err]).ask, <FormDoor form={STORE_FORM} command={storeSaveCommand(vi.fn())} values={values} onFill={() => true} />));
+    await user.click(screen.getByRole("button", OPEN));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.");
+    expect(document.body).not.toHaveTextContent("closed under us");
+    expect(logged).toHaveBeenCalledWith(err);
   });
 });

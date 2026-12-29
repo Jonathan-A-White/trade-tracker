@@ -5,6 +5,7 @@ import { useAlive } from "pwa-kit/alive";
 import { useLiveQuery } from "dexie-react-hooks";
 import { MicRow } from "@/components/forms/mic-row";
 import { useFactory } from "@/factory";
+import { ownWords } from "@/core/own-words";
 import { SaveError } from "@/components/feedback/save-error";
 import { REMOVE_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
 import { FamilyRepository } from "@/db/repositories/family-repository";
@@ -71,10 +72,6 @@ function readFeed(before: FeedSeen | null, alerts: FamilyAlert[]): FeedSeen {
     }
   }
   return { confirmation, lastMail };
-}
-
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : "That did not work.";
 }
 
 function shortKey(hex: string): string {
@@ -163,7 +160,7 @@ function Cards() {
       }
     } catch (err) {
       console.error(err);
-      if (!sayIfLeft(err, "The card was not added.", add)) setError(messageOf(err));
+      if (!sayIfLeft(err, "The card was not added.", add)) setError(ownWords(err, "The card was not added."));
     }
   }
 
@@ -305,7 +302,8 @@ export function FamilySection() {
         setSeen((before) => readFeed(before, page.alerts));
         setError(null);
       } catch (err) {
-        if (current) setError(messageOf(err));
+        console.error(err);
+        if (current) setError(ownWords(err, "Could not read the family's mail. Please try again."));
       } finally {
         polling = false;
       }
@@ -316,7 +314,8 @@ export function FamilySection() {
         if (current) setAddress(found);
       })
       .catch((err) => {
-        if (current) setError(messageOf(err));
+        console.error(err);
+        if (current) setError(ownWords(err, "Could not get the family's address. Please try again."));
       });
     void poll();
     const timer = setInterval(poll, ALERT_POLL_MS);
@@ -365,7 +364,7 @@ export function FamilySection() {
       if (alive()) setAddress(found);
     } catch (err) {
       console.error(err);
-      if (!sayIfLeft(err, "Family was not turned on.", turnOn)) setError(messageOf(err));
+      if (!sayIfLeft(err, "Family was not turned on.", turnOn)) setError(ownWords(err, "Family was not turned on. Please try again."));
     } finally {
       if (alive()) setBusy(false);
     }

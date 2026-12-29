@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openWithin, LaunchTimeout } from "pwa-kit/launch-gate";
 import type { LaunchPhase, LaunchTiming } from "pwa-kit/launch-gate";
+import { ownWords } from "@/core/own-words";
 import { isRefusal, type AlertsClient, type FamilyAlert } from "@/family/alerts-client";
 
 /** How often an open screen reads the feed again. A push, coming back to the app or the network wakes it sooner. */
@@ -95,8 +96,10 @@ function messageOf(err: unknown, timing: Required<LaunchTiming>): string {
     const seconds = Math.max(1, Math.round(timing.timeoutMs / 1000));
     return `The backend did not answer in ${seconds} second${seconds === 1 ? "" : "s"}.`;
   }
-  if (err instanceof Error && err.message && err.message !== "Failed to fetch") return err.message;
-  return "Could not reach the backend. Check the connection.";
+  const unreached = "Could not reach the backend. Check the connection.";
+  // the browser's words for a fetch that never got through
+  if (err instanceof TypeError && err.message === "Failed to fetch") return unreached;
+  return ownWords(err, unreached, "The family's alerts could not be read. Please try again.");
 }
 
 /** The feed for `client`; null (Family Off, no key, no licence) reads nothing and shows what was kept. */
@@ -174,6 +177,7 @@ export function useAlerts(client: AlertsClient | null, options: UseAlertsOptions
         setError(null);
         setPhase("ready");
       } catch (err) {
+        console.error(err);
         if (!current) return;
         setError(messageOf(err, { slowAfterMs, tryAgainAfterMs, timeoutMs }));
         setPhase("failed");

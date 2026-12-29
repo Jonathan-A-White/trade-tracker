@@ -1,3 +1,7 @@
+import Dexie from "dexie";
+import * as apiModule from "@/ynab/api";
+import * as cacheModule from "@/ynab/cache";
+import * as disconnectModule from "@/ynab/disconnect";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
@@ -387,5 +391,76 @@ describe("Settings > YNAB", () => {
     expect(localStorage.getItem(YNAB_TOKEN_KEY)).toBeNull();
     expect(await db.ynabCategories.count()).toBe(0);
     expect(await db.ynabPayeeRules.count()).toBe(0);
+  });
+
+  describe("these places in plain words (mw-mr4xgrw.247)", () => {
+    const logged = vi.fn();
+    const closed = () => new Dexie.DatabaseClosedError("the database was closed under us");
+    beforeEach(() => {
+      vi.spyOn(console, "error").mockImplementation(logged);
+    });
+    afterEach(() => {
+      logged.mockReset();
+      vi.restoreAllMocks();
+    });
+
+    async function shows(words: string, err: unknown) {
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent("closed under us");
+      expect(logged).toHaveBeenCalledWith(err);
+    }
+
+    async function upToTheBudgets(user: ReturnType<typeof userEvent.setup>) {
+      renderSettings();
+      await user.click(await screen.findByRole("button", { name: "Make key" }));
+      await turnOn(user);
+      await user.type(await screen.findByLabelText("Personal Access Token"), TOKEN);
+      await user.click(screen.getByRole("button", { name: "Check" }));
+    }
+
+    async function connect(user: ReturnType<typeof userEvent.setup>) {
+      await upToTheBudgets(user);
+      await user.click(await screen.findByRole("button", { name: "Our Budget" }));
+      await screen.findByText("Connected as Our Budget");
+    }
+
+    it("Check", async () => {
+      const err = closed();
+      const client = apiModule.createYnabClient(TOKEN);
+      vi.spyOn(apiModule, "createYnabClient").mockReturnValue({ ...client, budgets: () => Promise.reject(err) });
+      await upToTheBudgets(userEvent.setup());
+      await shows("The token was not checked. Please try again.", err);
+    });
+
+    it("choosing a budget", async () => {
+      const err = closed();
+      vi.spyOn(cacheModule, "connectBudget").mockRejectedValueOnce(err);
+      const user = userEvent.setup();
+      await upToTheBudgets(user);
+      await user.click(await screen.findByRole("button", { name: "Our Budget" }));
+      await shows("YNAB was not connected to Our Budget.", err);
+    });
+
+    it("Refresh, and the app's own refusal still says why", async () => {
+      const user = userEvent.setup();
+      await connect(user);
+      vi.spyOn(tokenModule, "openToken").mockResolvedValueOnce(null);
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+      expect(await screen.findByText(/The token could not be opened/)).toBeInTheDocument();
+
+      const err = closed();
+      vi.spyOn(tokenModule, "openToken").mockRejectedValueOnce(err);
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+      await shows("YNAB was not refreshed.", err);
+    });
+
+    it("turning it off", async () => {
+      const user = userEvent.setup();
+      await connect(user);
+      const err = closed();
+      vi.spyOn(disconnectModule, "disconnectYnab").mockRejectedValueOnce(err);
+      await user.click(screen.getByRole("switch", { name: "Connect YNAB" }));
+      await shows("YNAB was not turned off.", err);
+    });
   });
 });

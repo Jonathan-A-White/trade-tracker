@@ -1,3 +1,4 @@
+import Dexie from "dexie";
 import { db } from "@/db/database";
 import { ItemRepository } from "@/db/repositories/item-repository";
 import { TripItemRepository } from "@/db/repositories/trip-item-repository";
@@ -865,5 +866,37 @@ describe("a receipt line placed on an older trip keeps the newer price", () => {
 
     expect((await db.items.get(item.id))?.currentPrice).toBe(3.29);
     expect((await entryAt(item.id, 3.29)).map((e) => e.recordedAt)).toEqual([today]);
+  });
+});
+
+describe("reconcileReceipt: these places in plain words (mw-mr4xgrw.247)", () => {
+  const logged = vi.fn();
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(logged);
+  });
+  afterEach(() => {
+    logged.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  async function sendRefusedWith(err: unknown) {
+    const client: ReceiptClient = { send: () => Promise.reject(err), awaitAnswer: () => Promise.reject(new Error("not reached")) };
+    const outcome = await reconcileReceipt(client, { store: "Trader Joe's", lines: [] }, []);
+    return outcome.ok ? null : outcome.error;
+  }
+
+  it.each([
+    ["a database error", new Dexie.DatabaseClosedError("closed under us"), "The receipt could not be sent. Please try again."],
+    ["a browser error", new DOMException("closed under us", "DataError"), "The receipt could not be sent. Please try again."],
+    ["a TypeError", new TypeError("closed under us"), "The receipt could not be sent. Check the connection and try again."],
+  ])("%s shows plain words", async (_, err, words) => {
+    expect(await sendRefusedWith(err)).toBe(words);
+    expect(logged).toHaveBeenCalledWith("Failed to send the receipt:", err);
+  });
+
+  it("a worded refusal still says why, and is logged", async () => {
+    const err = new Error("The factory is locked.");
+    expect(await sendRefusedWith(err)).toBe("The receipt could not be sent: The factory is locked.");
+    expect(logged).toHaveBeenCalledWith("Failed to send the receipt:", err);
   });
 });

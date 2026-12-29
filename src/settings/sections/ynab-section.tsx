@@ -4,6 +4,7 @@ import { link } from "pwa-kit/settings";
 import { useAlive } from "pwa-kit/alive";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useFactory } from "@/factory";
+import { ownWords } from "@/core/own-words";
 import { useSayIfLeft } from "@/hooks/use-save";
 import { useSaveOnLeaving } from "@/hooks/use-save-on-leaving";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
@@ -28,10 +29,6 @@ const spendKept = (text: string) => Number(text) > 0;
 const chargesKept = (text: string) => Math.floor(Number(text)) >= 1;
 const INPUT_CLASS =
   "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-50";
-
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : "That did not work.";
-}
 
 export function YnabSection() {
   const { door, getKey } = useFactory();
@@ -87,7 +84,7 @@ export function YnabSection() {
         await turnOff();
       } catch (err) {
         console.error(err);
-        if (!sayIfLeft(err, "YNAB was not turned off.", turnOff)) setError(messageOf(err));
+        if (!sayIfLeft(err, "YNAB was not turned off.", turnOff)) setError(ownWords(err, "YNAB was not turned off."));
       } finally {
         if (alive()) setBusy(false);
       }
@@ -106,9 +103,10 @@ export function YnabSection() {
       setBudgets(list);
       if (list.length === 0) setError("YNAB has no budget for this token.");
     } catch (err) {
+      console.error(err);
       if (!alive()) return;
       if (err instanceof YnabRefusedError) reset();
-      setError(messageOf(err));
+      setError(ownWords(err, "The token was not checked. Please try again."));
     } finally {
       if (alive()) setBusy(false);
     }
@@ -142,9 +140,10 @@ export function YnabSection() {
       if (alive()) reset();
     } catch (err) {
       console.error(err);
-      if (sayIfLeft(err, `YNAB was not connected to ${budget.name}.`, connect)) return;
+      const notConnected = `YNAB was not connected to ${budget.name}.`;
+      if (sayIfLeft(err, notConnected, connect)) return;
       if (err instanceof YnabRefusedError) reset();
-      setError(messageOf(err));
+      setError(ownWords(err, notConnected));
     } finally {
       if (alive()) setBusy(false);
     }
@@ -167,7 +166,7 @@ export function YnabSection() {
       await refresh();
     } catch (err) {
       console.error(err);
-      if (!sayIfLeft(err, "YNAB was not refreshed.", refresh)) setError(messageOf(err));
+      if (!sayIfLeft(err, "YNAB was not refreshed.", refresh)) setError(ownWords(err, "YNAB was not refreshed."));
     } finally {
       if (alive()) setBusy(false);
     }

@@ -346,7 +346,8 @@ function useReceipt(opts: {
     };
     run().catch((err: unknown) => {
       if (!current || abort.signal.aborted) return;
-      fail(err instanceof Error && err.message ? err.message : "The receipt could not be read. Choose by hand.");
+      console.error(err);
+      fail(ownWords(err, "The receipt could not be read. Choose by hand."));
     });
     return () => {
       current = false;

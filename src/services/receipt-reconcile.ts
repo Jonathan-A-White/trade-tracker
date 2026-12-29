@@ -1,4 +1,5 @@
 import type { GristAnswer, Photo } from "@/factory/mill";
+import { isPhoneFailure, ownWords } from "@/core/own-words";
 import { db } from "@/db/database";
 import { TripItemRepository } from "@/db/repositories/trip-item-repository";
 import { ItemRepository } from "@/db/repositories/item-repository";
@@ -109,9 +110,12 @@ function tooLargeSentence(
 }
 
 function describeFailure(err: unknown): string {
-  const message = err instanceof Error ? err.message.trim() : "";
-  return message
-    ? `The receipt could not be sent: ${message}`
+  console.error("Failed to send the receipt:", err);
+  const why = ownWords(err, "").trim();
+  if (why) return `The receipt could not be sent: ${why}`;
+  // a TypeError is what a dropped fetch is; the phone's own failure is not the connection's
+  return isPhoneFailure(err) && !(err instanceof TypeError)
+    ? "The receipt could not be sent. Please try again."
     : "The receipt could not be sent. Check the connection and try again.";
 }
 

@@ -4,6 +4,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Link } from "react-router";
 import type { Photo } from "@/factory/mill";
 import { db } from "@/db/database";
+import { ownWords } from "@/core/own-words";
 import { ReceiptCamera } from "@/components/scanner/receipt-camera";
 import { formatCurrency } from "@/core/pricing";
 import { doorWords } from "@/factory/door-words";
@@ -229,7 +230,8 @@ export function ReceiptReconcileCard({ tripId, onTotal }: ReceiptReconcileCardPr
     try {
       await unlock();
     } catch (err) {
-      setUnlockError(err instanceof Error ? err.message : "The fingerprint did not open the key.");
+      console.error("Failed to unlock the key:", err);
+      setUnlockError(ownWords(err, "The fingerprint did not open the key."));
     } finally {
       setUnlocking(false);
     }

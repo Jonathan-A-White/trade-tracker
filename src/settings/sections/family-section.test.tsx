@@ -1,3 +1,4 @@
+import Dexie from "dexie";
 import { endTheDay } from "@/test/end-the-day";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -14,6 +15,7 @@ import type { PasskeyPort } from "@/services/passkey";
 import { ALERT_POLL_MS } from "@/family/alerts-client";
 import { fakeAlerts } from "@/family/fake-alerts";
 import type { FakeAlerts } from "@/family/fake-alerts";
+import * as connections from "../connections";
 import { setFamilyOn, setYnabOn } from "../connections";
 
 const checkedAt = "2026-10-30T00:00:00.000Z";
@@ -458,5 +460,76 @@ describe("Settings > Family", () => {
     await makeKeyAndTurnOn(user, container);
     expect(await within(family(container)).findByText("This backend does not keep alerts yet.")).toBeInTheDocument();
     expect(within(family(container)).getByRole("switch", { name: "Family alerts" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  describe("these places in plain words (mw-mr4xgrw.247)", () => {
+    const logged = vi.fn();
+    beforeEach(() => {
+      vi.spyOn(console, "error").mockImplementation(logged);
+    });
+    afterEach(() => {
+      logged.mockReset();
+      vi.restoreAllMocks();
+    });
+
+    /** The fake backend, but the calls `fails` picks are dropped with `err`. */
+    function drop(fails: (url: string) => boolean, err: Error) {
+      vi.stubGlobal("fetch", ((input, init) => (fails(String(input)) ? Promise.reject(err) : backend.fetch(input, init))) as typeof fetch);
+    }
+
+    it("turning Family on: a refused write says it was not turned on", async () => {
+      const err = new Dexie.DatabaseClosedError("the database was closed under us");
+      vi.spyOn(connections, "setFamilyOn").mockRejectedValueOnce(err);
+      const user = userEvent.setup();
+      const { container } = renderSettings();
+      await makeKeyAndTurnOn(user, container);
+      expect(await within(family(container)).findByText("Family was not turned on. Please try again.")).toBeInTheDocument();
+      expect(family(container)).not.toHaveTextContent("closed under us");
+      expect(logged).toHaveBeenCalledWith(err);
+    });
+
+    it("reading the family's mail: a phone failure shows none of its own text", async () => {
+      const err = new DOMException("QuotaExceededError: the disk is full", "QuotaExceededError");
+      drop((url) => url.includes("/alerts?since="), err as unknown as Error);
+      const user = userEvent.setup();
+      const { container } = renderSettings();
+      await makeKeyAndTurnOn(user, container);
+      expect(await within(family(container)).findByText("Could not read the family's mail. Please try again.")).toBeInTheDocument();
+      expect(family(container)).not.toHaveTextContent("disk is full");
+      expect(logged).toHaveBeenCalledWith(err);
+    });
+
+    it("asking for the address again: a phone failure shows none of its own text", async () => {
+      const err = new DOMException("cannot read properties of undefined", "UnknownError");
+      let asked = 0;
+      // the first ask is the switch's; the second is the open row's. The feed is left unanswered, as its answer would clear the line.
+      vi.stubGlobal("fetch", ((input, init) => {
+        if (String(input).includes("/alerts?since=")) return new Promise<Response>(() => {});
+        if (String(input).endsWith("/alerts/address") && ++asked > 1) return Promise.reject(err);
+        return backend.fetch(input, init);
+      }) as typeof fetch);
+      const user = userEvent.setup();
+      const { container } = renderSettings();
+      await makeKeyAndTurnOn(user, container);
+      expect(await within(family(container)).findByText("Could not get the family's address. Please try again.")).toBeInTheDocument();
+      expect(family(container)).not.toHaveTextContent("cannot read properties");
+      expect(logged).toHaveBeenCalledWith(err);
+    });
+
+    it("adding a card: a database refusal says it was not added, the app's own refusal still says why", async () => {
+      const user = userEvent.setup();
+      const { container } = renderSettings();
+      await makeKeyAndTurnOn(user, container);
+      const row = family(container);
+      await user.click(await within(row).findByRole("button", { name: "Add card" }));
+      expect(await within(row).findByText("The last four is four digits.")).toBeInTheDocument();
+
+      const err = new Dexie.DatabaseClosedError("the database was closed under us");
+      vi.spyOn(FamilyRepository.prototype, "addCard").mockRejectedValueOnce(err);
+      await user.click(within(row).getByRole("button", { name: "Add card" }));
+      expect(await within(row).findByText("The card was not added.")).toBeInTheDocument();
+      expect(row).not.toHaveTextContent("closed under us");
+      expect(logged).toHaveBeenCalledWith(err);
+    });
   });
 });
