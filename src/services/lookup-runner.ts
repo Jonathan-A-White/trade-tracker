@@ -9,6 +9,7 @@ import { PendingLookupRepository } from "@/db/repositories/pending-lookup-reposi
 import { GIVE_UP_AFTER_MS, RESEND_AFTER_MS, notBackAt, resendDueAt, type LookupWaitLimits } from "@/core/lookup-wait";
 import { parseItemAnswer } from "@/services/lookup-answer";
 import { matchLateReceiptLines } from "@/services/receipt-reconcile";
+import { isManualBarcode } from "@/services/trip-exchange-service";
 
 /** What one lookup sends: the app's input (schemas/item-from-photos-input-1.0) plus its photos. */
 export interface LookupRequest {
@@ -77,7 +78,8 @@ async function requestOf(lookup: PendingLookup): Promise<LookupRequest> {
   const item = mode === "estimate" ? await db.items.get(lookup.itemId) : undefined;
   if (mode === "estimate" && !item) throw new GristInputError("The item for this estimate is gone.");
   return {
-    barcode: lookup.barcode,
+    // our made-up barcode is not one he scanned; the schema wants a word, so the factory is told there is none
+    barcode: isManualBarcode(lookup.barcode) ? "none" : lookup.barcode,
     mode,
     categories: [...GROCERY_CATEGORIES],
     photos: await Promise.all(lookup.photos.map(toPhoto)),

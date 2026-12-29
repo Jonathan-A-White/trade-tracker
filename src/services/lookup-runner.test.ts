@@ -1289,6 +1289,75 @@ describe("LookupRunner estimate lookups", () => {
   });
 });
 
+describe("LookupRunner for an item saved with no barcode, no made-up barcode is sent", () => {
+  async function seedUnbarcodedLine() {
+    const trip = await startTrip();
+    const item = await itemRepo.create({
+      barcode: "",
+      name: "Farm Eggs",
+      currentPrice: 3.99,
+      unitType: "each",
+      category: "Dairy & Eggs",
+    });
+    expect(item.barcode).toMatch(/^manual-/);
+    const line = await tripItemRepo.addToTrip({
+      tripId: trip.id,
+      itemId: item.id,
+      price: 3.99,
+      quantity: 1,
+      onSale: false,
+    });
+    return { trip, item, line };
+  }
+
+  async function photoPrice() {
+    const seeded = await seedUnbarcodedLine();
+    const photo = new Blob(["tag"], { type: "image/jpeg" }) as unknown as globalThis.Blob;
+    const lookup = await lookups.create({
+      barcode: seeded.item.barcode,
+      tripId: seeded.trip.id,
+      photos: [photo],
+      mode: "price-only",
+      itemId: seeded.item.id,
+    });
+    return { ...seeded, lookup };
+  }
+
+  async function estimate() {
+    const seeded = await seedUnbarcodedLine();
+    const lookup = (await lookups.askForEstimate(seeded.line.id))!;
+    return { ...seeded, lookup };
+  }
+
+  const tagAnswer = { ...goodAnswer, name: "Farm Eggs", price: 4.49 };
+  const estimateAnswer = { ...goodAnswer, name: "Farm Eggs", price: null, estimatedPrice: 4.49 };
+
+  it.each([
+    ["photo price", "price-only", photoPrice, tagAnswer],
+    ["estimate", "estimate", estimate, estimateAnswer],
+  ])("%s: the request says none, and the answer still reaches the item", async (_, mode, ask, answer) => {
+    const { item, line, lookup } = await ask();
+    const fake = fakeClient();
+    makeRunner(fake.client);
+
+    await waitFor(() => expect(fake.waiting.has("direct:tx1")).toBe(true));
+    expect(fake.sent[0].mode).toBe(mode);
+    expect(fake.sent[0].barcode).toBe("none");
+    expect(JSON.stringify(fake.sent[0])).not.toContain("manual-");
+    expect((await lookups.getById(lookup.id))?.barcode).toBe(item.barcode);
+
+    fake.waiting.get("direct:tx1")!.resolve(answered("direct:tx1", answer));
+
+    await waitFor(async () => {
+      expect((await lookups.getById(lookup.id))?.status).toBe("applied");
+    });
+    expect((await db.tripItems.get(line.id))?.price).toBe(4.49);
+    expect((await db.tripItems.get(line.id))?.itemId).toBe(item.id);
+    expect((await lookups.getById(lookup.id))?.barcode).toBe(item.barcode);
+    expect((await itemRepo.getById(item.id))?.barcode).toBe(item.barcode);
+  });
+});
+
 /** Refuses the lookup row's writes that `refuses` picks, as a full phone does. */
 function refuseLookupWrite(refuses: (changes: Record<string, unknown>) => boolean) {
   const update = db.pendingLookups.update.bind(db.pendingLookups);
