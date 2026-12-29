@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.253
+_2026-12-29_
+- Fixed: Clear All Data now also removes waiting lookups, family cards and purchases not yet sent to YNAB, and says so before you confirm.
+
 ## 0.1.251
 _2026-12-29_
 - Fixed: Deleting a trip now also throws away its photos still waiting to be sent and the saved prices of items you had removed from it.
