@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.244
+_2026-12-29_
+- Fixed: When the phone itself fails in Family, YNAB, Factory, notifications, receipts or the tutor, you now see a plain sentence instead of technical error text.
+
 ## 0.1.242
 _2026-12-29_
 - Fixed: On a trip, an item with no price yet now says so instead of showing $0.00.
