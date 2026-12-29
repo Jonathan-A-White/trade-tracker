@@ -21,6 +21,12 @@ export interface FakeAlerts {
   refuse: { status: number; reason?: string } | null;
 }
 
+/**
+ * How many alerts the fakes of this test file have made. An id is never used twice in a file, so what an earlier test's phone still
+ * writes of its charge (sorted, owed a note) cannot hide a later test's. The seq starts from 1 in each fake, as in each family's feed.
+ */
+let made = 0;
+
 export function fakeAlerts(address = "abcdefg234567@alerts.example.test"): FakeAlerts {
   let seq = 0;
   const fake: FakeAlerts = {
@@ -29,9 +35,10 @@ export function fakeAlerts(address = "abcdefg234567@alerts.example.test"): FakeA
     refuse: null,
     receive: (alert) => {
       seq += 1;
-      const made: FamilyAlert = { id: `${seq}`.padStart(16, "0"), seq, ...alert };
-      fake.feed.push(made);
-      return made;
+      made += 1;
+      const arrived: FamilyAlert = { id: `${made}`.padStart(16, "0"), seq, ...alert };
+      fake.feed.push(arrived);
+      return arrived;
     },
     fetch: async (input, init) => {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
