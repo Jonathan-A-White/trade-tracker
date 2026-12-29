@@ -1071,3 +1071,36 @@ describe("the YNAB writer: the phone refuses after the merge patch (mw-mr4xgrw.2
     expect(ynab.transactions.map((t) => t.id)).toEqual(["bank-cleaners", "bank-taqueria"]);
   });
 });
+
+describe("the YNAB writer: Clear All Data while a send is out", () => {
+  it("a send that ends after the clear puts no queued write or link back, and the one behind it never goes", async () => {
+    await setup();
+    let answer: () => void = () => {};
+    let posted: () => void = () => {};
+    const out = new Promise<void>((resolve) => (posted = resolve));
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    const real = ynab.fetch;
+    const client = createYnabClient("good", async (input, init) => {
+      if ((init?.method ?? "GET") === "POST") {
+        posted();
+        await held;
+      }
+      return real(input, init);
+    });
+    stop();
+    writer = createYnabWriter({ getClient: async () => client, page });
+    stop = writer.start();
+    await writer.create(entry);
+    await writer.create({ ...entry, amount: 7 });
+    await out;
+
+    // the database's half of the clear; YNAB's disconnect comes after it, so the connection is still here
+    await new YnabOutboxRepository().clearAll();
+    answer();
+    await writer.settled();
+
+    expect(await db.ynabOutbox.count()).toBe(0);
+    expect(await db.ynabLinks.count()).toBe(0);
+    expect(posts()).toHaveLength(1);
+  });
+});

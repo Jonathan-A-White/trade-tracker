@@ -361,6 +361,8 @@ export class PendingLookupRepository {
       "rw",
       [db.pendingLookups, db.items, db.tripItems, db.priceHistory, db.trips, db.stores],
       async () => {
+        // gone since it was read above (Clear All Data, Discard): the answer makes no item of it
+        if (!(await db.pendingLookups.get(id))) return;
         const price = tagPrice(answer);
         const now = Date.now();
         let item = await db.items.where("barcode").equals(lookup.barcode).first();

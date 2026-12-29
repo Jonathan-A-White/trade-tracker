@@ -1,11 +1,30 @@
+import type { OutboxTable } from "pwa-kit/outbox";
 import { db } from "../database";
-import type { YnabLink, YnabOutboxItem } from "../../contracts/types";
+import type { YnabLink, YnabOutboxItem, YnabWrite } from "../../contracts/types";
 
 /** The YNAB outbox's table (the shape pwa-kit/outbox keeps) and the links from a local transaction to its YNAB id. */
 export class YnabOutboxRepository {
-  /** The Dexie table the outbox queues in. */
-  get table() {
-    return db.ynabOutbox;
+  /**
+   * The table the outbox queues in. Its put changes a row that is there and never makes one, so a send that ends after the queue
+   * was cleared (Clear All Data) leaves it empty.
+   */
+  get table(): OutboxTable<YnabWrite> {
+    return {
+      get: (clientId) => db.ynabOutbox.get(clientId),
+      add: (item) => db.ynabOutbox.add(item),
+      put: (item) => this.whileQueued(item.clientId, () => db.ynabOutbox.put(item)),
+      delete: (clientId) => db.ynabOutbox.delete(clientId),
+      toArray: () => db.ynabOutbox.toArray(),
+    };
+  }
+
+  /** Runs `write` only while the write `clientId` is still queued, in one transaction with that look; false when it is gone. */
+  async whileQueued(clientId: string, write: () => Promise<unknown>): Promise<boolean> {
+    return db.transaction("rw", [db.ynabOutbox, db.ynabLinks], async () => {
+      if (!(await db.ynabOutbox.get(clientId))) return false;
+      await write();
+      return true;
+    });
   }
 
   async list(): Promise<YnabOutboxItem[]> {
@@ -32,8 +51,11 @@ export class YnabOutboxRepository {
 
   /** Points every link to `fromId` at `toId` (the copy it was entered as was merged into the bank's import: the link is then the bank's). */
   async relink(fromId: string, toId: string): Promise<void> {
-    const links = (await db.ynabLinks.toArray()).filter((l) => l.ynabId === fromId);
-    for (const link of links) await db.ynabLinks.put({ ...link, ynabId: toId, bank: true });
+    // one transaction, so a clear of the links never falls between the read and the write
+    await db.transaction("rw", db.ynabLinks, async () => {
+      const links = (await db.ynabLinks.toArray()).filter((l) => l.ynabId === fromId);
+      for (const link of links) await db.ynabLinks.put({ ...link, ynabId: toId, bank: true });
+    });
   }
 
   /** Notes that the create is about to be posted: from here on, a retry looks in YNAB before it posts again. */
