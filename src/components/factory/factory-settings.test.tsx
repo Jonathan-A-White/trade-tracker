@@ -255,6 +255,7 @@ describe("FactorySettings fails after leaving", () => {
     const write = holdToRefuse(factoryService, "removeFingerprint");
 
     await press(user, "Remove fingerprint");
+    await press(user, "Remove");
     const words = "The fingerprint was not removed. no room";
     await leaveThenRefuse(user, write, words);
     await tryAgain(user, words);
@@ -378,6 +379,7 @@ describe("Factory: these places in plain words (mw-mr4xgrw.247)", () => {
     vi.spyOn(factoryService, "removeFingerprint").mockRejectedValueOnce(err);
     await waitFor(() => expect(remove).toBeEnabled());
     await user.click(remove);
+    await user.click(screen.getByRole("button", { name: "Remove" }));
     await shows("The fingerprint was not removed.", err);
   });
 
@@ -708,5 +710,90 @@ describe("Factory: a key being made, closed before the words (mw-mr4xgrw.326)", 
     expect(JSON.stringify(Object.entries({ ...localStorage }).sort())).toBe(before);
     expect(screen.getByRole("button", { name: "Unlock" })).toBeInTheDocument();
     expect(await vault.indexedDbSessionStore().get()).toBeNull();
+  });
+});
+
+describe("Factory: Remove fingerprint asks first (mw-mr4xgrw.329)", () => {
+  const TITLE = "Remove the fingerprint?";
+  const REST = " will then be the only way to open this key. If you did not write them down, keep the fingerprint: they cannot be shown again.";
+  const port: PasskeyPort = {
+    isAvailable: () => true,
+    create: async () => ({ credentialId: new Uint8Array([1, 2, 3, 4]).buffer, prfSupported: true }),
+    getPrfSecret: async () => new Uint8Array(32).fill(7).buffer,
+  };
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await endTheDay();
+  });
+
+  /** A fingerprint copy is kept and nobody has read the words: unlocks with the fingerprint and taps Remove fingerprint. */
+  async function unlockAndTapRemove(user: ReturnType<typeof userEvent.setup>) {
+    render(
+      <MemoryRouter>
+        <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "2026-10-10T00:00:00.000Z" })} passkeyPort={port}>
+          <FactorySettings />
+        </FactoryProvider>
+      </MemoryRouter>,
+    );
+    await user.click(screen.getByRole("button", { name: "Unlock with fingerprint" }));
+    const remove = await screen.findByRole("button", { name: "Remove fingerprint" });
+    await waitFor(() => expect(remove).toBeEnabled());
+    await user.click(remove);
+  }
+
+  async function seedKey() {
+    const storage = factoryService.browserStorage();
+    const made = await factoryService.makeKey(storage);
+    await factoryService.keepPublicKey(storage, made.publicKeyHex);
+    await factoryService.addFingerprint(storage, port, made.key);
+  }
+
+  it("Remove fingerprint warns when the fingerprint is the only way in", async () => {
+    await seedKey();
+    const user = userEvent.setup();
+    await unlockAndTapRemove(user);
+
+    expect(screen.getByRole("heading", { name: TITLE })).toBeInTheDocument();
+    expect(screen.getByText(`Your 12 words${REST}`)).toBeInTheDocument();
+    expect(factoryService.hasFingerprintCopy()).toBe(true);
+
+    await user.click(screen.getByRole("button", { name: "Keep it" }));
+    expect(screen.queryByRole("heading", { name: TITLE })).not.toBeInTheDocument();
+    expect(factoryService.hasFingerprintCopy()).toBe(true);
+    expect(screen.getByRole("button", { name: "Remove fingerprint" })).toBeEnabled();
+  });
+
+  it("a tap on the backdrop closes the question and deletes nothing", async () => {
+    await seedKey();
+    const user = userEvent.setup();
+    await unlockAndTapRemove(user);
+
+    // the backdrop has no role or words: it sits just before the question's card
+    await user.click(screen.getByRole("heading", { name: TITLE }).parentElement!.previousElementSibling!);
+    expect(screen.queryByRole("heading", { name: TITLE })).not.toBeInTheDocument();
+    expect(factoryService.hasFingerprintCopy()).toBe(true);
+  });
+
+  it("'Remove' in the question deletes the fingerprint copy", async () => {
+    await seedKey();
+    const user = userEvent.setup();
+    await unlockAndTapRemove(user);
+
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    expect(await screen.findByRole("button", { name: "Use fingerprint" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: TITLE })).not.toBeInTheDocument();
+    expect(factoryService.hasFingerprintCopy()).toBe(false);
+  });
+
+  it("a key with a passphrase copy is told the passphrase opens it too", async () => {
+    const storage = factoryService.browserStorage();
+    const made = await vault.generate();
+    await vault.saveVault(storage, await vault.wrap(made.key, { passphrase: "correct horse" }), "tradetracker-factory-key");
+    await factoryService.addFingerprint(storage, port, made.key);
+    const user = userEvent.setup();
+    await unlockAndTapRemove(user);
+
+    expect(screen.getByText(`Your 12 words, or the passphrase you made it with,${REST}`)).toBeInTheDocument();
   });
 });

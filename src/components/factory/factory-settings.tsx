@@ -7,6 +7,7 @@ import { useSayIfLeft } from "@/hooks/use-save";
 import { useSaveOnLeaving } from "@/hooks/use-save-on-leaving";
 import type { FactoryLicence } from "@/contracts/types";
 import { KeyQr } from "@/components/factory/key-qr";
+import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
 import { SettingRow } from "@/settings/setting-row";
 
 const LICENCE_TEXT: Record<FactoryLicence, string> = {
@@ -21,6 +22,8 @@ const inputClass =
   "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-50";
 
 const BACKEND_NOT_SAVED = "The backend address was not saved.";
+const ONLY_WAY_IN =
+  "will then be the only way to open this key. If you did not write them down, keep the fingerprint: they cannot be shown again.";
 
 /** The app's notice for a refusal that lands after he left: what was not done, then why when the factory says why. */
 function notDone(what: string, err: unknown): string {
@@ -58,6 +61,7 @@ export function FactorySettings() {
   const [error, setError] = useState<string | null>(null);
   const [phrase, setPhrase] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [askingRemove, setAskingRemove] = useState(false);
   const [backendDraft, setBackendDraft] = useState(backendUrl);
   // typed and not yet kept: a half-typed address must not be where lookups go, so nothing is written while he types
   const unsavedBackend = useRef<string | null>(null);
@@ -225,7 +229,7 @@ export function FactorySettings() {
         <button
           type="button"
           disabled={busy}
-          onClick={() => runFingerprint(removeFingerprint, "The fingerprint was not removed.")}
+          onClick={() => setAskingRemove(true)}
           className={buttonClass}
         >
           Remove fingerprint
@@ -288,6 +292,21 @@ export function FactorySettings() {
           />
         </label>
       </SettingRow>
+
+      {/* asked every time: nothing on the phone knows whether the 12 words were ever read. Last in the card, so its spacing adds no margin to the overlay */}
+      <ConfirmDialog
+        open={askingRemove}
+        title="Remove the fingerprint?"
+        message={`${hasPassphraseCopy ? "Your 12 words, or the passphrase you made it with," : "Your 12 words"} ${ONLY_WAY_IN}`}
+        confirmLabel="Remove"
+        cancelLabel="Keep it"
+        variant="danger"
+        onCancel={() => setAskingRemove(false)}
+        onConfirm={() => {
+          setAskingRemove(false);
+          void runFingerprint(removeFingerprint, "The fingerprint was not removed.");
+        }}
+      />
     </div>
   );
 }

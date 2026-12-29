@@ -245,6 +245,7 @@ describe("Settings > Factory > fingerprint", () => {
     const publicKey = localStorage.getItem(PUBLIC_KEY);
 
     await clickWhenEnabled(user, "Remove fingerprint");
+    await user.click(screen.getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(localStorage.getItem(FINGERPRINT_KEY)).toBeNull());
     expect(localStorage.getItem(CREDENTIAL_KEY)).toBeNull();
     expect(localStorage.getItem(PUBLIC_KEY)).toBe(publicKey);
