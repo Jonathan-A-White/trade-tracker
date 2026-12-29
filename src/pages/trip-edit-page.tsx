@@ -14,6 +14,7 @@ import { UndoNotice } from "@/components/undo-notice";
 import { useUndo } from "@/hooks/use-undo";
 import { SaveError } from "@/components/feedback/save-error";
 import { PUT_BACK_FAILED, REMOVE_FAILED, useSave } from "@/hooks/use-save";
+import { useLeave } from "@/hooks/use-leave";
 
 const tripRepo = new TripRepository();
 const tripItemRepo = new TripItemRepository();
@@ -24,6 +25,7 @@ export default function TripEditPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const alive = useAlive();
+  const leave = useLeave();
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editField, setEditField] = useState<"price" | "quantity" | null>(null);
@@ -136,8 +138,8 @@ export default function TripEditPage() {
       await tripRepo.updateSubtotal(id, subtotal);
     }, { left: "The changes to your trip were not saved." });
     setSaving(false);
-    if (saved && alive()) navigate(`/trips/${id}`);
-  }, [id, saving, navigate, trySave, alive]);
+    if (saved && alive()) leave(`/trips/${id}`);
+  }, [id, saving, leave, trySave, alive]);
 
   if (!trip) {
     return (

@@ -1,12 +1,13 @@
-import { useNavigate, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { useAlive } from "pwa-kit/alive";
 import { PageHeader } from "@/components/layout/page-header";
 import { ItemForm } from "@/components/forms/item-form";
 import { ItemRepository } from "@/db/repositories/item-repository";
 import type { UnitType } from "@/contracts/types";
+import { useLeave } from "@/hooks/use-leave";
 
 export function NewItemPage() {
-  const navigate = useNavigate();
+  const leave = useLeave();
   const alive = useAlive();
   const [searchParams] = useSearchParams();
   const barcodeFromUrl = searchParams.get("barcode") ?? "";
@@ -26,7 +27,7 @@ export function NewItemPage() {
       unitType: values.unitType as UnitType,
       category: values.category || undefined,
     });
-    if (alive()) navigate("/items");
+    if (alive()) leave("/items");
   }
 
   return (
@@ -38,7 +39,7 @@ export function NewItemPage() {
             barcodeFromUrl ? { barcode: barcodeFromUrl } : undefined
           }
           onSubmit={handleSubmit}
-          onCancel={() => navigate("/items")}
+          onCancel={() => leave("/items")}
         />
       </div>
     </div>

@@ -89,6 +89,7 @@ describe("Settings, Stores", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Edit Store" })).toBeInTheDocument();
     expect(await screen.findByLabelText("Store Name")).toHaveValue("Stop & Shpo");
-    expect(screen.getByRole("button", { name: "Delete Store" })).toBeInTheDocument();
+    // drawn only once the trips and prices that name the store have been counted
+    expect(await screen.findByRole("button", { name: "Delete Store" })).toBeInTheDocument();
   });
 });

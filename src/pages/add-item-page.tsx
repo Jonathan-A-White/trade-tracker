@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useParams, useSearchParams } from "react-router";
 import { useAlive } from "pwa-kit/alive";
 import { useLiveQuery } from "dexie-react-hooks";
 
@@ -12,12 +12,13 @@ import { PageHeader } from "@/components/layout/page-header";
 import { ItemForm } from "@/components/forms/item-form";
 import { formatCurrency } from "@/core/pricing";
 import { shownBarcode } from "@/services/trip-exchange-service";
+import { useLeave } from "@/hooks/use-leave";
 
 const tripItemRepo = new TripItemRepository();
 const itemRepo = new ItemRepository();
 
 export default function AddItemPage() {
-  const navigate = useNavigate();
+  const leave = useLeave();
   const alive = useAlive();
   const { id: tripIdParam } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
@@ -76,7 +77,7 @@ export default function AddItemPage() {
       });
 
       setQuantityPrompt(null);
-      if (alive()) navigate(returnPath);
+      if (alive()) leave(returnPath);
     } catch (err) {
       console.error("Failed to add item to trip:", err);
       alert("Failed to add item. Please try again.");
@@ -84,7 +85,7 @@ export default function AddItemPage() {
       savingRef.current = false;
       setAddingItemId(null);
     }
-  }, [quantityPrompt, navigate, resolveTargetTrip, returnPath, alive]);
+  }, [quantityPrompt, leave, resolveTargetTrip, returnPath, alive]);
 
   const handleCreateNewItem = useCallback(
     async (values: {

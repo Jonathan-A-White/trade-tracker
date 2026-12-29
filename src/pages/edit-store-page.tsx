@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useParams } from "react-router";
 import { useAlive } from "pwa-kit/alive";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/db/database";
@@ -8,12 +8,13 @@ import { StoreForm } from "@/components/forms/store-form";
 import { StoreRepository, storeInUseMessage } from "@/db/repositories/store-repository";
 import { SaveError } from "@/components/feedback/save-error";
 import { DELETE_FAILED, useSave } from "@/hooks/use-save";
+import { useLeave } from "@/hooks/use-leave";
 
 const storeRepo = new StoreRepository();
 
 export function EditStorePage() {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
+  const leave = useLeave();
   const alive = useAlive();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const { save: tryDelete, error: deleteError, clearError: clearDeleteError } = useSave();
@@ -34,13 +35,13 @@ export function EditStorePage() {
       state: values.state || undefined,
       notes: values.notes || undefined,
     });
-    if (alive()) navigate("/stores");
+    if (alive()) leave("/stores");
   }
 
   async function handleDelete() {
     if (!id) return;
     const words = { failed: DELETE_FAILED, left: `The store ${store?.name ?? ""} was not deleted.` };
-    if ((await tryDelete(() => storeRepo.delete(id), words)) && alive()) navigate("/stores");
+    if ((await tryDelete(() => storeRepo.delete(id), words)) && alive()) leave("/stores");
   }
 
   if (store === undefined) {
@@ -72,7 +73,7 @@ export function EditStorePage() {
         <StoreForm
           initialValues={{ name: store.name, city: store.city ?? "", state: store.state ?? "", notes: store.notes ?? "" }}
           onSubmit={handleSubmit}
-          onCancel={() => navigate("/stores")}
+          onCancel={() => leave("/stores")}
         />
 
         <div className="border-t dark:border-gray-700 pt-6">

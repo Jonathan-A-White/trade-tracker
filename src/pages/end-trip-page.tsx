@@ -1,6 +1,5 @@
 import { useState, useMemo, useCallback, useRef } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { useNavigate } from "react-router";
 import { useAlive } from "pwa-kit/alive";
 import { useSayIfLeft } from "@/hooks/use-save";
 import { TripRepository } from "@/db/repositories/trip-repository";
@@ -9,6 +8,7 @@ import { PendingLineRow } from "@/components/data-display/pending-line-row";
 import { ReceiptReconcileCard } from "@/components/data-display/receipt-reconcile-card";
 import { useTripLines } from "@/trips/use-trip-lines";
 import { useUnreadableNumber } from "@/hooks/use-unreadable-number";
+import { useLeave } from "@/hooks/use-leave";
 import { formatCurrency } from "@/core/pricing";
 import { countsTowardTotal, tripTotals } from "@/core/trip-totals";
 import { getTaxModule } from "@/core/tax";
@@ -17,7 +17,7 @@ import type { TaxEstimate } from "@/core/tax";
 const tripRepo = new TripRepository();
 
 export default function EndTripPage() {
-  const navigate = useNavigate();
+  const leave = useLeave();
   const alive = useAlive();
   const sayIfLeft = useSayIfLeft();
   const [typedTotal, setReceiptTotal] = useState<string | null>(null);
@@ -101,7 +101,7 @@ export default function EndTripPage() {
     const write = () => tripRepo.complete(trip.id, receiptTotal ? receiptValue : undefined);
     try {
       await write();
-      if (alive()) navigate("/");
+      if (alive()) leave("/");
     } catch (error) {
       console.error("Failed to save trip:", error);
       const words = store ? `The trip at ${store.name} was not saved.` : "Your trip was not saved.";
@@ -110,7 +110,7 @@ export default function EndTripPage() {
       savingRef.current = false;
       setSaving(false);
     }
-  }, [trip, receiptTotal, receiptValue, store, navigate, alive, sayIfLeft, refusesTotal]);
+  }, [trip, receiptTotal, receiptValue, store, leave, alive, sayIfLeft, refusesTotal]);
 
   if (!trip) {
     return (
@@ -296,7 +296,7 @@ export default function EndTripPage() {
           </button>
           <button
             type="button"
-            onClick={() => navigate("/trips/active")}
+            onClick={() => leave("/trips/active")}
             className="w-full rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-3 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors cursor-pointer"
           >
             Keep Shopping

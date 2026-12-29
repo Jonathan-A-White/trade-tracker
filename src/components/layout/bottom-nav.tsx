@@ -66,10 +66,14 @@ const tabs: NavTab[] = [
 export function BottomNav() {
   const location = useLocation();
 
+  // The screens each tab's own screens open: a path is a tab's when it is one of these or lies under one.
   function isActive(path: string) {
-    if (path === "/") return location.pathname === "/";
-    if (path === "/settings") return location.pathname.startsWith("/settings") || location.pathname.startsWith("/export");
-    return location.pathname.startsWith(path);
+    const under = (screen: string) => location.pathname === screen || location.pathname.startsWith(`${screen}/`);
+    // the Sort sheet and the clean-up are Home's; Home's own path has nothing under it
+    if (path === "/") return location.pathname === "/" || under("/sort") || under("/cleanup");
+    if (path === "/trips/history") return under("/trips");
+    if (path === "/settings") return ["/settings", "/export", "/stores", "/about"].some(under);
+    return under(path);
   }
 
   // The box ends at the floor above the phone's own bar; the ::after paints the nav's colour under it, in the strip that bar covers.

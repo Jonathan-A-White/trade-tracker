@@ -1,6 +1,5 @@
 import { useState, useCallback } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { useNavigate } from "react-router";
 import { useAlive } from "pwa-kit/alive";
 import { useSayIfLeft } from "@/hooks/use-save";
 import { db } from "@/db/database";
@@ -10,12 +9,13 @@ import { PageHeader } from "@/components/layout/page-header";
 import { StoreSelector } from "@/components/forms/store-selector";
 import { StoreForm } from "@/components/forms/store-form";
 import { useUnreadableNumber } from "@/hooks/use-unreadable-number";
+import { useLeave } from "@/hooks/use-leave";
 
 const tripRepo = new TripRepository();
 const storeRepo = new StoreRepository();
 
 export default function NewTripPage() {
-  const navigate = useNavigate();
+  const leave = useLeave();
   const alive = useAlive();
   const sayIfLeft = useSayIfLeft();
   const [showStoreForm, setShowStoreForm] = useState(false);
@@ -39,9 +39,9 @@ export default function NewTripPage() {
   const startTrip = useCallback(
     async (storeId: string, budget?: number) => {
       await tripRepo.create({ storeId, startedAt: Date.now(), budget });
-      if (alive()) navigate("/trips/active");
+      if (alive()) leave("/trips/active");
     },
-    [navigate, alive],
+    [leave, alive],
   );
 
   const handleStoreSelect = useCallback(
