@@ -1,11 +1,11 @@
-import { useNavigate } from "react-router";
 import { useAlive } from "pwa-kit/alive";
 import { PageHeader } from "@/components/layout/page-header";
 import { StoreForm } from "@/components/forms/store-form";
 import { StoreRepository } from "@/db/repositories/store-repository";
+import { useLeave } from "@/hooks/use-leave";
 
 export function NewStorePage() {
-  const navigate = useNavigate();
+  const leave = useLeave();
   const alive = useAlive();
   const storeRepo = new StoreRepository();
 
@@ -16,7 +16,7 @@ export function NewStorePage() {
       state: values.state || undefined,
       notes: values.notes || undefined,
     });
-    if (alive()) navigate("/stores");
+    if (alive()) leave("/stores");
   }
 
   return (
@@ -25,7 +25,7 @@ export function NewStorePage() {
       <div className="flex-1 px-4 py-4">
         <StoreForm
           onSubmit={handleSubmit}
-          onCancel={() => navigate("/stores")}
+          onCancel={() => leave("/stores")}
         />
       </div>
     </div>

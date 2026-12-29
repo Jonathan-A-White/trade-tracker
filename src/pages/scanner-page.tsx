@@ -7,12 +7,14 @@ import { TripItemRepository } from "@/db/repositories/trip-item-repository";
 import { isPrice } from "@/db/repositories/price-history-repository";
 import { ScannerViewfinder } from "@/components/scanner/scanner-viewfinder";
 import { formatCurrency } from "@/core/pricing";
+import { useLeave } from "@/hooks/use-leave";
 
 const tripItemRepo = new TripItemRepository();
 
 export default function ScannerPage() {
   const navigate = useNavigate();
   const alive = useAlive();
+  const leave = useLeave();
   // on an ended trip's Edit page the route names the trip; on the live trip it does not
   const { id: tripIdParam } = useParams<{ id: string }>();
   const basePath = tripIdParam ? `/trips/${tripIdParam}/edit` : "/trips/active";
@@ -75,8 +77,8 @@ export default function ScannerPage() {
   }, [foundItem, quantity, weightLbs, adding, tripIdParam]);
 
   const handleClose = useCallback(() => {
-    navigate(basePath);
-  }, [navigate, basePath]);
+    leave(basePath);
+  }, [leave, basePath]);
 
   const handleScanAgain = useCallback(() => {
     setFoundItem(null);
