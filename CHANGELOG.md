@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.240
+_2026-12-29_
+- Fixed: A trip file from an AI now finds an item saved without its barcode's leading zero instead of adding it again, and a date it cannot read is refused instead of becoming today.
+
 ## 0.1.239
 _2026-12-29_
 - Fixed: if unpacking a file, a Factory key action or turning off notifications fails after you leave the screen, the app now tells you, and a full phone no longer blanks the screen when you change the theme.
