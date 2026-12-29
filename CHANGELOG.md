@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.248
+_2026-12-29_
+- Fixed: A store, item or trip that is no longer there now says it was not found instead of loading for ever.
+
 ## 0.1.247
 _2026-12-29_
 - Fixed: if you leave the screen while a Factory key is being made, its 12 words are still shown to you.
