@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useAlive } from "pwa-kit/alive";
+import { ownWords } from "@/core/own-words";
 import { useSayIfLeft } from "@/hooks/use-save";
 import { FORM_START, applyValues, argsOf, oneQuestion, requiredFilled } from "voice-kit/forms";
 import type { FormSpec } from "voice-kit/forms";
@@ -32,10 +33,6 @@ type Phase =
   | { name: "sending" }
   | { name: "failed"; detail: string }
   | { name: "refused"; why: string };
-
-function failureDetail(err: unknown): string {
-  return err instanceof Error && err.message ? err.message : "Something went wrong.";
-}
 
 /**
  * 'Let the tutor do it': a button at the top of a form and, once tapped, a panel where the tutor asks one
@@ -94,32 +91,52 @@ export function FormDoor({ form, command, values, onFill, saysRefusalItself = fa
       setPhase({ name: "idle" });
     } catch (err) {
       if (signal.aborted || !alive()) return;
-      setPhase({ name: "failed", detail: failureDetail(err) });
+      console.error(err);
+      setPhase({ name: "failed", detail: ownWords(err, "Something went wrong.") });
     }
   }
 
   async function send(): Promise<void> {
     const current = latest.current;
     setPhase({ name: "sending" });
-    const registry = defineRegistry({ commands: [current.command] });
-    const { name } = current.command;
+    const command = current.command;
+    // the registry gives a refusal as text, the command's name before it: what was thrown is kept, to say only what is for him
+    let thrown: { err: unknown } | undefined;
+    const registry = defineRegistry({
+      commands: [
+        {
+          ...command,
+          run: async (given) => {
+            try {
+              return await command.run(given);
+            } catch (err) {
+              console.error(err);
+              thrown = { err };
+              throw err;
+            }
+          },
+        },
+      ],
+    });
+    const { name } = command;
     const args = argsOf(current.form, current.values);
     const ran = await registry.run(name, args);
+    const notSent = `The ${current.form.name} form was not sent.`;
+    // empty when there is nothing to say past notSent
+    const why = ran.ok ? "" : thrown ? ownWords(thrown.err, "") : ran.why;
     if (!ran.ok && !saysRefusalItself) {
       const again = async () => {
         const retried = await registry.run(name, args);
         if (!retried.ok) throw new Error(retried.why);
       };
-      // the registry puts the command's own name before its reason; that name is no word of his
-      const why = ran.why.replace(`${name} failed: `, "");
-      if (sayIfLeft(new Error(why), `The ${current.form.name} form was not sent. ${why}`, again)) return;
+      if (sayIfLeft(new Error(why || notSent), why ? `${notSent} ${why}` : notSent, again)) return;
     }
     if (!alive()) return;
     if (ran.ok) {
       setOpen(false);
       setPhase({ name: "idle" });
     } else {
-      setPhase({ name: "refused", why: ran.why });
+      setPhase({ name: "refused", why: why || notSent });
     }
   }
 
