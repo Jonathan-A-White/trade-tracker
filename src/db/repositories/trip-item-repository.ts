@@ -54,6 +54,7 @@ export class TripItemRepository {
             itemId: input.itemId,
             storeId: trip.storeId,
             tripItemId: existing.id,
+            tripId: input.tripId,
             price: input.price,
             recordedAt: (await datePaid(input.itemId, trip, Date.now(), existing.id)).paidAt,
           };
@@ -110,6 +111,7 @@ export class TripItemRepository {
           itemId: input.itemId,
           storeId: trip.storeId,
           tripItemId: tripItem.id,
+          tripId: input.tripId,
           price: input.price,
           recordedAt: (await datePaid(input.itemId, trip, Date.now(), tripItem.id)).paidAt,
         };

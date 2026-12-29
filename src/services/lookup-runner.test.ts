@@ -468,6 +468,44 @@ describe("LookupRunner", () => {
   });
 });
 
+describe("LookupRunner a lookup whose trip was deleted", () => {
+  it("never posts a lookup that was waiting to be sent when its trip was deleted", async () => {
+    const gone = await startTrip();
+    const kept = await startTrip();
+    await queueLookup(gone.id, "0044");
+    await queueLookup(kept.id, "0055");
+    await tripRepo.delete(gone.id);
+    const fake = fakeClient();
+
+    makeRunner(fake.client);
+
+    await waitFor(() => expect(fake.waiting.size).toBe(1));
+    expect(fake.sent.map((r) => r.barcode)).toEqual(["0055"]);
+  });
+
+  it("does not post one whose trip is deleted while an earlier lookup is being sent", async () => {
+    const kept = await startTrip();
+    const gone = await startTrip();
+    await queueLookup(kept.id, "0055");
+    await new Promise((r) => setTimeout(r, 2));
+    await queueLookup(gone.id, "0044");
+    const fake = fakeClient();
+    let post: (txid: string) => void = () => {};
+    fake.client.send = vi.fn((req: LookupRequest) => {
+      fake.sent.push(req);
+      return new Promise<string>((resolve) => (post = resolve));
+    });
+    makeRunner(fake.client);
+    await waitFor(() => expect(fake.sent).toHaveLength(1));
+
+    await tripRepo.delete(gone.id);
+    post("direct:tx1");
+
+    await waitFor(() => expect(fake.waiting.size).toBe(1));
+    expect(fake.sent.map((r) => r.barcode)).toEqual(["0055"]);
+  });
+});
+
 describe("LookupRunner price-only lookups", () => {
   async function seedKnownItem() {
     const trip = await startTrip();

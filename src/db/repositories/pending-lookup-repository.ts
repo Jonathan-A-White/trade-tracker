@@ -400,6 +400,7 @@ export class PendingLookupRepository {
               itemId: item.id,
               storeId: trip.storeId,
               tripItemId: line.id,
+              tripId: lookup.tripId,
               price,
               recordedAt: (await datePaid(item.id, trip, now, line.id)).paidAt,
             });
@@ -455,6 +456,7 @@ export class PendingLookupRepository {
               itemId: item.id,
               storeId: trip.storeId,
               tripItemId: line?.id ?? "",
+              tripId: lookup.tripId,
               price,
               recordedAt: paidAt,
             });

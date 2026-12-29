@@ -99,7 +99,11 @@ const ROW_SHAPES: Record<keyof ImportData, RowShape> = {
     optional: ["weightLbs", "bottleDeposit", "taxOverride", "pending", "priceFlag", "guess"],
     records: { guess: { texts: ["basis"] } },
   },
-  priceHistory: { texts: ["itemId", "storeId", "tripItemId"], numbers: ["price", "recordedAt"] },
+  priceHistory: {
+    texts: ["itemId", "storeId", "tripItemId", "tripId"],
+    numbers: ["price", "recordedAt"],
+    optional: ["tripId"],
+  },
 };
 
 /** How a file is read. The phone's own copy (a full backup, a move file) mends what it can; a file from elsewhere is only checked. */
