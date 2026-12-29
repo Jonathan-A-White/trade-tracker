@@ -1,4 +1,5 @@
 import Dexie from "dexie";
+import { vault } from "bsv-kit/bsv";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { create } from "qrcode";
@@ -165,6 +166,7 @@ describe("FactorySettings fails after leaving", () => {
   async function seedKey(fingerprint = false) {
     const storage = factoryService.browserStorage();
     const made = await factoryService.makeKey(storage);
+    await factoryService.keepPublicKey(storage, made.publicKeyHex);
     if (fingerprint) await factoryService.addFingerprint(storage, port, made.key);
     return made;
   }
@@ -512,5 +514,199 @@ describe("FactorySettings words after leaving (mw-mr4xgrw.307)", () => {
     const phrase = await screen.findByTestId("recovery-phrase");
     expect(phrase.textContent!.split(" ")).toHaveLength(12);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("Factory: a key being made, closed before the words (mw-mr4xgrw.326)", () => {
+  const prf = () => new Uint8Array(32).fill(7).buffer;
+  const passkey = () => ({ credentialId: new Uint8Array([1, 2, 3, 4]).buffer, prfSupported: true });
+  const answering: PasskeyPort = {
+    isAvailable: () => true,
+    create: async () => passkey(),
+    getPrfSecret: async () => prf(),
+  };
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await endTheDay();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  /** A fingerprint sheet that stands open until `answer`. */
+  function openPrompt() {
+    let answer: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (answer = resolve));
+    const create = vi.fn(async () => {
+      await gate;
+      return passkey();
+    });
+    return { create, answer: () => answer(), port: { ...answering, create } };
+  }
+
+  function launch(passkeyPort: PasskeyPort) {
+    localStorage.setItem("tradetracker-theme", "light");
+    return render(
+      <ToastProvider>
+        <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "2026-10-10T00:00:00.000Z" })} passkeyPort={passkeyPort}>
+          <MemoryRouter>
+            <nav>
+              <Link to="/">factory page</Link>
+              <Link to="/other">other page</Link>
+            </nav>
+            <Routes>
+              <Route path="/" element={<FactorySettings />} />
+              <Route path="/other" element={<p>on the other page</p>} />
+            </Routes>
+          </MemoryRouter>
+        </FactoryProvider>
+      </ToastProvider>,
+    );
+  }
+
+  async function tapMakeKey(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Make key" }));
+  }
+
+  /** The words on the page open the key that is kept. */
+  async function expectWordsOpenTheKeyKept() {
+    const phrase = (await screen.findByTestId("recovery-phrase")).textContent!;
+    expect(phrase.split(" ")).toHaveLength(12);
+    const opened = await factoryService.unlockWithWords(factoryService.browserStorage(), phrase);
+    expect(opened.publicKeyHex).toBe(localStorage.getItem(PUBLIC_KEY));
+  }
+
+  it("closed before the words: no key is kept, Make key is offered again and gives words that open it", async () => {
+    const user = userEvent.setup();
+    const sheet = openPrompt();
+    const first = launch(sheet.port);
+    await tapMakeKey(user);
+    await waitFor(() => expect(sheet.create).toHaveBeenCalled());
+    first.unmount();
+    await endTheDay();
+
+    launch(answering);
+    expect(factoryService.storedPublicKeyHex()).toBeNull();
+    await tapMakeKey(user);
+    await expectWordsOpenTheKeyKept();
+  });
+
+  it("a second Make key while the first is open gives the one key, and the words shown open it", async () => {
+    const user = userEvent.setup();
+    const sheet = openPrompt();
+    const made = vi.spyOn(factoryService, "makeKey");
+    launch(sheet.port);
+    await tapMakeKey(user);
+    await waitFor(() => expect(sheet.create).toHaveBeenCalled());
+    await user.click(screen.getByRole("link", { name: "other page" }));
+    await user.click(screen.getByRole("link", { name: "factory page" }));
+    await tapMakeKey(user);
+    await act(async () => sheet.answer());
+
+    await expectWordsOpenTheKeyKept();
+    expect(made).toHaveBeenCalledTimes(1);
+    expect(sheet.create).toHaveBeenCalledTimes(1);
+    const shown = screen.getByTestId("recovery-phrase").textContent!;
+    expect(screen.getByRole("alert")).toHaveTextContent(shown);
+  });
+
+  it("closed after the fingerprint copy was kept: after the day the key opens with the fingerprint", async () => {
+    const user = userEvent.setup();
+    const real = factoryService.addFingerprint;
+    let copied = false;
+    vi.spyOn(factoryService, "addFingerprint").mockImplementationOnce(async (...args) => {
+      await real(...args);
+      copied = true;
+      return new Promise<void>(() => {});
+    });
+    const first = launch(answering);
+    await tapMakeKey(user);
+    await waitFor(() => expect(copied).toBe(true));
+    first.unmount();
+    await endTheDay();
+
+    launch(answering);
+    await user.click(screen.getByRole("button", { name: "Unlock with fingerprint" }));
+    await screen.findByText("Key unlocked for today.");
+    expect(screen.queryByRole("button", { name: "Make key" })).not.toBeInTheDocument();
+  });
+
+  /** localStorage refuses the writes of these keys, and takes every other. */
+  function refuseWrites(...refused: string[]) {
+    const real = Storage.prototype.setItem;
+    return vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+      if (refused.includes(key)) throw new DOMException("no room", "QuotaExceededError");
+      real.call(this, key, value);
+    });
+  }
+
+  it("the public key's write refused with a fingerprint copy kept: the words are still given", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    refuseWrites(PUBLIC_KEY);
+    const user = userEvent.setup();
+    const first = launch(answering);
+    await tapMakeKey(user);
+
+    const phrase = (await screen.findByTestId("recovery-phrase")).textContent!;
+    expect(phrase.split(" ")).toHaveLength(12);
+    expect(screen.getByText("Key unlocked for today.")).toBeInTheDocument();
+    expect(screen.queryByText("The key was not made.")).not.toBeInTheDocument();
+    expect(logged).toHaveBeenCalledWith(expect.objectContaining({ message: "no room" }));
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(phrase);
+    first.unmount();
+    await endTheDay();
+
+    launch(answering);
+    await user.click(screen.getByRole("button", { name: "Unlock with fingerprint" }));
+    await screen.findByText("Key unlocked for today.");
+  });
+
+  it("the public key's write refused with no fingerprint copy: no key, it is said, and the day is locked", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    refuseWrites(PUBLIC_KEY);
+    const user = userEvent.setup();
+    launch(noWebAuthn);
+    await tapMakeKey(user);
+
+    expect(await screen.findByText("The key was not made.")).toBeInTheDocument();
+    expect(screen.queryByTestId("recovery-phrase")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Make key" })).toBeEnabled();
+    expect(factoryService.storedPublicKeyHex()).toBeNull();
+    expect(await vault.indexedDbSessionStore().get()).toBeNull();
+  });
+
+  it("the fingerprint copy half refused and the public key refused: nothing that reads as a key is left", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    refuseWrites(PUBLIC_KEY, "tradetracker-factory-fingerprint-credential");
+    const user = userEvent.setup();
+    launch(answering);
+    await tapMakeKey(user);
+
+    expect(await screen.findByText("The key was not made.")).toBeInTheDocument();
+    expect(factoryService.storedPublicKeyHex()).toBeNull();
+  });
+
+  it.each([
+    ["without a fingerprint copy", false],
+    ["with a fingerprint copy", true],
+  ])("a key another tab kept while the prompt was open (%s) is never written over", async (_, withCopy) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const user = userEvent.setup();
+    const sheet = openPrompt();
+    launch(sheet.port);
+    await tapMakeKey(user);
+    await waitFor(() => expect(sheet.create).toHaveBeenCalled());
+
+    const storage = factoryService.browserStorage();
+    const other = await factoryService.makeKey(storage);
+    await factoryService.keepPublicKey(storage, other.publicKeyHex);
+    if (withCopy) await factoryService.addFingerprint(storage, answering, other.key);
+    const before = JSON.stringify(Object.entries({ ...localStorage }).sort());
+    await act(async () => sheet.answer());
+
+    expect(await screen.findByText("A key is already stored on this device. Unlock it instead.")).toBeInTheDocument();
+    expect(screen.queryByTestId("recovery-phrase")).not.toBeInTheDocument();
+    expect(JSON.stringify(Object.entries({ ...localStorage }).sort())).toBe(before);
+    expect(screen.getByRole("button", { name: "Unlock" })).toBeInTheDocument();
+    expect(await vault.indexedDbSessionStore().get()).toBeNull();
   });
 });

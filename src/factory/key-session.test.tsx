@@ -1,5 +1,6 @@
 import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { vault } from "bsv-kit/bsv";
 import { MemoryRouter } from "react-router";
 import { FactoryProvider } from "@/factory";
 import { useKeySession } from "@/factory/key-session";
@@ -80,6 +81,18 @@ describe("the key session across a relaunch (the app closed and opened again)", 
     });
     expect(second.result.current.state).toBe("locked");
     expect(second.result.current.getKey()).toBeNull();
+  });
+});
+
+describe("an unlock kept for a key that was never stored (mw-mr4xgrw.326)", () => {
+  it("is dropped at launch, so getKey() gives no key the screen says is not there", async () => {
+    // the app closed after the day's session was started and before the public key was kept
+    await vault.createKeySession().setKey(new Uint8Array(32).fill(9));
+
+    const launched = launch({ now: Date.now() });
+    await waitFor(async () => expect(await vault.indexedDbSessionStore().get()).toBeNull());
+    expect(launched.result.current.state).toBe("no-key");
+    expect(launched.result.current.getKey()).toBeNull();
   });
 });
 

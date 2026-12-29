@@ -66,7 +66,8 @@ async function seedLockedKey(port: PasskeyPort) {
     </FactoryProvider>,
   );
   await user.click(screen.getByRole("button", { name: "make the key" }));
-  await waitFor(() => expect(localStorage.getItem("tradetracker-factory-fingerprint")).toBeTruthy());
+  // the public key is the last thing Make key keeps, after the fingerprint copy and the day's unlock
+  await waitFor(() => expect(localStorage.getItem("tradetracker-factory-public")).toBeTruthy());
   first.unmount();
   await endTheDay();
 }

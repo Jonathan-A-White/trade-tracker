@@ -6,7 +6,7 @@ import { licence } from "bsv-kit/bsv";
 import { db } from "@/db/database";
 import { FamilyRepository } from "@/db/repositories/family-repository";
 import { FactoryProvider, useFactory } from "@/factory";
-import { addFingerprint, browserStorage, makeKey, FACTORY_COLLECTION } from "@/services/factory-service";
+import { addFingerprint, browserStorage, keepPublicKey, makeKey, FACTORY_COLLECTION } from "@/services/factory-service";
 import type { PasskeyPort } from "@/services/passkey";
 import { YnabSection } from "@/settings/sections/ynab-section";
 import { ME_KEY } from "@/sort/waiting";
@@ -62,6 +62,7 @@ describe("a phone after restoreFromPack", () => {
     key = made.key;
     publicKeyHex = made.publicKeyHex;
     words = made.phrase;
+    await keepPublicKey(storage, publicKeyHex);
     await addFingerprint(storage, passkeysAt("old.example"), made.key);
     await sealToken(storage, made.key, TOKEN);
     localStorage.setItem("tradetracker-setting-ynab", "on");

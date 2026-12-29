@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { vault } from "bsv-kit/bsv";
 import type { FactoryDoorState } from "@/contracts/types";
 import {
   addFingerprint,
   hasFingerprintCopy,
-  makeKey as makeStoredKey,
+  keepPublicKey,
+  KEY_ALREADY_STORED,
+  makeKey as newKey,
+  otherKeyStored,
   removeFingerprint as removeStoredFingerprint,
   storedPublicKeyHex,
   unlockWithWords as unlockStoredWithWords,
@@ -27,9 +30,11 @@ export interface KeySession {
   /** Whether a fingerprint copy of the key is stored on this device. */
   hasFingerprint: boolean;
   /**
-   * Makes a key, unlocks it and, when WebAuthn is available, asks for the fingerprint at once and
-   * keeps the fingerprint copy. Resolves with the 12 words (shown once, never stored) and, when the
-   * fingerprint could not be set up, a plain sentence saying so; the key is made either way.
+   * Makes a key and, when WebAuthn is available, asks for the fingerprint at once and keeps the
+   * fingerprint copy; then unlocks it and keeps its public half, last, so an app closed before the
+   * words has no key it cannot open. Resolves with the 12 words (shown once, never stored) and, when
+   * the fingerprint could not be set up, a plain sentence saying so; the key is made either way.
+   * Called again while it runs, gives that same key and words.
    */
   makeKey(): Promise<MadeKeyResult>;
   /**
@@ -65,29 +70,62 @@ export function useKeySession(opts: {
   const [session] = useState(() => vault.createKeySession({ now }));
   const [unlocked, setUnlocked] = useState(false);
   const [publicKeyHex, setPublicKeyHex] = useState<string | null>(() => storedPublicKeyHex());
+  // The Make key still running, so a second tap gets its key and words and never makes another.
+  const making = useRef<Promise<MadeKeyResult> | null>(null);
 
   useEffect(() => {
     const stop = session.onChange(() => setUnlocked(session.getKey() !== null));
     // On launch: take back the unlock kept from earlier today, if there is one (onChange tells us).
-    void session.resume();
+    // One with no key stored is of a key never made (closed mid-way): drop it.
+    void session.resume().then((resumed) => {
+      if (resumed && !making.current && storedPublicKeyHex(storage) === null) void session.lock();
+    });
     return stop;
-  }, [session]);
+  }, [session, storage]);
 
-  const makeKey = useCallback(async (): Promise<MadeKeyResult> => {
-    const made = await makeStoredKey(storage);
-    await session.setKey(made.key);
-    setPublicKeyHex(made.publicKeyHex);
+  const makeAndKeep = useCallback(async (): Promise<MadeKeyResult> => {
+    const made = await newKey(storage);
     let fingerprintNote: string | null = null;
+    let copied = false;
     if (passkeyPort.isAvailable()) {
       try {
         await addFingerprint(storage, passkeyPort, made.key);
+        copied = true;
         setHasFingerprint(true);
       } catch (err) {
         fingerprintNote = describeUnlockError(err);
       }
     }
+    // Another tab may have stored a key while the prompt was open: it is never written over.
+    const refuseOther = () => {
+      if (!otherKeyStored(storage, made.publicKeyHex)) return;
+      setPublicKeyHex(storedPublicKeyHex(storage));
+      setHasFingerprint(hasFingerprintCopy(storage));
+      throw new Error(KEY_ALREADY_STORED);
+    };
+    refuseOther(); // before the day's session, so that tab's unlock is left as it is
+    await session.setKey(made.key);
+    try {
+      refuseOther(); // nothing awaited between this look and the write
+      await keepPublicKey(storage, made.publicKeyHex);
+    } catch (err) {
+      // With a fingerprint copy kept the key exists, so its words must still be given.
+      if (!copied || otherKeyStored(storage, made.publicKeyHex)) {
+        await session.lock();
+        throw err;
+      }
+      console.error(err);
+    }
+    setPublicKeyHex(made.publicKeyHex);
     return { phrase: made.phrase, fingerprintNote };
   }, [storage, session, passkeyPort]);
+
+  const makeKey = useCallback((): Promise<MadeKeyResult> => {
+    making.current ??= makeAndKeep().finally(() => {
+      making.current = null;
+    });
+    return making.current;
+  }, [makeAndKeep]);
 
   const unlockWithWords = useCallback(
     async (input: string) => {

@@ -32,6 +32,7 @@ export const FACTORY_FINGERPRINT_CREDENTIAL_KEY = "tradetracker-factory-fingerpr
 
 export const WRONG_PASSPHRASE = "That passphrase does not open the stored key.";
 export const WRONG_WORDS = "Those 12 words are for a different key.";
+export const KEY_ALREADY_STORED = "A key is already stored on this device. Unlock it instead.";
 export const NOT_A_PHRASE =
   "That is not a valid 12-word recovery phrase. Check the spelling of each word.";
 
@@ -85,14 +86,22 @@ export function hasPassphraseCopy(storage: vault.Storage = browserStorage()): bo
   return publicKeyFromVaultJson(storage.get(FACTORY_VAULT_KEY)) !== null;
 }
 
-/** Makes a key and keeps its public half; the key itself is kept nowhere (see addFingerprint). */
+/** Whether a key other than this one is stored on this device. */
+export function otherKeyStored(storage: vault.Storage, publicKeyHex: string): boolean {
+  const stored = storedPublicKeyHex(storage);
+  return stored !== null && stored !== publicKeyHex;
+}
+
+/** Makes a key in memory and keeps nothing: keepPublicKey is the last step, once he can open it. */
 export async function makeKey(storage: vault.Storage): Promise<MadeKey> {
-  if (storedPublicKeyHex(storage) !== null) {
-    throw new Error("A key is already stored on this device. Unlock it instead.");
-  }
+  if (storedPublicKeyHex(storage) !== null) throw new Error(KEY_ALREADY_STORED);
   const made = await vault.generate();
-  await storage.set(FACTORY_PUBLIC_KEY, made.publicKeyHex);
   return { phrase: made.phrase, key: made.key, publicKeyHex: made.publicKeyHex };
+}
+
+/** Keeps a made key's public half; from here the device says it has a key. Ask otherKeyStored first. */
+export async function keepPublicKey(storage: vault.Storage, publicKeyHex: string): Promise<void> {
+  await storage.set(FACTORY_PUBLIC_KEY, publicKeyHex);
 }
 
 /**
@@ -141,7 +150,7 @@ export function hasFingerprintCopy(storage: vault.Storage = browserStorage()): b
 
 /**
  * Registers a passkey, reads its PRF secret and stores a copy of `key` wrapped by it.
- * Stores nothing when the passkey gives no PRF secret.
+ * Stores nothing when the passkey gives no PRF secret, or when another key was stored meanwhile.
  */
 export async function addFingerprint(
   storage: vault.Storage,
@@ -154,8 +163,10 @@ export async function addFingerprint(
   const secret = await port.getPrfSecret(passkey.credentialId);
   if (!secret || secret.byteLength === 0) throw new Error(NO_PRF_SECRET);
   const wrapped = await vault.wrap(key, { prfSecret: secret });
-  await vault.saveVault(storage, wrapped, FACTORY_FINGERPRINT_VAULT_KEY);
+  if (otherKeyStored(storage, publicKeyHex)) throw new Error(KEY_ALREADY_STORED);
+  // The copy last: it alone reads as a stored key, so a refused write leaves nothing that does.
   await storage.set(FACTORY_FINGERPRINT_CREDENTIAL_KEY, credentialIdToBase64(passkey.credentialId));
+  await vault.saveVault(storage, wrapped, FACTORY_FINGERPRINT_VAULT_KEY);
 }
 
 export async function unlockWithFingerprint(
