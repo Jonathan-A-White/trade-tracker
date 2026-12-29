@@ -1,38 +1,4 @@
 /**
- * Calculates the check digit for EAN/UPC barcodes using the standard algorithm.
- */
-function calculateCheckDigit(digits: number[]): number {
-  const len = digits.length;
-  let sum = 0;
-  for (let i = 0; i < len; i++) {
-    const weight = (len - i) % 2 === 0 ? 3 : 1;
-    sum += digits[i] * weight;
-  }
-  return (10 - (sum % 10)) % 10;
-}
-
-/**
- * Validates EAN-13, UPC-A, and EAN-8 barcodes by verifying the check digit.
- */
-export function validateBarcode(code: string): boolean {
-  const trimmed = code.trim();
-
-  if (!/^\d+$/.test(trimmed)) {
-    return false;
-  }
-
-  if (trimmed.length !== 8 && trimmed.length !== 12 && trimmed.length !== 13) {
-    return false;
-  }
-
-  const digits = trimmed.split("").map(Number);
-  const checkDigit = digits.pop()!;
-  const calculated = calculateCheckDigit(digits);
-
-  return checkDigit === calculated;
-}
-
-/**
  * Returns true for PLU codes (4-5 digit numeric codes used for produce).
  */
 export function isPLUCode(code: string): boolean {

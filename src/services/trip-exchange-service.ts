@@ -61,6 +61,8 @@ interface TripImportStore {
 interface TripImportItem {
   name: string;
   barcode?: string | null;
+  /** Not a field of the file: see zerolessBarcode. */
+  zerolessBarcode?: string;
   currentPrice: number;
   unitType: UnitType;
   category?: string;
@@ -269,6 +271,14 @@ export function barcodeText(value: unknown): string | undefined {
   return Number(upcA[11]) === gtinCheckDigit(upcA.slice(0, 11)) ? upcA : text;
 }
 
+/**
+ * A number barcode's bare digits, when barcodeText gives it zeros back: an item an earlier import saved
+ * from that number is stored so, and is looked for when none holds the full code.
+ */
+export function zerolessBarcode(value: unknown): string | undefined {
+  return typeof value === "number" && barcodeText(value) !== String(value) ? String(value) : undefined;
+}
+
 /** An entry of a list must be an object to have fields to check. */
 export function isEntry(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -308,6 +318,11 @@ export function validateTripImportData(data: unknown): {
   } else {
     const trip = record.trip as Record<string, unknown>;
     if (!isTextField(trip.note)) errors.push("trip: note must be text");
+    for (const field of ["startedAt", "endedAt"]) {
+      if (!isAbsent(trip[field]) && readTimestamp(trip[field]) === undefined) {
+        errors.push(`trip: ${field} must be a date (like 2025-01-15 or 2025-01-15T10:30:00Z) or epoch milliseconds`);
+      }
+    }
     for (const field of ["actualTotal", "budget"]) {
       if (!isAbsent(trip[field]) && typeof trip[field] !== "number") {
         errors.push(`trip: ${field} must be a number`);
@@ -383,15 +398,21 @@ export function validateTripImportData(data: unknown): {
   return { valid: errors.length === 0, errors };
 }
 
-function parseTimestamp(value: unknown): number {
-  if (typeof value === "number") return value;
-  if (typeof value === "string") {
+/** The instant a file's date names, or undefined when it cannot be read. */
+function readTimestamp(value: unknown): number | undefined {
+  let time = NaN;
+  if (typeof value === "number") {
+    time = value;
+  } else if (typeof value === "string") {
     // a day with no time is that day on this phone's calendar; new Date() would read it as UTC midnight, a day early west of UTC
-    if (isDay(value)) return dayStart(value).getTime();
-    const parsed = new Date(value).getTime();
-    if (!isNaN(parsed)) return parsed;
+    time = isDay(value) ? dayStart(value).getTime() : new Date(value).getTime();
   }
-  return Date.now();
+  return Number.isNaN(new Date(time).getTime()) ? undefined : time;
+}
+
+/** A checked file's date; one not given is now. */
+function parseTimestamp(value: unknown): number {
+  return readTimestamp(value) ?? Date.now();
 }
 
 /** A file's text as the data to write: refused with the validator's list, else each optional field in its own type. */
@@ -413,7 +434,12 @@ function readTripImport(jsonString: string): TripImportData {
       actualTotal: data.trip.actualTotal ?? undefined,
       budget: data.trip.budget ?? undefined,
     },
-    items: data.items.map((item) => ({ ...item, barcode: barcodeText(item.barcode), category: asText(item.category) })),
+    items: data.items.map((item) => ({
+      ...item,
+      barcode: barcodeText(item.barcode),
+      zerolessBarcode: zerolessBarcode(item.barcode),
+      category: asText(item.category),
+    })),
     tripItems: data.tripItems.map((line) => ({
       ...line,
       weightLbs: line.weightLbs ?? undefined,
@@ -515,7 +541,8 @@ interface ResolvedImportItem {
 /**
  * Resolves an imported line to an item id, matching an existing item where
  * possible and creating one otherwise. Resolution order:
- *   1. Exact barcode match (when the import carries a real barcode).
+ *   1. Exact barcode match (when the import carries a real barcode), else one on a number's
+ *      zerolessBarcode; the matched item keeps the barcode it has.
  *   2. Fuzzy description + price match — reuses the existing item and, when the
  *      import supplies a real barcode the match is missing, adopts that barcode.
  *   3. Otherwise create a new item, generating a placeholder barcode if none
@@ -541,10 +568,10 @@ async function resolveImportItem(
 
   // 1. Match by exact barcode.
   if (importBarcode) {
-    const existingByBarcode = await db.items
-      .where("barcode")
-      .equals(importBarcode)
-      .first();
+    const holding = (barcode: string) => db.items.where("barcode").equals(barcode).first();
+    const existingByBarcode =
+      (await holding(importBarcode)) ??
+      (importItem.zerolessBarcode ? await holding(importItem.zerolessBarcode) : undefined);
     if (existingByBarcode) {
       await db.items.update(existingByBarcode.id, await priceIfCurrent(existingByBarcode.id));
       return {

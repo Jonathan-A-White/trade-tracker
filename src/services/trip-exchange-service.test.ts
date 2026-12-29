@@ -897,3 +897,105 @@ describe("a number barcode that lost its leading zero", () => {
     expect((await db.items.toArray()).map((i) => i.barcode)).toEqual([stored]);
   });
 });
+
+describe("an item stored without its zero by an earlier import", () => {
+  // the name is not the file's "Oat Milk", so only the barcode can match
+  const zeroless = () => makeItem({ name: "Almond drink", barcode: "41570052129" });
+  const numbered = () => oneLineFile({ item: { barcode: 41570052129 } });
+  const itemRows = async () => (await db.items.toArray()).map((i) => [i.id, i.barcode]);
+  const lineItemIds = async () => (await db.tripItems.toArray()).map((l) => l.itemId);
+
+  async function emptyTrip() {
+    const store = makeStore();
+    const trip = makeTrip(store.id);
+    await db.stores.add(store);
+    await db.trips.add(trip);
+    return trip.id;
+  }
+
+  it("is matched by the number in an import, and keeps its barcode", async () => {
+    const item = zeroless();
+    await db.items.add(item);
+
+    const result = await importTripFromAI(numbered());
+
+    expect([result.itemsMatched, result.itemsCreated]).toEqual([1, 0]);
+    expect(await itemRows()).toEqual([[item.id, "41570052129"]]);
+    expect(await lineItemIds()).toEqual([item.id]);
+  });
+
+  it("is matched by the number in a reimport, and keeps its barcode", async () => {
+    const item = zeroless();
+    await db.items.add(item);
+    const tripId = await emptyTrip();
+
+    const result = await reimportTripFromAI(tripId, numbered());
+
+    expect([result.itemsMatched, result.itemsCreated]).toEqual([1, 0]);
+    expect(await itemRows()).toEqual([[item.id, "41570052129"]]);
+    expect(await lineItemIds()).toEqual([item.id]);
+  });
+
+  it.each(["import", "reimport"])(
+    "stored without its zero beside the full code: the full code's item is matched in an %s",
+    async (how) => {
+      const short = zeroless();
+      const full = makeItem({ name: "Almond drink, new", barcode: "041570052129" });
+      await db.items.bulkAdd([short, full]);
+
+      const result =
+        how === "import" ? await importTripFromAI(numbered()) : await reimportTripFromAI(await emptyTrip(), numbered());
+
+      expect([result.itemsMatched, result.itemsCreated]).toEqual([1, 0]);
+      expect(await lineItemIds()).toEqual([full.id]);
+    },
+  );
+});
+
+describe("an unreadable date in a trip file", () => {
+  const fileWith = (trip: object) =>
+    JSON.stringify({
+      type: "trip-import",
+      store: { name: "Corner Shop" },
+      trip,
+      items: [{ name: "Milk", currentPrice: 3, unitType: "each" }],
+      tripItems: [{ itemIndex: 0, price: 3, quantity: 1 }],
+    });
+  const errorsWith = (trip: object) => validateTripImportData(JSON.parse(fileWith(trip))).errors;
+  const refusal = (field: string) =>
+    `trip: ${field} must be a date (like 2025-01-15 or 2025-01-15T10:30:00Z) or epoch milliseconds`;
+
+  it.each(["startedAt", "endedAt"])("names %s when it is there but cannot be read", (field) => {
+    for (const value of ["last Tuesday", "", true, false, {}, [], 1e20]) {
+      expect(errorsWith({ [field]: value }), JSON.stringify(value)).toEqual([refusal(field)]);
+    }
+  });
+
+  it("refuses the whole file and writes nothing", async () => {
+    await expect(importTripFromAI(fileWith({ startedAt: "last Tuesday" }))).rejects.toThrow(refusal("startedAt"));
+
+    expect([await db.trips.count(), await db.items.count(), await db.stores.count()]).toEqual([0, 0, 0]);
+  });
+
+  it.each([undefined, null])("takes the time it is when the dates are %s, not an unreadable date", async (value) => {
+    const before = Date.now();
+
+    const { tripId } = await importTripFromAI(fileWith({ startedAt: value, endedAt: value }));
+
+    const trip = await db.trips.get(tripId);
+    expect(trip?.startedAt).toBeGreaterThanOrEqual(before);
+    expect(trip?.startedAt).toBeLessThanOrEqual(Date.now());
+    expect(trip?.endedAt).toBe(trip?.startedAt);
+  });
+
+  it.each([
+    "2025-01-15",
+    "2025-01-15T10:30:00Z",
+    "2025-01-15T10:30:00-05:00",
+    "January 15, 2025",
+    "1/15/2025",
+    1736937000000,
+  ])("still reads %j, not an unreadable date", (value) => {
+    expect(errorsWith({ startedAt: value, endedAt: value })).toEqual([]);
+  });
+});

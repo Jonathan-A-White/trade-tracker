@@ -3,6 +3,7 @@ import { db } from "@/db/database";
 import { ItemRepository } from "@/db/repositories/item-repository";
 import {
   barcodeText,
+  zerolessBarcode,
   isBarcodeField,
   isEntry,
   isManualBarcode,
@@ -407,6 +408,12 @@ function barcodeOrMadeUp(item: Item): string {
   return barcode?.trim() ? barcode : newManualBarcode();
 }
 
+/** The item holding a file item's barcode; a number also finds one saved before it got its zeros back. */
+async function fileBarcodeHolder(items: ItemRepository, fileItem: Item, barcode: string): Promise<Item | undefined> {
+  const zeroless = zerolessBarcode(fileItem.barcode);
+  return (await items.holderOfBarcode(barcode)) ?? (zeroless ? await items.holderOfBarcode(zeroless) : undefined);
+}
+
 /** An item of the file that was not added, and the item that already has its barcode. */
 export interface LeftOutItem {
   name: string;
@@ -443,7 +450,7 @@ export async function importItemsData(jsonString: string): Promise<ItemsImportRe
         continue;
       }
       const barcode = barcodeOrMadeUp(item);
-      const holder = await items.holderOfBarcode(barcode);
+      const holder = await fileBarcodeHolder(items, item, barcode);
       if (holder) {
         leftOut.push({ name: item.name, holderName: holder.name });
       } else {
@@ -489,7 +496,7 @@ export async function importTripsData(jsonString: string): Promise<TripsImportRe
     const fileItem = fileItems.get(id);
     if (!fileItem || (await db.items.get(id))) return id;
     let barcode = barcodeOrMadeUp(fileItem);
-    const holder = await items.holderOfBarcode(barcode);
+    const holder = await fileBarcodeHolder(items, fileItem, barcode);
     if (holder) {
       if (!isManualBarcode(barcode)) return holder.id;
       barcode = newManualBarcode();
