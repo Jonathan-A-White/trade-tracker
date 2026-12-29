@@ -62,7 +62,7 @@ export function HomePage() {
           (sum, t) => sum + (t.actualTotal ?? t.scannedSubtotal),
           0
         ) / completedMonthTrips.length
-      : 0;
+      : null;
 
   const recentTrips = (completedTrips ?? []).slice(0, 3);
   // a phone with no key yet may be a phone that has just moved here: offer the file the old address packed
@@ -134,7 +134,7 @@ export function HomePage() {
           <StatCard label="Items Tracked" value={totalItems ?? 0} to="/items" />
           <StatCard
             label="Avg Trip Total"
-            value={formatCurrency(averageTripTotal)}
+            value={averageTripTotal === null ? null : formatCurrency(averageTripTotal)}
             to="/reports/spending"
           />
         </div>

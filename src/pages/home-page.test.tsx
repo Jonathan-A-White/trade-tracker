@@ -197,6 +197,31 @@ describe("Home: header and stat labels", () => {
   });
 });
 
+describe("Home: average trip card", () => {
+  const card = (label: string) => screen.getByRole("link", { name: new RegExp(`^${label}`) });
+  async function addTrip(id: string, status: "active" | "completed", scannedSubtotal: number) {
+    const at = Date.now();
+    await db.trips.add({ id, storeId: "s1", status, startedAt: at, scannedSubtotal, createdAt: at, updatedAt: at });
+  }
+
+  it("shows a dash, heard as 'none yet', in a month with no completed trip, and the total stays $0.00", async () => {
+    await addTrip("t1", "active", 0);
+    renderHome({ me: "Jonathan" });
+    await waitFor(() => expect(card("Trips This Month")).toHaveTextContent("1"));
+    expect(card("Avg Trip Total")).not.toHaveTextContent("$0.00");
+    expect(card("Avg Trip Total")).toHaveAccessibleName(/^Avg Trip Total\s*none yet$/);
+    expect(within(card("Avg Trip Total")).getByText("—")).toHaveAttribute("aria-hidden", "true");
+    expect(card("Spent on Trips")).toHaveTextContent("$0.00");
+  });
+
+  it("shows the average of this month's completed trips", async () => {
+    await addTrip("t1", "completed", 10);
+    await addTrip("t2", "completed", 20);
+    renderHome({ me: "Jonathan" });
+    await waitFor(() => expect(card("Avg Trip Total")).toHaveTextContent("$15.00"));
+  });
+});
+
 describe("Home: Moving from the old address", () => {
   const LINE = "Moving from the old address? Unpack";
   const packFile = () =>
