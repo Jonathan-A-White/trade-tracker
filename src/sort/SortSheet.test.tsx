@@ -28,9 +28,9 @@ import type { ReceiptReconcileAnswer } from "@/contracts/types";
 import { LEARNED_KEY, readHistory, recordCharge, type SortChargeAnswer, type SortChargeAsk } from "./suggest";
 import { KEPT_FEED_KEY, PENDING_CLAIMS_KEY, TAKE_TIMEOUT_MS } from "./useAlerts";
 import { cardBook } from "@/family/cards";
-import { SORTED_KEY, chargeDate, handOff, waitingCharges } from "./waiting";
+import { SORTED_KEY, chargeDate, handOff, recordSorted, waitingCharges } from "./waiting";
 import * as unsaved from "./unsaved";
-import { UNSAVED_KEY } from "./unsaved";
+import { UNSAVED_KEY, keepNoteOwed } from "./unsaved";
 
 vi.mock("@/scanner/capture-still", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/scanner/capture-still")>()),
@@ -3369,5 +3369,36 @@ describe("a phone list refused: the tap says so and the sheet stays open (mw-mr4
     await user.click(screen.getByRole("button", { name: "Change" }));
     expect(await screen.findByText(WORDS)).toBeInTheDocument();
     remove.mockRestore();
+  });
+});
+
+describe("what an earlier test's phone writes late does not hide this test's charge (mw-mr4xgrw.317)", () => {
+  const NOW = new Date().toISOString();
+  /** The first charge of an earlier test, which had a backend of its own. */
+  const earlier = () => fakeAlerts().receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: NOW });
+
+  it.each([
+    [
+      "the record that it was sorted",
+      () => recordSorted([{ id: earlier().id, amount: 8.5, merchant: "Dunkin'", by: "Jonathan", at: Date.now() }]),
+    ],
+    [
+      "the note it owes",
+      () =>
+        keepNoteOwed({
+          charge: { alert: earlier(), amount: 8.5, merchant: "Dunkin'", owner: "Jonathan", mine: true, handed: false, duplicate: false },
+          input: null,
+          claimed: true,
+          sortedInto: null,
+          teach: null,
+          account: null,
+        }),
+    ],
+  ])("%s", async (_name, writeLate) => {
+    backend.receive({ kind: "charge", amount: "9.99", merchant: "Spotify", last4: "1234", when: NOW });
+    writeLate();
+    renderPhone();
+    expect(await screen.findByRole("heading", { name: "Waiting · 1" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: /Spotify/ })).toBeInTheDocument();
   });
 });
