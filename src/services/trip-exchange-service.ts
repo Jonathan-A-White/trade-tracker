@@ -797,6 +797,7 @@ export async function reimportTripFromAI(
             itemId,
             storeId: existingTrip.storeId,
             tripItemId,
+            tripId: existingTripId,
             price: importTripItem.price,
             recordedAt: (await datePaid(itemId, existingTrip, now)).paidAt,
           });
@@ -925,6 +926,7 @@ export async function importTripFromAI(jsonString: string): Promise<TripImportRe
             itemId,
             storeId,
             tripItemId,
+            tripId,
             price: importTripItem.price,
             recordedAt: (await datePaid(itemId, { status: "completed", endedAt }, now)).paidAt,
           });

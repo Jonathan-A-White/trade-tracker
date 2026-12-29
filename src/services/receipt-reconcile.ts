@@ -345,6 +345,7 @@ async function applyToLine(
         itemId: item.id,
         storeId: trip.storeId,
         tripItemId: line.id,
+        tripId: line.tripId,
         price: newPrice,
         recordedAt: paidAt,
       });

@@ -226,6 +226,8 @@ export interface PriceHistoryEntry {
   itemId: string;
   storeId: string;
   tripItemId: string;
+  /** The trip it was paid on, so deleting the trip finds it once its line is gone; rows saved before mw-mr4xgrw.296 have none. */
+  tripId?: string;
   price: number;
   recordedAt: number;
 }

@@ -82,10 +82,14 @@ export class TripRepository {
     });
   }
 
+  /**
+   * Removes the trip with its lines, its waiting lookups (their photos are not sent) and its prices:
+   * those of its lines, and by tripId those of lines removed earlier.
+   */
   async delete(id: string): Promise<void> {
     await db.transaction(
       "rw",
-      [db.trips, db.tripItems, db.priceHistory],
+      [db.trips, db.tripItems, db.priceHistory, db.pendingLookups],
       async () => {
         const tripItems = await db.tripItems
           .where("tripId")
@@ -93,9 +97,10 @@ export class TripRepository {
           .toArray();
         const tripItemIds = new Set(tripItems.map((ti) => ti.id));
         await db.priceHistory
-          .filter((entry) => tripItemIds.has(entry.tripItemId))
+          .filter((entry) => entry.tripId === id || tripItemIds.has(entry.tripItemId))
           .delete();
         await db.tripItems.where("tripId").equals(id).delete();
+        await db.pendingLookups.where("tripId").equals(id).delete();
         await db.trips.delete(id);
       },
     );
