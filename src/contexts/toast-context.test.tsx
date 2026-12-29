@@ -49,3 +49,26 @@ describe("notice words", () => {
     expect(await screen.findByText("That failed again.")).toBeInTheDocument();
   });
 });
+
+describe("a notice with nothing to try again", () => {
+  function RaiseWords() {
+    const notice = useContext(NoticeContext);
+    return <button onClick={() => notice({ message: "Write these down." })}>raise words</button>;
+  }
+
+  it("has Dismiss alone, which takes it away", async () => {
+    const user = userEvent.setup();
+    render(
+      <ToastProvider>
+        <RaiseWords />
+      </ToastProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "raise words" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Write these down.");
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});

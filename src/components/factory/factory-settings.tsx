@@ -1,8 +1,8 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useContext, useRef, useState } from "react";
 import { useAlive } from "pwa-kit/alive";
 import { useFactory, type MadeKeyResult } from "@/contexts/factory-context";
 import { ownWords } from "@/core/own-words";
-import { NoticeSays } from "@/contexts/notice-context";
+import { NoticeContext, NoticeSays } from "@/contexts/notice-context";
 import { useSayIfLeft } from "@/hooks/use-save";
 import { useSaveOnLeaving } from "@/hooks/use-save-on-leaving";
 import type { FactoryLicence } from "@/contracts/types";
@@ -28,7 +28,7 @@ function notDone(what: string, err: unknown): string {
   return why ? `${what} ${why}` : what;
 }
 
-/** What the notice's Try again shows once it has made the key: the 12 words are shown nowhere else. */
+/** What the app's notice says of a key made with no page to draw it on: the 12 words are shown nowhere else. */
 function madeWords({ phrase, fingerprintNote }: MadeKeyResult): string {
   const note = fingerprintNote ? `. The fingerprint is not set up. ${fingerprintNote}` : "";
   return `Key made. Write down these 12 words; they are shown only now: ${phrase}${note}`;
@@ -52,6 +52,7 @@ export function FactorySettings() {
   } = useFactory();
   const alive = useAlive();
   const sayIfLeft = useSayIfLeft();
+  const showNotice = useContext(NoticeContext);
   const [words, setWords] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,7 +80,11 @@ export function FactorySettings() {
     setError(null);
     try {
       const made = await makeKey();
-      if (!alive()) return;
+      // the words are kept nowhere, so with the page gone the app's notice is the only place left to show them
+      if (!alive()) {
+        showNotice({ message: madeWords(made) });
+        return;
+      }
       setPhrase(made.phrase);
       if (made.fingerprintNote) {
         setError(`The key is made, but the fingerprint is not set up. ${made.fingerprintNote}`);

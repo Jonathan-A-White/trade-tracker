@@ -2,7 +2,7 @@ import Dexie from "dexie";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { create } from "qrcode";
-import { MemoryRouter } from "react-router";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { FactoryProvider } from "@/contexts/factory-context";
 import { ThemeProvider } from "@/contexts/theme-context";
 import { FactorySettings } from "@/components/factory/factory-settings";
@@ -398,5 +398,119 @@ describe("Factory: these places in plain words (mw-mr4xgrw.247)", () => {
     await act(async () => refuse(new Dexie.DatabaseClosedError("the disk is full")));
     expect(await screen.findByText("The key was not made.")).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("disk is full");
+  });
+});
+
+describe("FactorySettings words after leaving (mw-mr4xgrw.307)", () => {
+  const WORDS = /^Key made\. Write down these 12 words; they are shown only now: /;
+  const prfRefused: PasskeyPort = {
+    isAvailable: () => true,
+    create: async () => ({ credentialId: new Uint8Array([1, 2, 3, 4]).buffer, prfSupported: true }),
+    getPrfSecret: async () => null,
+  };
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await endTheDay();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  /** The next makeKey stays open until `finish`, which lets the real one run. */
+  function holdMakeKey() {
+    const real = factoryService.makeKey;
+    let finish: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (finish = resolve));
+    const spy = vi.spyOn(factoryService, "makeKey").mockImplementationOnce(async (storage) => {
+      await gate;
+      return real(storage);
+    });
+    return { spy, finish: () => finish() };
+  }
+
+  function renderPages(passkeyPort: PasskeyPort) {
+    return render(
+      <ToastProvider>
+        <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "2026-10-10T00:00:00.000Z" })} passkeyPort={passkeyPort}>
+          <MemoryRouter>
+            <nav>
+              <Link to="/other">other page</Link>
+              <Link to="/third">third page</Link>
+            </nav>
+            <Routes>
+              <Route path="/" element={<FactorySettings />} />
+              <Route path="/other" element={<p>on the other page</p>} />
+              <Route path="/third" element={<p>on the third page</p>} />
+            </Routes>
+          </MemoryRouter>
+        </FactoryProvider>
+      </ToastProvider>,
+    );
+  }
+
+  /** Taps Make key, goes to another page while it works, then lets it finish. */
+  async function makeKeyAndLeave(user: ReturnType<typeof userEvent.setup>) {
+    const held = holdMakeKey();
+    await user.click(screen.getByRole("button", { name: "Make key" }));
+    await waitFor(() => expect(held.spy).toHaveBeenCalled());
+    await user.click(screen.getByRole("link", { name: "other page" }));
+    await act(async () => held.finish());
+  }
+
+  /** The 12 words as the notice says them. */
+  const wordsIn = (text: string) => text.split("only now: ")[1].split(".")[0].trim().split(" ");
+
+  it("the notice shows all 12 words, with Dismiss and no Try again", async () => {
+    const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "warn"), vi.spyOn(console, "error")];
+    const user = userEvent.setup();
+    renderPages(noWebAuthn);
+    await makeKeyAndLeave(user);
+
+    const said = await screen.findByText(WORDS);
+    const words = wordsIn(said.textContent!);
+    expect(words).toHaveLength(12);
+    const notice = screen.getByRole("alert");
+    expect(within(notice).getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(notice).not.toHaveTextContent("fingerprint");
+    // the words are the key's own, and are neither kept nor logged
+    const made = await factoryService.unlockWithWords(factoryService.browserStorage(), words.join(" "));
+    expect(made.publicKeyHex).toBe(localStorage.getItem(PUBLIC_KEY));
+    expect(JSON.stringify({ ...localStorage })).not.toContain(words.join(" "));
+    expect(JSON.stringify(logs.flatMap((log) => log.mock.calls))).not.toContain(words.join(" "));
+  });
+
+  it("the notice says the fingerprint note too", async () => {
+    const user = userEvent.setup();
+    renderPages(prfRefused);
+    await makeKeyAndLeave(user);
+
+    const said = await screen.findByText(WORDS);
+    expect(wordsIn(said.textContent!)).toHaveLength(12);
+    expect(said.textContent).toMatch(/\. The fingerprint is not set up\. \S+/);
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it("the words stay until he taps Dismiss, through another page", async () => {
+    const user = userEvent.setup();
+    renderPages(noWebAuthn);
+    await makeKeyAndLeave(user);
+    const words = (await screen.findByText(WORDS)).textContent!;
+
+    await user.click(screen.getByRole("link", { name: "third page" }));
+    expect(screen.getByText("on the third page")).toBeInTheDocument();
+    expect(screen.getByText(WORDS)).toHaveTextContent(words);
+
+    await user.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(WORDS)).not.toBeInTheDocument();
+  });
+
+  it("with the page still there the words are on the page and no notice is raised", async () => {
+    const user = userEvent.setup();
+    renderPages(noWebAuthn);
+    await user.click(screen.getByRole("button", { name: "Make key" }));
+
+    const phrase = await screen.findByTestId("recovery-phrase");
+    expect(phrase.textContent!.split(" ")).toHaveLength(12);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
