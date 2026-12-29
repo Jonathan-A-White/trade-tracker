@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.245
+_2026-12-29_
+- Fixed: A reply to a budget idea that arrives after you leave Home is now there when you come back, and the app says so when your phone cannot save your answer.
+
 ## 0.1.244
 _2026-12-29_
 - Fixed: When the phone itself fails in Family, YNAB, Factory, notifications, receipts or the tutor, you now see a plain sentence instead of technical error text.
