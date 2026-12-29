@@ -14,7 +14,7 @@ import { DROPPED_KEY, HANDED_KEY, ME_KEY, NOT_DUPLICATE_KEY, SORTED_KEY } from "
 import { KEPT_FEED_KEY, PENDING_CLAIMS_KEY } from "@/sort/useAlerts";
 import { UNSAVED_KEY } from "@/sort/unsaved";
 import { REASONS_KEY, REVISIONS_KEY } from "@/ynab/budget-idea-reply";
-import { CHARGES_KEY, DISMISSED_KEY, IDEA_SETTINGS_KEY, INTRODUCED_KEY, KINDS_KEY } from "@/ynab/budget-ideas";
+import { CHARGES_KEY, DISMISSED_KEY, IDEA_SETTINGS_KEY, INTRODUCED_KEY, KINDS_KEY, SAID_KEY } from "@/ynab/budget-ideas";
 import { SHORT_RULE_KEY } from "@/ynab/payee-rules";
 import { TALLY_FAILED_KEY, TALLY_KEY } from "@/ynab/tally";
 import { YNAB_TOKEN_KEY } from "@/ynab/token";
@@ -58,6 +58,7 @@ export const OWNED_KEYS: readonly OwnedKey[] = [
   { key: TALLY_FAILED_KEY, note: "When the tally's last read of YNAB failed: a clock." },
   { key: KINDS_KEY, data: true, note: "What each payee's spend is for, as the AI said, for Budget ideas." },
   { key: CHARGES_KEY, data: true, note: "The charges to Stuff I Forgot to Budget For last read from YNAB, for Budget ideas." },
+  { key: SAID_KEY, data: true, note: "What replies to Budget ideas said: the explanation under an idea, and goodbyes not yet shown." },
   { key: DISMISSED_KEY, data: true, note: "The Budget ideas the Governor answered Not now or Never." },
   { key: INTRODUCED_KEY, data: true, note: "The Budget ideas first shown this month." },
   { key: REASONS_KEY, data: true, note: "The reasons the Governor gave when he replied to a Budget idea, kept until he removes them." },

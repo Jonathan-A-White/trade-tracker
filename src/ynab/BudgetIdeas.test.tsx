@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Dexie from "dexie";
+import { useState, type ReactNode } from "react";
 import { FactoryProvider } from "@/contexts/factory-context";
 import { ToastProvider } from "@/contexts/toast-context";
 import { db } from "@/db/database";
@@ -11,10 +12,10 @@ import { Leaving, holdToRefuse, leaveThenRefuse, tryAgain } from "@/test/leaving
 import { SortProvider, type SortSeams } from "@/sort/sort-context";
 import type { SortChargeAsk } from "@/sort/suggest";
 import { BudgetIdeas } from "./BudgetIdeas";
-import { CHARGES_KEY, isDismissed, monthsBefore, readDismissed, readKinds, type IdeaCharge } from "./budget-ideas";
+import { CHARGES_KEY, DISMISSED_KEY, isDismissed, monthsBefore, readDismissed, readKinds, type IdeaCharge } from "./budget-ideas";
 import { YnabError, YnabRefusedError, createYnabClient } from "./api";
 import { fakeYnab, groupOf } from "./fake-ynab";
-import type { IdeaReplyAsk } from "./budget-idea-reply";
+import { REVISIONS_KEY, readReasons, readRevisions, type IdeaReplyAnswer, type IdeaReplyAsk } from "./budget-idea-reply";
 import { day } from "./tally";
 
 const noWebAuthn: PasskeyPort = {
@@ -34,7 +35,7 @@ function keepCharges(payees: string[]) {
   localStorage.setItem(CHARGES_KEY, JSON.stringify({ budgetId: "b1", readAt: Date.now(), charges }));
 }
 
-async function draw(seams: SortSeams = { suggest: null }) {
+async function draw(seams: SortSeams = { suggest: null }, Around: (props: { children: ReactNode }) => ReactNode = Leaving) {
   await new YnabRepository().saveConnection({ budgetId: "b1", budgetName: "Our Budget" });
   await new YnabRepository().applyCategories([groupOf("g1", "Everyday", [["f1", "Stuff I Forgot to Budget For"]])], 1);
   await setYnabOn(true);
@@ -42,9 +43,9 @@ async function draw(seams: SortSeams = { suggest: null }) {
     <ToastProvider>
       <FactoryProvider checkLicence={async () => ({ state: "none", checkedAt: "x" })} passkeyPort={noWebAuthn}>
         <SortProvider writer={null} refreshBalances={async () => {}} pollMs={60_000} {...seams}>
-          <Leaving>
+          <Around>
             <BudgetIdeas />
-          </Leaving>
+          </Around>
         </SortProvider>
       </FactoryProvider>
     </ToastProvider>,
@@ -319,5 +320,302 @@ describe("Budget ideas: an idea already made is not made twice (mw-mr4xgrw.226)"
     expect(await screen.findByRole("status")).toHaveTextContent("Added Yearly extras to YNAB in the group Everyday");
     expect(posts()).toHaveLength(1);
     expect(made()).toHaveLength(1);
+  });
+});
+
+const DISMISSED_REFUSED = "Not saved. Please try again.";
+
+/** localStorage refuses `key` (a full phone) until the returned spy is restored; every other key is kept. */
+function refuseKey(key: string) {
+  const real = Storage.prototype.setItem;
+  return vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+    if (k === key) throw new DOMException("no room", "QuotaExceededError");
+    real.call(this, k, v);
+  });
+}
+
+/** Home left and drawn again, with the app's notices staying above it. */
+function AwayAndBack({ children }: { children: ReactNode }) {
+  const [here, setHere] = useState(true);
+  return (
+    <>
+      <button type="button" onClick={() => setHere((was) => !was)}>
+        {here ? "leave" : "come back"}
+      </button>
+      {here ? children : <p>elsewhere</p>}
+    </>
+  );
+}
+
+async function sendWords(user: ReturnType<typeof userEvent.setup>, idea: HTMLElement, words: string) {
+  await user.click(within(idea).getByRole("button", { name: "Reply" }));
+  await user.type(within(idea).getByLabelText("Your reply to Yearly extras"), words);
+  await user.click(within(idea).getByRole("button", { name: "Send" }));
+}
+
+const card = () => screen.queryByRole("listitem", { name: "Yearly extras" });
+
+describe("Budget ideas: not now refused (mw-mr4xgrw.284)", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each(["Not now", "Never"])("%s: the card stays and says it was not saved, and a tap that is kept takes it away", async (button) => {
+    const user = userEvent.setup();
+    const idea = await drawIdea({});
+    const full = refuseKey(DISMISSED_KEY);
+    await user.click(within(idea).getByRole("button", { name: button }));
+    expect(await within(idea).findByRole("alert")).toHaveTextContent(DISMISSED_REFUSED);
+    expect(card()).toBeInTheDocument();
+    expect(isDismissed(readDismissed(), "yearly:catch-all")).toBe(false);
+
+    full.mockRestore();
+    await user.click(within(idea).getByRole("button", { name: button }));
+    await waitFor(() => expect(card()).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(isDismissed(readDismissed(), "yearly:catch-all")).toBe(true);
+  });
+});
+
+describe("Budget ideas: added but not noted (mw-mr4xgrw.284)", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const ADDED = "Added Yearly extras to YNAB in the group Everyday";
+  const UNNOTED = "This phone could not note that, so the idea may show again.";
+  const NOT_NOTED = `Yearly extras was added to YNAB. ${UNNOTED}`;
+
+  it("says it was added, and Add tapped again creates nothing", async () => {
+    const { client, posts, made } = ynabWithGroup();
+    // the lists are not read again, so the card stays
+    vi.spyOn(client, "accounts").mockRejectedValue(new YnabError("Could not reach YNAB."));
+    const user = userEvent.setup();
+    const idea = await drawIdea({ ynabClient: async () => client });
+    refuseKey(DISMISSED_KEY);
+    await user.click(within(idea).getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(ADDED);
+    expect(screen.getByRole("status")).toHaveTextContent(UNNOTED);
+    expect(document.body).not.toHaveTextContent(/Could not add|was not added/);
+
+    await waitFor(() => expect(within(idea).getByRole("button", { name: "Add" })).toBeEnabled());
+    await user.click(within(idea).getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(ADDED);
+    expect(posts()).toHaveLength(1);
+    expect(made()).toHaveLength(1);
+  });
+
+  it("still says so when the lists are read again and the card goes", async () => {
+    const { client } = ynabWithGroup();
+    const idea = await drawIdea({ ynabClient: async () => client });
+    refuseKey(DISMISSED_KEY);
+    await userEvent.setup().click(within(idea).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(card()).not.toBeInTheDocument());
+    expect(await screen.findByRole("status")).toHaveTextContent(`${ADDED}, with a target of`);
+    expect(screen.getByRole("status")).toHaveTextContent(UNNOTED);
+  });
+
+  it("after he leaves, the notice says it was added and Try again notes it", async () => {
+    const { client, posts } = ynabWithGroup();
+    const user = userEvent.setup();
+    const idea = await drawIdea({ ynabClient: async () => client });
+    let go: () => void = () => {};
+    const real = client.createCategory.bind(client);
+    const spy = vi.spyOn(client, "createCategory").mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => (go = resolve));
+      return real(...args);
+    });
+    const full = refuseKey(DISMISSED_KEY);
+    await user.click(within(idea).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "leave" }));
+    await act(async () => go());
+    expect(await screen.findByText(NOT_NOTED)).toBeInTheDocument();
+    expect(screen.queryByText(NOT_ADDED)).not.toBeInTheDocument();
+
+    full.mockRestore();
+    await tryAgain(user, NOT_NOTED);
+    expect(posts()).toHaveLength(1);
+    expect(isDismissed(readDismissed(), "yearly:catch-all")).toBe(true);
+  });
+
+  it("the not-added notice's Try again that adds it and cannot note it says it was added", async () => {
+    const { client, made } = ynabWithGroup();
+    const user = userEvent.setup();
+    const idea = await drawIdea({ ynabClient: async () => client });
+    const write = holdToRefuse(client, "createCategory");
+    await user.click(within(idea).getByRole("button", { name: "Add" }));
+    await leaveThenRefuse(user, write, NOT_ADDED);
+    refuseKey(DISMISSED_KEY);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(NOT_NOTED)).toBeInTheDocument();
+    expect(screen.queryByText(NOT_ADDED)).not.toBeInTheDocument();
+    expect(made()).toHaveLength(1);
+  });
+});
+
+describe("Budget ideas: a reply's answer the phone cannot keep (mw-mr4xgrw.284)", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const REVISE: IdeaReplyAnswer = { outcome: "revise", say: "Now $100.", amount: 100, remember: "Gifts are bigger." };
+
+  it("the card stays, says it was not saved and keeps his words", async () => {
+    const user = userEvent.setup();
+    const idea = await drawIdea({ replyIdea: async () => ({ outcome: "retire", say: "Gone." }) });
+    refuseKey(DISMISSED_KEY);
+    await sendWords(user, idea, "These are gifts");
+    expect(await within(idea).findByRole("alert")).toHaveTextContent(DISMISSED_REFUSED);
+    expect(within(idea).getByLabelText("Your reply to Yearly extras")).toHaveValue("These are gifts");
+    expect(card()).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("No answer yet");
+  });
+
+  it("after he leaves, the notice says so and Try again keeps the answer once, without asking again", async () => {
+    let answer: (a: IdeaReplyAnswer) => void = () => {};
+    const replyIdea = vi.fn<IdeaReplyAsk>(() => new Promise((resolve) => (answer = resolve)));
+    const user = userEvent.setup();
+    const idea = await drawIdea({ replyIdea });
+    await sendWords(user, idea, "Make it 100");
+    await waitFor(() => expect(replyIdea).toHaveBeenCalled());
+    const full = refuseKey(REVISIONS_KEY);
+    await user.click(screen.getByRole("button", { name: "leave" }));
+    await act(async () => answer(REVISE));
+    const words = "The answer to your reply about the budget idea Yearly extras was not saved.";
+    expect(await screen.findByText(words)).toBeInTheDocument();
+
+    full.mockRestore();
+    await tryAgain(user, words);
+    expect(replyIdea).toHaveBeenCalledTimes(1);
+    expect(readRevisions()["yearly:catch-all"]).toEqual({ amount: 100 });
+    expect(readReasons()).toHaveLength(1);
+  });
+});
+
+describe("Budget ideas: answer after leaving (mw-mr4xgrw.285)", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const EXPLAIN: IdeaReplyAnswer = { outcome: "explain", say: "It counts four small shops." };
+  const RETIRE: IdeaReplyAnswer = { outcome: "retire", say: "Gone." };
+  const SENTENCE = { explain: EXPLAIN.say, retire: 'Gone. Your reason, kept for later ideas: "Why"' };
+
+  async function answerAway(answer: IdeaReplyAnswer, when: "first send" | "Try again") {
+    let go: () => void = () => {};
+    const replyIdea = vi.fn<IdeaReplyAsk>().mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          go = () => (when === "first send" ? resolve(answer) : reject(new Error("no answer")));
+        }),
+    );
+    replyIdea.mockResolvedValue(answer);
+    const user = userEvent.setup();
+    keepCharges(["Aa", "Bb", "Cc", "Dd"]);
+    await draw({ suggest: null, replyIdea }, AwayAndBack);
+    const idea = await screen.findByRole("listitem", { name: "Yearly extras" });
+    await sendWords(user, idea, "Why");
+    await waitFor(() => expect(replyIdea).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "leave" }));
+    await act(async () => go());
+    if (when === "Try again") {
+      expect(await screen.findByText(NOT_ANSWERED)).toBeInTheDocument();
+      await tryAgain(user, NOT_ANSWERED);
+    }
+    return { user, replyIdea };
+  }
+
+  const comeBack = (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "come back" }));
+  const leave = (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "leave" }));
+
+  it.each(["first send", "Try again"] as const)("an explanation on the %s is under its card when Home is drawn again, each time", async (when) => {
+    const { user } = await answerAway(EXPLAIN, when);
+    await comeBack(user);
+    expect(await screen.findByText(SENTENCE.explain)).toBeInTheDocument();
+    await leave(user);
+    await comeBack(user);
+    expect(await screen.findByText(SENTENCE.explain)).toBeInTheDocument();
+  });
+
+  it.each(["first send", "Try again"] as const)("a farewell on the %s shows when Home is drawn again, once", async (when) => {
+    const { user } = await answerAway(RETIRE, when);
+    await comeBack(user);
+    expect(await screen.findByText(SENTENCE.retire)).toBeInTheDocument();
+    await leave(user);
+    await comeBack(user);
+    await screen.findByRole("button", { name: "leave" });
+    await act(async () => new Promise((r) => setTimeout(r, 100)));
+    expect(screen.queryByText(SENTENCE.retire)).not.toBeInTheDocument();
+    expect(card()).not.toBeInTheDocument();
+  });
+
+  it("an answer that lands after Home is drawn again shows on it", async () => {
+    let answer: (a: IdeaReplyAnswer) => void = () => {};
+    const user = userEvent.setup();
+    keepCharges(["Aa", "Bb", "Cc", "Dd"]);
+    await draw({ suggest: null, replyIdea: () => new Promise((resolve) => (answer = resolve)) }, AwayAndBack);
+    await sendWords(user, await screen.findByRole("listitem", { name: "Yearly extras" }), "Why");
+    await leave(user);
+    await comeBack(user);
+    await screen.findByRole("listitem", { name: "Yearly extras" });
+    await act(async () => answer(RETIRE));
+    expect(await screen.findByText(SENTENCE.retire)).toBeInTheDocument();
+    expect(card()).not.toBeInTheDocument();
+  });
+
+  it.each(["Not now", "Reply"])("the explanation goes once the idea is answered or replied to again (%s)", async (how) => {
+    const { user, replyIdea } = await answerAway(EXPLAIN, "first send");
+    await comeBack(user);
+    expect(await screen.findByText(SENTENCE.explain)).toBeInTheDocument();
+    const idea = card()!;
+    if (how === "Reply") {
+      replyIdea.mockImplementation(() => new Promise(() => {}));
+      await sendWords(user, idea, "And?");
+    } else {
+      await user.click(within(idea).getByRole("button", { name: how }));
+    }
+    expect(screen.queryByText(SENTENCE.explain)).not.toBeInTheDocument();
+    await leave(user);
+    await comeBack(user);
+    await act(async () => new Promise((r) => setTimeout(r, 100)));
+    expect(screen.queryByText(SENTENCE.explain)).not.toBeInTheDocument();
+  });
+});
+
+describe("Budget ideas: notice words (mw-mr4xgrw.286)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("Try again of a reply that gets no answer again says 'That failed again.'", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let no: (err: Error) => void = () => {};
+    const replyIdea = vi
+      .fn<IdeaReplyAsk>()
+      .mockImplementationOnce(() => new Promise((_, reject) => (no = reject)))
+      .mockRejectedValue(new Error("no answer"));
+    const user = userEvent.setup();
+    const idea = await drawIdea({ replyIdea });
+    await sendWords(user, idea, "Why");
+    await waitFor(() => expect(replyIdea).toHaveBeenCalled());
+    await user.click(screen.getByRole("button", { name: "leave" }));
+    await act(async () => no(new Error("no answer")));
+    await screen.findByText(NOT_ANSWERED);
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("That failed again.")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/saved/);
   });
 });

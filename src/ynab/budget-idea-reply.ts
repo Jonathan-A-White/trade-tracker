@@ -4,7 +4,7 @@
 // Governor to confirm: a reason is kept for good until he removes it.
 import { MAX_PAYLOAD_BYTES, openMill, sealedRecordBytes } from "@/factory/mill";
 import type { MillLicence } from "@/factory/mill";
-import { dueDateFor, isRecord, readJson, writeJson, type BudgetIdea } from "./budget-ideas";
+import { dueDateFor, isRecord, keepJson, readJson, type BudgetIdea } from "./budget-ideas";
 import { day } from "./tally";
 
 /** The grind the reply runs: grinds/budget-idea-reply.json, version 1.0 of its input and answer. */
@@ -92,15 +92,15 @@ export function readReasons(): Reason[] {
   );
 }
 
-/** Keeps a reason; returns it. */
+/** Keeps a reason; returns it. Throws when the phone refuses it, as do removeReason and writeRevision. */
 export function addReason(reason: { words: string; payees: readonly string[] }, at: number = Date.now()): Reason {
   const made: Reason = { id: `r${at.toString(36)}${Math.random().toString(36).slice(2, 8)}`, words: reason.words, payees: reason.payees.map((p) => p.trim()).filter(Boolean), at };
-  writeJson(REASONS_KEY, [...readReasons(), made].slice(-REASONS_KEPT));
+  keepJson(REASONS_KEY, [...readReasons(), made].slice(-REASONS_KEPT));
   return made;
 }
 
 export function removeReason(id: string): void {
-  writeJson(REASONS_KEY, readReasons().filter((r) => r.id !== id));
+  keepJson(REASONS_KEY, readReasons().filter((r) => r.id !== id));
 }
 
 /** The payees his reasons rule out, trimmed and lower case, for proposeIdeas. */
@@ -210,7 +210,7 @@ export function readRevisions(): Revisions {
 
 /** Keeps a revision of the idea `key`, over what was kept of it before. */
 export function writeRevision(key: string, revision: Revision): void {
-  writeJson(REVISIONS_KEY, { ...readRevisions(), [key]: { ...readRevisions()[key], ...revision } });
+  keepJson(REVISIONS_KEY, { ...readRevisions(), [key]: { ...readRevisions()[key], ...revision } });
 }
 
 /** The ideas as he revised them. */

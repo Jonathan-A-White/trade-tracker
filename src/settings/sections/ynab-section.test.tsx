@@ -190,6 +190,48 @@ describe("Settings > YNAB", () => {
     expect(JSON.parse(localStorage.getItem("tradetracker-budget-ideas-reasons")!)).toHaveLength(1);
   });
 
+  /** localStorage refuses `key` (a full phone) until the returned spy is restored. */
+  function refuseKey(key: string) {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const real = Storage.prototype.setItem;
+    return vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === key) throw new DOMException("no room", "QuotaExceededError");
+      real.call(this, k, v);
+    });
+  }
+
+  it("answer refused: Remove of a reason says it was not removed and keeps it listed", async () => {
+    const user = userEvent.setup();
+    localStorage.setItem("tradetracker-budget-ideas-reasons", JSON.stringify([{ id: "r1", words: "No more Hulu.", payees: [], at: 2 }]));
+    renderSettings();
+    await screen.findByRole("list", { name: "Your reasons" });
+    const full = refuseKey("tradetracker-budget-ideas-reasons");
+    await user.click(screen.getByRole("button", { name: "Remove reason: No more Hulu." }));
+    expect(await screen.findByText("Not removed. Please try again.")).toBeInTheDocument();
+    expect(screen.getByText("No more Hulu.")).toBeInTheDocument();
+    full.mockRestore();
+    await user.click(screen.getByRole("button", { name: "Remove reason: No more Hulu." }));
+    expect(screen.queryByText("No more Hulu.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Not removed. Please try again.")).not.toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+
+  it("answer refused: a threshold that cannot be kept says so, and is kept at the next try", async () => {
+    const user = userEvent.setup();
+    renderSettings();
+    const charges = await screen.findByLabelText("Budget ideas: charges");
+    const full = refuseKey("tradetracker-budget-ideas-settings");
+    await user.clear(charges);
+    await user.type(charges, "5{Enter}");
+    expect(await screen.findByText("Not saved. Please try again.")).toBeInTheDocument();
+    expect(keptIdeas()).toBeNull();
+    full.mockRestore();
+    await user.type(charges, "{Enter}");
+    expect(keptIdeas()).toEqual({ minSpend: 150, minCharges: 5 });
+    expect(screen.queryByText("Not saved. Please try again.")).not.toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+
   it("says none are kept when he has given no reason", async () => {
     renderSettings();
     expect(await screen.findByText("None kept. Reply to a Budget idea on Home to give one.")).toBeInTheDocument();

@@ -5,7 +5,8 @@ import { useAlive } from "pwa-kit/alive";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useFactory } from "@/factory";
 import { ownWords } from "@/core/own-words";
-import { useSayIfLeft } from "@/hooks/use-save";
+import { REMOVE_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
+import { SaveError } from "@/components/feedback/save-error";
 import { useSaveOnLeaving } from "@/hooks/use-save-on-leaving";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { browserStorage } from "@/services/factory-service";
@@ -48,7 +49,9 @@ export function YnabSection() {
   const [typed, setTyped] = useState(() => ({ spend: String(ideas.minSpend), charges: String(ideas.minCharges) }));
   // typed and not yet saved: a half-typed number (150 deleted down to 1) must not take effect, so nothing is written while he types
   const unsaved = useRef<{ spend?: string; charges?: string }>({});
-  const saveIdeas = useCallback(() => {
+  const { save: saveThresholds, error: thresholdsError } = useSave();
+  const { save: removeKept, error: removeError } = useSave();
+  const saveIdeas = useCallback(async () => {
     const { spend = "", charges = "" } = unsaved.current;
     unsaved.current = {};
     if (!spendKept(spend) && !chargesKept(charges)) return;
@@ -57,9 +60,11 @@ export function YnabSection() {
       minSpend: spendKept(spend) ? Number(spend) : stored.minSpend,
       minCharges: chargesKept(charges) ? Math.floor(Number(charges)) : stored.minCharges,
     };
-    setIdeas(next);
-    writeIdeaSettings(next);
-  }, []);
+    const kept = await saveThresholds(() => writeIdeaSettings(next), { left: "The Budget ideas thresholds were not saved." });
+    if (kept) setIdeas(next);
+    // still to be saved: the next blur or Enter tries again
+    else unsaved.current = { spend, charges, ...unsaved.current };
+  }, [saveThresholds]);
   useSaveOnLeaving(saveIdeas);
 
   const [reasons, setReasons] = useState(readReasons);
@@ -306,6 +311,7 @@ export function YnabSection() {
           />
         </label>
         {!chargesKept(typed.charges) && <SectionNote>Still {ideas.minCharges}: type 1 or more</SectionNote>}
+        <SaveError error={thresholdsError} />
       </SettingRow>
       <SettingRow settingKey="ideas-reasons">
         <div className="space-y-1">
@@ -323,9 +329,9 @@ export function YnabSection() {
                   <button
                     type="button"
                     aria-label={`Remove reason: ${reason.words}`}
-                    onClick={() => {
-                      removeReason(reason.id);
-                      setReasons(readReasons());
+                    onClick={async () => {
+                      const removed = await removeKept(() => removeReason(reason.id), { failed: REMOVE_FAILED, left: "Your reason was not removed." });
+                      if (removed) setReasons(readReasons());
                     }}
                     className={OUTLINE_BUTTON_CLASS}
                   >
@@ -335,6 +341,7 @@ export function YnabSection() {
               ))}
             </ul>
           )}
+          <SaveError error={removeError} />
         </div>
       </SettingRow>
       <SettingRow settingKey="short-mode">

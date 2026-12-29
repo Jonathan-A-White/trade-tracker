@@ -2,13 +2,17 @@
 // Add (the app creates the category and its target in YNAB and says so; when it cannot, it says exactly what to add by hand),
 // Not now (hidden 90 days), Never, and Reply (his words go to the budget-idea-reply grind: the idea is revised, retired or explained, and
 // his reason is kept for later ideas, src/ynab/budget-idea-reply.ts). Drawn only while YNAB is On and the budget has the fallback category.
-// An Add or a reply that fails once he has left Home is said by the app's notice, whose Try again makes it (useSayIfLeft).
+// An answer of his that the phone will not keep (Not now, Never, what a reply changed) is said on the card (useSave), and what a reply
+// said is kept, so Home drawn again shows it. An Add or a reply that fails once he has left Home is said by the app's notice, whose Try
+// again makes it (useSayIfLeft).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ownWords } from "@/core/own-words";
 import { db } from "@/db/database";
 import { useAskInTurn, type AskOne } from "@/hooks/use-ask-in-turn";
-import { useSayIfLeft } from "@/hooks/use-save";
+import { SAVE_FAILED, useSave, useSayIfLeft } from "@/hooks/use-save";
+import { SaveError } from "@/components/feedback/save-error";
+import { NoticeSays } from "@/contexts/notice-context";
 import { YnabRepository } from "@/db/repositories/ynab-repository";
 import { NotAllowed } from "@/factory/mill";
 import { useYnabOn } from "@/settings/connections";
@@ -19,6 +23,7 @@ import { ReplyBox, NO_ANSWER } from "@/components/forms/reply-box";
 import { refreshCache } from "./cache";
 import {
   type IdeaReplyAsk,
+  type ReplyResult,
   addReason,
   applyRevisions,
   buildReplyRequest,
@@ -31,7 +36,10 @@ import {
 import { day } from "./tally";
 import {
   dismiss,
+  forgetNote,
   isDismissed,
+  keepFarewell,
+  keepNote,
   chooseShown,
   payeeSentence,
   proposeIdeas,
@@ -40,7 +48,9 @@ import {
   readIdeaSettings,
   readIntroduced,
   readKinds,
+  readSaid,
   refreshIdeaCharges,
+  takeFarewells,
   writeIntroduced,
   writeKind,
   type BudgetIdea,
@@ -55,6 +65,13 @@ const dayLine = (date: string): string => {
   const [y, m, d] = date.split("-").map(Number);
   return new Date(y!, m! - 1, d).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 };
+
+/** The window event after an answer is kept: an answer that lands after he left reaches the card Home has drawn again. */
+const ANSWERED = "budget-idea-answered";
+const announce = () => window.dispatchEvent(new Event(ANSWERED));
+
+/** Said after an Add that YNAB took and the phone would not keep: the group is read before a second create, so no harm comes of it. */
+const NOT_NOTED = "This phone could not note that, so the idea may show again.";
 
 /** What the idea is, in dollars: '$40 a month' or '$595 a year, due Feb 1, 2027'. */
 const amountLine = (idea: BudgetIdea): string =>
@@ -73,13 +90,36 @@ export function BudgetIdeas() {
   const [reasons, setReasons] = useState(readReasons);
   const [revisions, setRevisions] = useState(readRevisions);
   // what a reply said: a revised or explained idea's sentence under its card, and a retired idea's goodbye (shown once)
-  const [notes, setNotes] = useState<Record<string, string>>({});
-  const [farewell, setFarewell] = useState<string | null>(null);
+  const [notes, setNotes] = useState(() => readSaid().notes);
+  const [farewells, setFarewells] = useState<string[]>([]);
+  // the idea whose tap the phone would not keep: the line saying so is under its card
+  const [unkept, setUnkept] = useState<string | null>(null);
+  const { save: saveAnswer, error: answerError, clearError } = useSave();
+  const { save: saveReply } = useSave();
   const asked = useRef(new Set<string>());
   const sayIfLeft = useSayIfLeft();
 
   const forgot = useMemo(() => (categories ? fallbackCategory(categories) : undefined), [categories]);
   const hasForgot = forgot !== undefined;
+
+  // what was answered, read again when an answer is kept; a goodbye not yet shown is taken once the card can draw it
+  useEffect(() => {
+    if (!on || !hasForgot) return;
+    const show = () => {
+      const unseen = takeFarewells();
+      if (unseen.length > 0) setFarewells((was) => [...was, ...unseen]);
+    };
+    const read = () => {
+      setReasons(readReasons());
+      setRevisions(readRevisions());
+      setDismissed(readDismissed());
+      setNotes((was) => ({ ...was, ...readSaid().notes }));
+      show();
+    };
+    show();
+    window.addEventListener(ANSWERED, read);
+    return () => window.removeEventListener(ANSWERED, read);
+  }, [on, hasForgot]);
 
   // the year's charges to the fallback: kept, and read from YNAB when they are old
   useEffect(() => {
@@ -148,65 +188,97 @@ export function BudgetIdeas() {
     if (introducedKey !== "") writeIntroduced(today, introducedKey.split("\u0000"));
   }, [introducedKey, today]);
 
-  const answer = useCallback((idea: BudgetIdea, how: "not-now" | "never") => {
-    dismiss(idea.key, how);
-    setDismissed(readDismissed());
+  /** The idea is answered: what a reply said of it is done with. */
+  const forgetSaid = useCallback((key: string) => {
+    forgetNote(key);
+    setNotes((was) => Object.fromEntries(Object.entries(was).filter(([k]) => k !== key)));
   }, []);
 
-  /** Sends his words about one idea to the grind and uses the answer; throws when none came that can be used. */
-  async function sendReply(idea: BudgetIdea, words: string, ask: IdeaReplyAsk): Promise<void> {
+  async function answer(idea: BudgetIdea, how: "not-now" | "never") {
+    setUnkept(idea.key);
+    const kept = await saveAnswer(() => dismiss(idea.key, how), { left: `Your answer about the budget idea ${idea.name} was not saved.` });
+    if (!kept) return;
+    forgetSaid(idea.key);
+    setDismissed(readDismissed());
+  }
+
+  /** Asks the grind about his words; resolves with what keeps the answer, and throws when none came that can be used. */
+  async function askAbout(idea: BudgetIdea, words: string, ask: IdeaReplyAsk): Promise<() => void> {
     const names = (categories ?? []).filter((c) => !c.hidden).map((c) => c.name);
     const run = new AbortController();
     const deadline = setTimeout(() => run.abort(), replyTimeoutMs);
     try {
       const result = resolveReply(await ask(buildReplyRequest(idea, words, names), run.signal), idea, names);
       if (!result) throw new Error("The answer to the reply could not be used.");
-      if (result.kind === "explain") {
-        setNotes((was) => ({ ...was, [idea.key]: result.say }));
-        return;
-      }
-      // only a payee this idea was made from can be ruled out
-      const mine = new Set(idea.payees.map((p) => p.trim().toLowerCase()));
-      const rulesOut = result.rulesOut.filter((p) => mine.has(p.trim().toLowerCase()));
-      // a retire always keeps his reason (the grind's line of it, else his words); a revise keeps one only when the grind found one
-      const reason = result.note ?? (result.kind === "retire" ? words : undefined);
-      if (reason) {
-        addReason({ words: reason, payees: rulesOut });
-        setReasons(readReasons());
-      }
-      if (result.kind === "revise") {
-        writeRevision(idea.key, result.revision);
-        setRevisions(readRevisions());
-        setNotes((was) => ({ ...was, [idea.key]: result.say }));
-      } else {
-        dismiss(idea.key, "never");
-        setDismissed(readDismissed());
-        setFarewell(`${result.say}${reason ? ` Your reason, kept for later ideas: "${reason}"` : ""}`);
-      }
+      return keeping(idea, words, result);
     } finally {
       clearTimeout(deadline);
     }
   }
 
-  /** null when the answer was used, else what to tell him (the card stays as it was). */
+  /**
+   * The write that keeps a reply's answer. It throws when the phone refuses; run again, it makes only the steps not yet made. The
+   * card changes only when all are made, save that a sentence of an explanation or revision is drawn here even if it cannot be kept.
+   */
+  function keeping(idea: BudgetIdea, words: string, result: ReplyResult): () => void {
+    const steps: (() => void)[] = [];
+    let reason: string | undefined;
+    // only a payee this idea was made from can be ruled out
+    const mine = new Set(idea.payees.map((p) => p.trim().toLowerCase()));
+    if (result.kind !== "explain") {
+      const rulesOut = result.rulesOut.filter((p) => mine.has(p.trim().toLowerCase()));
+      // a retire always keeps his reason (the grind's line of it, else his words); a revise keeps one only when the grind found one
+      reason = result.note ?? (result.kind === "retire" ? words : undefined);
+      // a retired idea is answered first: a reason kept alone could take its card away
+      if (result.kind === "retire") steps.push(() => dismiss(idea.key, "never"));
+      else steps.push(() => writeRevision(idea.key, result.revision));
+      if (reason) {
+        const kept = reason;
+        steps.push(() => addReason({ words: kept, payees: rulesOut }));
+      }
+    }
+    if (result.kind === "retire") {
+      const goodbye = `${result.say}${reason ? ` Your reason, kept for later ideas: "${reason}"` : ""}`;
+      steps.push(() => forgetNote(idea.key), () => keepFarewell(goodbye));
+    } else {
+      steps.push(() => keepNote(idea.key, result.say));
+    }
+    return () => {
+      if (result.kind === "retire") setNotes((was) => Object.fromEntries(Object.entries(was).filter(([k]) => k !== idea.key)));
+      else setNotes((was) => ({ ...was, [idea.key]: result.say }));
+      while (steps.length > 0) {
+        steps[0]!();
+        steps.shift();
+      }
+      announce();
+    };
+  }
+
+  /** null when the answer was used and kept, else what to tell him (the card stays, and his words). */
   async function reply(idea: BudgetIdea, words: string): Promise<string | null> {
     if (!replyIdea) return "Hold the licence to send a reply.";
-    const send = () => sendReply(idea, words, replyIdea);
+    setUnkept(null);
+    clearError();
+    forgetSaid(idea.key);
+    let keep: () => void;
     try {
-      await send();
-      return null;
+      keep = await askAbout(idea, words, replyIdea);
     } catch (err) {
       console.error(err);
-      sayIfLeft(err, `Your reply about the budget idea ${idea.name} got no answer.`, send);
+      sayIfLeft(err, `Your reply about the budget idea ${idea.name} got no answer.`, async () => (await askAbout(idea, words, replyIdea))());
       return NO_ANSWER;
     }
+    const kept = await saveReply(keep, { left: `The answer to your reply about the budget idea ${idea.name} was not saved.` });
+    return kept ? null : SAVE_FAILED;
   }
 
   /**
    * Makes the idea's category in YNAB and keeps that the idea is answered. The group is read first: one of the same name there
    * means it is made already (YNAB made it and its answer was lost, or he added it by hand), and no second one is made.
+   * Resolves with the phone's refusal when it is in YNAB and the phone would not keep that the idea is answered (it is added all the
+   * same), else with null.
    */
-  async function makeCategory(idea: BudgetIdea, groupId: string): Promise<void> {
+  async function makeCategory(idea: BudgetIdea, groupId: string): Promise<{ refusal: unknown } | null> {
     const client = await getClient();
     const connection = await new YnabRepository().getConnection();
     if (!connection) throw new Error("YNAB is not connected.");
@@ -221,10 +293,24 @@ export function BudgetIdeas() {
       });
     }
     // the idea is answered for good: it is in his budget now
-    dismiss(idea.key, "never");
-    setDismissed(readDismissed());
+    let unnoted: { refusal: unknown } | null = null;
+    try {
+      noteAdded(idea);
+    } catch (err) {
+      console.error(err);
+      unnoted = { refusal: err };
+    }
     await refreshCache(client).catch(() => undefined);
+    return unnoted;
   }
+
+  function noteAdded(idea: BudgetIdea): void {
+    dismiss(idea.key, "never");
+    forgetSaid(idea.key);
+    announce();
+  }
+
+  const notNoted = (idea: BudgetIdea) => `${idea.name} was added to YNAB. ${NOT_NOTED}`;
 
   async function add(idea: BudgetIdea) {
     if (!forgot || busy) return;
@@ -232,18 +318,22 @@ export function BudgetIdeas() {
     setError(null);
     setAdded(null);
     try {
-      await makeCategory(idea, forgot.groupId);
-      setAdded(`Added ${idea.name} to YNAB in the group ${forgot.groupName}, with a target of ${amountLine(idea)}.`);
+      const unnoted = await makeCategory(idea, forgot.groupId);
+      const words = `Added ${idea.name} to YNAB in the group ${forgot.groupName}, with a target of ${amountLine(idea)}.`;
+      setAdded(unnoted ? `${words} ${NOT_NOTED}` : words);
+      // once he has left, the notice says it, and its Try again notes it
+      if (unnoted) sayIfLeft(unnoted.refusal, notNoted(idea), () => noteAdded(idea));
     } catch (err) {
       console.error(err);
-      if (sayIfLeft(err, `The budget idea ${idea.name} was not added to YNAB.`, () => makeCategory(idea, forgot.groupId))) return;
+      const again = async () => ((await makeCategory(idea, forgot.groupId)) ? new NoticeSays(notNoted(idea)) : undefined);
+      if (sayIfLeft(err, `The budget idea ${idea.name} was not added to YNAB.`, again)) return;
       setError(`Could not add it in YNAB (${ownWords(err, "YNAB did not answer", "this phone could not do that")}). ${howToAdd(idea, forgot.groupName)}`);
     } finally {
       setBusy(null);
     }
   }
 
-  if (!on || !forgot || (shown.length === 0 && !added && !error && !farewell)) return null;
+  if (!on || !forgot || (shown.length === 0 && !added && !error && farewells.length === 0)) return null;
   return (
     <section aria-label="Budget ideas" className="space-y-2">
       <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">Budget ideas</h2>
@@ -252,11 +342,11 @@ export function BudgetIdeas() {
           {added}
         </p>
       )}
-      {farewell && (
-        <p role="status" className="text-sm text-gray-700 dark:text-gray-300">
+      {farewells.map((farewell, i) => (
+        <p key={i} role="status" className="text-sm text-gray-700 dark:text-gray-300">
           {farewell}
         </p>
-      )}
+      ))}
       {error && (
         <p role="alert" className="text-sm text-red-700 dark:text-red-400">
           {error}
@@ -289,14 +379,15 @@ export function BudgetIdeas() {
               </ul>
             </details>
             {notes[idea.key] && <p className="text-sm text-gray-800 dark:text-gray-200">{notes[idea.key]}</p>}
+            {unkept === idea.key && <SaveError error={answerError} />}
             <span className="flex flex-wrap gap-2">
               <button type="button" disabled={busy !== null} onClick={() => void add(idea)} className={BUTTON}>
                 Add
               </button>
-              <button type="button" disabled={busy !== null} onClick={() => answer(idea, "not-now")} className={BUTTON}>
+              <button type="button" disabled={busy !== null} onClick={() => void answer(idea, "not-now")} className={BUTTON}>
                 Not now
               </button>
-              <button type="button" disabled={busy !== null} onClick={() => answer(idea, "never")} className={BUTTON}>
+              <button type="button" disabled={busy !== null} onClick={() => void answer(idea, "never")} className={BUTTON}>
                 Never
               </button>
               <ReplyBox subject={idea.name} disabled={busy !== null} onSend={(words) => reply(idea, words)} />

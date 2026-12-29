@@ -250,6 +250,8 @@ export function chooseShown(ideas: readonly BudgetIdea[], introduced: readonly s
 export const KINDS_KEY = "tradetracker-budget-ideas-kinds";
 /** The charges to the fallback category last read from YNAB. Forgotten with YNAB. */
 export const CHARGES_KEY = "tradetracker-budget-ideas-charges";
+/** What replies said (an explanation, a retired idea's goodbye): it speaks of his payees, so it is forgotten with YNAB. */
+export const SAID_KEY = "tradetracker-budget-ideas-said";
 /** The ideas he answered Not now or Never. His own choice: it stays when YNAB goes Off. */
 export const DISMISSED_KEY = "tradetracker-budget-ideas-dismissed";
 /** The ideas first shown this month. His own record, like the dismissals. */
@@ -264,9 +266,14 @@ export function readJson(key: string): unknown {
     return null;
   }
 }
+/** Keeps an answer of his; throws when the phone refuses (storage full or blocked), so the tap can say it was not saved. */
+export function keepJson(key: string, value: unknown): void {
+  localStorage.setItem(key, JSON.stringify(value));
+}
+/** Keeps what the app can make again (payee kinds, charges read, the month's first-shown ideas): a refusal only costs the next read. */
 export function writeJson(key: string, value: unknown): void {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    keepJson(key, value);
   } catch {
     // a full or blocked store only costs the next read
   }
@@ -280,8 +287,9 @@ export function readIdeaSettings(): IdeaSettings {
   }
   return DEFAULT_IDEA_SETTINGS;
 }
+/** Throws when the phone refuses it. */
 export function writeIdeaSettings(settings: IdeaSettings): void {
-  writeJson(IDEA_SETTINGS_KEY, settings);
+  keepJson(IDEA_SETTINGS_KEY, settings);
 }
 
 /** The kinds kept, by payee (trimmed, lower case). */
@@ -317,8 +325,9 @@ export function readDismissed(): Dismissed {
   const kept = readJson(DISMISSED_KEY);
   return isRecord(kept) ? (Object.fromEntries(Object.entries(kept).filter((e) => e[1] === null || typeof e[1] === "number")) as Dismissed) : {};
 }
+/** Throws when the phone refuses it. */
 export function dismiss(key: string, answer: Answer, now: number = Date.now()): void {
-  writeJson(DISMISSED_KEY, { ...readDismissed(), [key]: answer === "never" ? null : now + NOT_NOW_DAYS * 24 * 60 * 60_000 });
+  keepJson(DISMISSED_KEY, { ...readDismissed(), [key]: answer === "never" ? null : now + NOT_NOW_DAYS * 24 * 60 * 60_000 });
 }
 export function isDismissed(kept: Dismissed, key: string, now: number = Date.now()): boolean {
   if (!(key in kept)) return false;
@@ -358,11 +367,46 @@ export async function refreshIdeaCharges(client: YnabClient, options: { now?: nu
   return read;
 }
 
-/** Forgets what was copied from YNAB (payee kinds, the charges read); his dismissals and the thresholds stay. */
+/** What replies said that he may not have seen: the sentence under an idea's card, by idea key, and the goodbyes of retired ideas. */
+export interface Said {
+  notes: Record<string, string>;
+  farewells: string[];
+}
+export function readSaid(): Said {
+  const kept = readJson(SAID_KEY);
+  const notes = isRecord(kept) && isRecord(kept.notes) ? Object.entries(kept.notes).filter((e): e is [string, string] => typeof e[1] === "string") : [];
+  const farewells = isRecord(kept) && Array.isArray(kept.farewells) ? kept.farewells.filter((f): f is string => typeof f === "string") : [];
+  return { notes: Object.fromEntries(notes), farewells };
+}
+/** Keeps the sentence under an idea's card until he answers the idea or replies to it again. Throws when the phone refuses it. */
+export function keepNote(key: string, say: string): void {
+  const said = readSaid();
+  keepJson(SAID_KEY, { ...said, notes: { ...said.notes, [key]: say } });
+}
+export function forgetNote(key: string): void {
+  const { notes, farewells } = readSaid();
+  if (!(key in notes)) return;
+  delete notes[key];
+  writeJson(SAID_KEY, { notes, farewells });
+}
+/** Keeps a retired idea's goodbye until it has been shown. Throws when the phone refuses it. */
+export function keepFarewell(say: string): void {
+  const said = readSaid();
+  keepJson(SAID_KEY, { ...said, farewells: [...said.farewells, say] });
+}
+/** The goodbyes not yet shown, which are shown once: they are forgotten as they are taken. */
+export function takeFarewells(): string[] {
+  const { notes, farewells } = readSaid();
+  if (farewells.length > 0) writeJson(SAID_KEY, { notes, farewells: [] });
+  return farewells;
+}
+
+/** Forgets what was copied from YNAB (payee kinds, the charges read, what replies said of them); his dismissals and the thresholds stay. */
 export function forgetBudgetIdeas(): void {
   try {
     localStorage.removeItem(KINDS_KEY);
     localStorage.removeItem(CHARGES_KEY);
+    localStorage.removeItem(SAID_KEY);
   } catch {
     // storage refused: nothing more to do
   }

@@ -18,6 +18,9 @@ import {
   readKinds,
   roundUpTo5,
   writeIdeaSettings,
+  keepFarewell,
+  keepNote,
+  readSaid,
   writeKind,
   type IdeaCharge,
 } from "./budget-ideas";
@@ -302,5 +305,14 @@ describe("payeeSentence", () => {
     const forty = "x".repeat(40);
     expect(payeeSentence(idea([[forty, 1]]))).toBe(forty);
     expect(payeeSentence(idea([[`${forty}y`, 1]]))).toBe(`${"x".repeat(39)}…`);
+  });
+});
+
+describe("what replies said", () => {
+  it("is forgotten with YNAB: it speaks of his payees", () => {
+    keepNote("payee:x", "Blueland is soap.");
+    keepFarewell("Gone.");
+    forgetBudgetIdeas();
+    expect(readSaid()).toEqual({ notes: {}, farewells: [] });
   });
 });
