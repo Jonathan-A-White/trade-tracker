@@ -225,7 +225,7 @@ export default function TripDetailPage() {
         <PageHeader title="Trip Details" backTo="/trips/history" />
         <main className="flex-1 flex items-center justify-center p-4">
           <p className="text-gray-500 dark:text-gray-400">
-            {id ? "Loading trip..." : "Trip not found."}
+            {loading ? "Loading trip..." : "Trip not found."}
           </p>
         </main>
       </div>
@@ -253,7 +253,7 @@ export default function TripDetailPage() {
   return (
     <div className="flex flex-col min-h-screen bg-gray-50 dark:bg-gray-900">
       <PageHeader
-        title={store ? storeName : "Loading..."}
+        title={loading ? "Loading..." : storeName}
         backTo="/trips/history"
         rightAction={
           <Link

@@ -43,6 +43,7 @@ export default function TripEditPage() {
     lines: items,
     itemsById: map,
     pendingByItemId: lookups,
+    loading,
   } = useTripLines(id);
   // the pending line he last discarded, with its photos, kept for Undo until he leaves the page
   const { kept: keptDiscarded, keep: keepDiscarded, drop: dropDiscarded } = useUndo<DiscardedLookup>(id);
@@ -147,7 +148,7 @@ export default function TripEditPage() {
         <PageHeader title="Edit Trip" backTo={id ? `/trips/${id}` : "/trips"} />
         <main className="flex-1 flex items-center justify-center p-4">
           <p className="text-gray-500 dark:text-gray-400">
-            {id ? "Loading trip..." : "Trip not found."}
+            {loading ? "Loading trip..." : "Trip not found."}
           </p>
         </main>
       </div>

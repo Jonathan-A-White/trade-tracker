@@ -356,3 +356,35 @@ describe("Trip detail: a line with no price yet", () => {
     expect((await db.tripItems.where("tripId").equals(trip.id).toArray()).map((l) => l.price).sort()).toEqual([0, 3]);
   });
 });
+
+describe("Trip detail: a row that is not there", () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+  });
+
+  const renderAt = (tripId: string) =>
+    render(
+      <MemoryRouter initialEntries={[`/trips/${tripId}`]}>
+        <Routes>
+          <Route path="/trips/:id" element={<TripDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+  it("says a missing trip is not found", async () => {
+    renderAt("gone");
+
+    expect(await screen.findByText("Trip not found.")).toBeInTheDocument();
+    expect(screen.queryByText("Loading trip...")).not.toBeInTheDocument();
+  });
+
+  it("titles a trip whose store is missing 'Unknown Store', not 'Loading...'", async () => {
+    const trip = await seedTrip();
+    await db.stores.delete("s1");
+    renderAt(trip.id);
+
+    expect(await screen.findByRole("heading", { name: "Unknown Store" })).toBeInTheDocument();
+    expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+  });
+});

@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { db } from "@/db/database";
 import {
   PendingLookupRepository,
@@ -53,6 +53,22 @@ describe("useTripLines", () => {
     expect(result.current.store?.name).toBe("Corner Market");
     expect(result.current.lines).toHaveLength(1);
     expect(result.current.itemsById[item.id].name).toBe("Milk");
+  });
+
+  it("is still loading while the trip's store is being read, after everything else has answered", async () => {
+    const trip = await tripRepo.create({ storeId: "s1", startedAt: 1 });
+    let answer: (row: undefined) => void = () => {};
+    const get = vi.spyOn(db.stores, "get").mockImplementation((() => new Promise<undefined>((resolve) => { answer = resolve; })) as never);
+
+    const { result } = renderHook(() => useTripLines(trip.id));
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(result.current.trip?.id).toBe(trip.id);
+    expect(result.current.loading).toBe(true);
+
+    act(() => answer(undefined));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    get.mockRestore();
   });
 
   it("stops loading for a trip id that is not there", async () => {

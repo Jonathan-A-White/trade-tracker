@@ -64,8 +64,9 @@ export function useTripLines(tripId: string | undefined): TripLines {
   );
   const trip = tripRead?.trip;
 
+  // It says which id it read: until the new read answers, useLiveQuery hands back the one before.
   const storeRead = useLiveQuery(
-    async () => ({ store: trip ? await db.stores.get(trip.storeId) : undefined }),
+    async () => ({ storeId: trip?.storeId, store: trip ? await db.stores.get(trip.storeId) : undefined }),
     [trip?.storeId],
   );
 
@@ -97,7 +98,7 @@ export function useTripLines(tripId: string | undefined): TripLines {
   const loading =
     tripId !== undefined &&
     (tripRead === undefined ||
-    (trip !== undefined && storeRead === undefined) ||
+    (trip !== undefined && storeRead?.storeId !== trip.storeId) ||
     lines === undefined ||
     itemsRead === undefined ||
     pendingRead === undefined ||

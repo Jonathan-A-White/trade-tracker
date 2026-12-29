@@ -80,3 +80,22 @@ describe("TripEditPage: a line with no price yet", () => {
     expect((await tripItemRepo.getByTrip(trip.id))[0].price).toBe(0);
   });
 });
+
+describe("TripEditPage with no such trip", () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+  });
+
+  it("says a missing trip is not found", async () => {
+    render(
+      <MemoryRouter initialEntries={["/trips/gone/edit"]}>
+        <Routes>
+          <Route path="/trips/:id/edit" element={<TripEditPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Trip not found.")).toBeInTheDocument();
+    expect(screen.queryByText("Loading trip...")).not.toBeInTheDocument();
+  });
+});
