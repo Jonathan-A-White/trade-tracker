@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.249
+_2026-12-29_
+- Fixed: closing the app while a Factory key is being made no longer leaves a key whose 12 words you never saw.
+
 ## 0.1.248
 _2026-12-29_
 - Fixed: A store, item or trip that is no longer there now says it was not found instead of loading for ever.
