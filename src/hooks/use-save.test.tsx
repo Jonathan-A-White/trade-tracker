@@ -49,7 +49,7 @@ describe("useSave", () => {
 
     expect(await saved).toBe(false);
     expect(notice).toHaveBeenCalledWith(expect.objectContaining({ message: WORDS }));
-    await notice.mock.calls[0]![0].retry();
+    await notice.mock.calls[0]![0].retry!();
     expect(write).toHaveBeenCalledTimes(2);
   });
 
@@ -74,7 +74,7 @@ describe("useSave", () => {
     refuse();
     await saved;
 
-    await notice.mock.calls[0]![0].retry();
+    await notice.mock.calls[0]![0].retry!();
     expect(retry).toHaveBeenCalledTimes(1);
     expect(write).toHaveBeenCalledTimes(1);
   });

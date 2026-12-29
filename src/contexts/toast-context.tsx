@@ -140,7 +140,7 @@ function NoticeItem({ notice, onDone }: { notice: Notice; onDone: () => void }) 
     setBusy(true);
     setRefused(false);
     try {
-      const made = await notice.retry();
+      const made = await notice.retry?.();
       if (made instanceof NoticeSays) {
         setSaid(made.words);
         setBusy(false);
@@ -160,7 +160,7 @@ function NoticeItem({ notice, onDone }: { notice: Notice; onDone: () => void }) 
       <p className="text-sm font-medium">{said ?? notice.message}</p>
       {refused && <p className="text-sm">That failed again.</p>}
       <div className="mt-2 flex gap-2">
-        {said === null && (
+        {notice.retry && said === null && (
           <button type="button" disabled={busy} onClick={() => void retry()} className={button}>
             Try again
           </button>
