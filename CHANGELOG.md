@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.238
+_2026-12-29_
+- Fixed: If your phone cannot save a sorting tap, the app now says so instead of doing nothing.
+
 ## 0.1.237
 _2026-12-28_
 - Fixed: When something goes wrong on your phone itself, the app now says so instead of blaming YNAB or the factory.
