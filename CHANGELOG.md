@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.241
+_2026-12-29_
+- Fixed: averages no longer show $0.00, or 100% accuracy, when there are no trips to work them out from.
+
 ## 0.1.240
 _2026-12-29_
 - Fixed: A trip file from an AI now finds an item saved without its barcode's leading zero instead of adding it again, and a date it cannot read is refused instead of becoming today.
