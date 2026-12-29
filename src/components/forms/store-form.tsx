@@ -84,40 +84,39 @@ export function StoreForm({ initialValues, onSubmit, onCancel }: StoreFormProps)
         </MicRow>
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label htmlFor="store-city" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            City
-          </label>
-          <MicRow name="City" value={city} onChange={setCity}>
-            <input
-              id="store-city"
-              type="text"
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-              placeholder="e.g. Danbury"
-              className={inputClass}
-            />
-          </MicRow>
-        </div>
-        <div>
-          <label htmlFor="store-state" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-            State
-          </label>
-          <select
-            id="store-state"
-            value={state}
-            onChange={(e) => setState(e.target.value)}
+      <div>
+        <label htmlFor="store-city" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+          City
+        </label>
+        <MicRow name="City" value={city} onChange={setCity}>
+          <input
+            id="store-city"
+            type="text"
+            value={city}
+            onChange={(e) => setCity(e.target.value)}
+            placeholder="e.g. Danbury"
             className={inputClass}
-          >
-            <option value="">Select...</option>
-            {US_STATES.map(({ code, name }) => (
-              <option key={code} value={code}>
-                {code} - {name}
-              </option>
-            ))}
-          </select>
-        </div>
+          />
+        </MicRow>
+      </div>
+
+      <div>
+        <label htmlFor="store-state" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+          State
+        </label>
+        <select
+          id="store-state"
+          value={state}
+          onChange={(e) => setState(e.target.value)}
+          className={inputClass}
+        >
+          <option value="">Select...</option>
+          {US_STATES.map(({ code, name }) => (
+            <option key={code} value={code}>
+              {code} - {name}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div>
