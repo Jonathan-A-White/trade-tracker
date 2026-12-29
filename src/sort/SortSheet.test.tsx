@@ -63,6 +63,11 @@ function Routed() {
 }
 
 const where = () => screen.getByTestId("where").textContent;
+/**
+ * Done is over: the sheet has closed on what the phone noted. A note that keeps the account he chose waits for the phone's database,
+ * so a test that ended on the YNAB write would leave it to land in the next one.
+ */
+const doneIsOver = () => waitFor(() => expect(where()).toBe("/"));
 
 let backend: FakeAlerts;
 let client: AlertsClient;
@@ -391,6 +396,7 @@ describe("the Sort sheet: a credit-card payment is a transfer, not an expense (m
     await user.click(within(sheet).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(create).toHaveBeenCalled());
     expect(create.mock.calls[0]![0]).toMatchObject({ accountId: "a1", transfer: { accountId: "a3", payeeId: "tp3" } });
+    await doneIsOver();
   });
 
   it("the payment arriving on the card itself reads Transfer from the one checking account and is written on that account", async () => {
@@ -405,6 +411,7 @@ describe("the Sort sheet: a credit-card payment is a transfer, not an expense (m
     await user.click(within(sheet).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(create).toHaveBeenCalled());
     expect(create.mock.calls[0]![0]).toMatchObject({ accountId: "a1", amount: 684.73, transfer: { accountId: "a3", payeeId: "tp3" } });
+    await doneIsOver();
   });
 
   it("the payment arriving on the card itself with two cash accounts asks Paid from, and Done waits for the choice", async () => {
@@ -423,6 +430,7 @@ describe("the Sort sheet: a credit-card payment is a transfer, not an expense (m
     await user.click(within(sheet).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(create).toHaveBeenCalled());
     expect(create.mock.calls[0]![0]).toMatchObject({ accountId: "a2", amount: 684.73, transfer: { accountId: "a3", payeeId: "tp3" } });
+    await doneIsOver();
   });
 
   it("an ordinary merchant on the same checking account is still sorted by category", async () => {
@@ -2788,6 +2796,8 @@ describe("the Sort sheet: a write that fails after the take is said where he is 
     const user = userEvent.setup();
     const real = client;
     client = { ...real, claim: () => new Promise<boolean>(() => {}) };
+    // unmount does not stop the closed app's wait for the claim: left on the real clock it ends 4 s on, in a later test, and records this charge there
+    heldTakeDeadline();
     create.mockImplementation(() => new Promise(() => {}));
     const alert = backend.receive({ kind: "charge", amount: "8.50", merchant: "Dunkin'", last4: "1234", when: JUST_NOW });
     const phone = renderPhone(`/sort/${alert.id}`);
