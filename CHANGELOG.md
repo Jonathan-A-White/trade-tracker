@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.247
+_2026-12-29_
+- Fixed: if you leave the screen while a Factory key is being made, its 12 words are still shown to you.
+
 ## 0.1.246
 _2026-12-29_
 - Fixed: the phone's Back no longer reopens a form you have finished, the bottom bar shows where you are, and the City box is wide enough for a town's name.
