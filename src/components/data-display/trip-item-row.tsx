@@ -1,6 +1,7 @@
 import { useRef, useState, useCallback, useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { PriceLookupNote } from "@/core/photo-price";
+import { isPrice } from "@/db/repositories/price-history-repository";
 
 interface TripItem {
   id: string;
@@ -60,6 +61,8 @@ export function TripItemRow({
     unitType === "per_lb" && tripItem.weightLbs !== undefined
       ? `${tripItem.weightLbs.toFixed(2)} lbs`
       : `x${tripItem.quantity}`;
+  // a stored 0 is no price yet, not a free item
+  const priced = isPrice(tripItem.price);
 
   // Swipe state
   const [offsetX, setOffsetX] = useState(0);
@@ -285,7 +288,7 @@ export function TripItemRow({
               )}
             </div>
             <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-              ${tripItem.price.toFixed(2)} / {unitType} {quantityDisplay}
+              {priced ? `$${tripItem.price.toFixed(2)} / ${unitType}` : "Not priced yet"} {quantityDisplay}
               {priceLookupNote && (
                 <span
                   className={`ml-2 ${
@@ -335,7 +338,7 @@ export function TripItemRow({
           </div>
           <div className="text-right ml-3">
             <p className="font-medium text-gray-900 dark:text-gray-100">
-              ${tripItem.lineTotal.toFixed(2)}
+              {priced ? `$${tripItem.lineTotal.toFixed(2)}` : "–"}
             </p>
           </div>
         </div>

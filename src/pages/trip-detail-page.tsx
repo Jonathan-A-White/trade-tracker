@@ -426,8 +426,9 @@ export default function TripDetailPage() {
                           </Link>
                         )}
                         <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                          {formatCurrency(ti.price)} /{" "}
-                          {item?.unitType === "per_lb" ? "lb" : "each"}{" "}
+                          {isPrice(ti.price)
+                            ? `${formatCurrency(ti.price)} / ${item?.unitType === "per_lb" ? "lb" : "each"}`
+                            : "Not priced yet"}{" "}
                           {quantityDisplay}
                           {ti.bottleDeposit !== undefined && ti.bottleDeposit > 0 && (
                             <span className="ml-1 text-teal-600 dark:text-teal-400 font-medium">
@@ -475,7 +476,7 @@ export default function TripDetailPage() {
                           </button>
                         )}
                         <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
-                          {formatCurrency(ti.lineTotal)}
+                          {isPrice(ti.price) ? formatCurrency(ti.lineTotal) : "–"}
                         </p>
                       </div>
                     </div>

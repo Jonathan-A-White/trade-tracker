@@ -67,9 +67,9 @@ describe("Use an estimate on the active trip", () => {
     await openPriceEditor();
     await user.click(await screen.findByRole("button", { name: "Use an estimate" }));
 
-    // the editor closes, the line shows $0.00 and says it is waiting
+    // the editor closes, the line says it has no price and that it is waiting
     expect(await screen.findByText("Sending to the factory")).toBeInTheDocument();
-    expect(screen.getByText(/\$0\.00 \/ each/)).toBeInTheDocument();
+    expect(screen.getByText(/Not priced yet x1/)).toBeInTheDocument();
     const [lookup] = await db.pendingLookups.toArray();
     expect(lookup).toMatchObject({ mode: "estimate", itemId: item.id, status: "waiting-to-send" });
 

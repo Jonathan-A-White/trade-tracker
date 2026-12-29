@@ -1,5 +1,5 @@
 import { Blob } from "node:buffer";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import TripEditPage from "./trip-edit-page";
@@ -50,5 +50,33 @@ describe("TripEditPage Discard", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
     expect((await lookups.getById(lookup.id))?.photos).toHaveLength(1);
     expect((await tripItemRepo.getByTrip(trip.id)).filter((l) => l.pending)).toHaveLength(1);
+  });
+});
+
+describe("TripEditPage: a line with no price yet", () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+  });
+
+  it("is pressed and held, and Edit Price opens the box with the stored 0", async () => {
+    const now = Date.now();
+    await db.stores.put({ id: "s1", name: "Corner Shop", createdAt: now, updatedAt: now });
+    const trip = await tripRepo.create({ storeId: "s1", startedAt: now });
+    await db.items.put({ id: "i1", barcode: "0002", name: "Soda", currentPrice: 0, unitType: "each", createdAt: now, updatedAt: now });
+    await tripItemRepo.addToTrip({ tripId: trip.id, itemId: "i1", price: 0, quantity: 1, onSale: false, bottleDeposit: 0.1 });
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={[`/trips/${trip.id}/edit`]}>
+        <Routes>
+          <Route path="/trips/:id/edit" element={<TripEditPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.touchStart(await screen.findByText("Soda"), { touches: [{ clientX: 0, clientY: 0 }] });
+    await user.click(await screen.findByRole("button", { name: "Edit Price" }));
+
+    expect(screen.getByLabelText("Price")).toHaveValue(0);
+    expect((await tripItemRepo.getByTrip(trip.id))[0].price).toBe(0);
   });
 });

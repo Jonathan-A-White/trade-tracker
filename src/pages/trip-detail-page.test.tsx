@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import TripDetailPage from "./trip-detail-page";
@@ -322,5 +322,37 @@ describe("Trip detail: identifying an item on an older trip", () => {
     await saveName(trip.id, item.id);
 
     expect((await db.items.get(item.id))?.currentPrice).toBe(4.99);
+  });
+});
+
+describe("Trip detail: a line with no price yet", () => {
+  beforeEach(async () => {
+    await Promise.all(db.tables.map((table) => table.clear()));
+    localStorage.clear();
+  });
+
+  it("reads 'Not priced yet' with a dash and keeps its deposit, and the priced line and total are as before", async () => {
+    const now = Date.now();
+    await db.stores.put({ id: "s1", name: "Trader Joe's", createdAt: now, updatedAt: now });
+    const trip = await tripRepo.create({ storeId: "s1", startedAt: now });
+    const soda = await itemRepo.create({ barcode: "0002", name: "Soda", currentPrice: 0, unitType: "each" });
+    const milk = await itemRepo.create({ barcode: "0001", name: "Milk", currentPrice: 3, unitType: "each" });
+    await tripItemRepo.addToTrip({ tripId: trip.id, itemId: soda.id, price: 0, quantity: 1, onSale: false, bottleDeposit: 0.1 });
+    await tripItemRepo.addToTrip({ tripId: trip.id, itemId: milk.id, price: 3, quantity: 1, onSale: false });
+    await tripRepo.complete(trip.id);
+
+    await renderPage(trip.id);
+    const rowOf = (name: string) => screen.getByRole("link", { name }).closest("li")!;
+
+    expect(rowOf("Soda")).toHaveTextContent("Not priced yet x1");
+    expect(rowOf("Soda")).toHaveTextContent("+DEP $0.10");
+    expect(within(rowOf("Soda")).getByText("–")).toBeInTheDocument();
+    expect(rowOf("Soda")).not.toHaveTextContent("$0.00");
+    expect(rowOf("Soda")).not.toHaveTextContent("each");
+
+    expect(rowOf("Milk")).toHaveTextContent("$3.00 / each x1");
+    expect(within(rowOf("Milk")).getByText("$3.00")).toBeInTheDocument();
+    expect(screen.getByText("Scanned Subtotal").nextElementSibling).toHaveTextContent("$3.00");
+    expect((await db.tripItems.where("tripId").equals(trip.id).toArray()).map((l) => l.price).sort()).toEqual([0, 3]);
   });
 });
