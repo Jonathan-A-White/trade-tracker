@@ -1,3 +1,4 @@
+import Dexie from "dexie";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { makeAlertsClient, type AlertsClient } from "@/family/alerts-client";
 import { cardBook } from "@/family/cards";
@@ -186,5 +187,37 @@ describe("useAlerts: a refused write of the kept feed", () => {
     await act(() => result.current.claim(result.current.alerts![0]!.id));
 
     expect(result.current.alerts).toEqual([]);
+  });
+});
+
+describe("useAlerts: these places in plain words (mw-mr4xgrw.247)", () => {
+  const logged = vi.fn();
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(logged);
+  });
+  afterEach(() => {
+    logged.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  async function readRefusedWith(err: unknown) {
+    const client: AlertsClient = { ...his, list: () => Promise.reject(err) };
+    const { result } = renderHook(() => useAlerts(client, { pollMs: 60_000 }));
+    await waitFor(() => expect(result.current.phase).toBe("failed"));
+    return result.current.error;
+  }
+
+  it.each([
+    ["a database error", new Dexie.DatabaseClosedError("closed under us")],
+    ["a browser error", new DOMException("closed under us", "QuotaExceededError")],
+    ["a TypeError", new TypeError("closed under us")],
+  ])("%s shows plain words", async (_, err) => {
+    expect(await readRefusedWith(err)).toBe("The family's alerts could not be read. Please try again.");
+    expect(logged).toHaveBeenCalledWith(err);
+  });
+
+  it("a dropped fetch still says the backend was not reached, and a refusal still says why", async () => {
+    expect(await readRefusedWith(new TypeError("Failed to fetch"))).toBe("Could not reach the backend. Check the connection.");
+    expect(await readRefusedWith(new Error("This key may not read the family's alerts."))).toBe("This key may not read the family's alerts.");
   });
 });

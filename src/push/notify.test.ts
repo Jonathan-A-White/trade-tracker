@@ -1,3 +1,5 @@
+import Dexie from "dexie";
+import { PushError } from "pwa-kit/push";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { db } from "@/db/database";
 import { FamilyRepository } from "@/db/repositories/family-repository";
@@ -183,5 +185,38 @@ describe("telling the backend which cards are this phone's", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
     expect(phone.posts).toEqual([]);
+  });
+});
+
+describe("Notify me: these places in plain words (mw-mr4xgrw.247)", () => {
+  const logged = vi.fn();
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(logged);
+  });
+  afterEach(() => {
+    logged.mockReset();
+    vi.restoreAllMocks();
+  });
+
+  async function turnOnRefusedWith(err: unknown) {
+    const phone = stubPhone("default", true);
+    Object.assign(phone, { requestPermission: () => Promise.reject(err) });
+    const { result } = renderHook(() => useNotify(true));
+    await waitFor(() => expect(result.current.status?.state).toBe("off"));
+    await act(() => result.current.turnOn());
+    return result.current.error;
+  }
+
+  it.each([
+    ["a database error", new Dexie.DatabaseClosedError("closed under us")],
+    ["a browser error", new DOMException("closed under us", "InvalidStateError")],
+    ["a TypeError", new TypeError("closed under us")],
+  ])("%s shows plain words", async (_, err) => {
+    expect(await turnOnRefusedWith(err)).toBe("Notifications could not be turned on.");
+    expect(logged).toHaveBeenCalledWith(err);
+  });
+
+  it("the kit's own refusal still says why", async () => {
+    expect(await turnOnRefusedWith(new PushError("The phone could not set up notifications."))).toBe("The phone could not set up notifications.");
   });
 });

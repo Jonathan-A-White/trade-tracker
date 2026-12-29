@@ -7,8 +7,9 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { door } from "bsv-kit/bsv";
-import { createPush, PushError, type Push, type PushStatus } from "pwa-kit/push";
+import { createPush, type Push, type PushStatus } from "pwa-kit/push";
 import { useFactory } from "@/factory";
+import { ownWords } from "@/core/own-words";
 import { FamilyRepository } from "@/db/repositories/family-repository";
 import { ME_KEY, SORT_CHANGED, ownLastFours, readMe } from "@/sort/waiting";
 
@@ -161,12 +162,14 @@ export function useNotify(enabled: boolean): Notify {
       if (found.state === "on" && me !== null && key && publicKeyHex) {
         try {
           await sendOwnCards(backendUrl, key, publicKeyHex, ownLastFours(await family.listCards(), me));
-        } catch {
+        } catch (err) {
+          console.error(err);
           setError("Notifications are on, but this phone's cards could not be sent, so a ping may not show the amount. Open Settings and try again.");
         }
       }
     } catch (err) {
-      setError(err instanceof PushError || err instanceof Error ? err.message : "Notifications could not be turned on.");
+      console.error(err);
+      setError(ownWords(err, "Notifications could not be turned on."));
     } finally {
       setBusy(false);
     }

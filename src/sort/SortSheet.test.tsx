@@ -1443,6 +1443,30 @@ describe("the Sort sheet with a photographed receipt", () => {
     await within(sheet).findByRole("radio", { name: /Groceries/ });
     expect(within(sheet).queryByRole("button", { name: "Photo the receipt" })).not.toBeInTheDocument();
   });
+
+  describe("these places in plain words (mw-mr4xgrw.247)", () => {
+    const logged = vi.fn();
+    beforeEach(() => {
+      vi.spyOn(console, "error").mockImplementation(logged);
+    });
+    afterEach(() => {
+      logged.mockReset();
+      vi.restoreAllMocks();
+    });
+
+    it.each([
+      ["a database error", new Dexie.DatabaseClosedError("closed under us"), "The receipt could not be read. Choose by hand."],
+      ["a TypeError", new TypeError("closed under us"), "The receipt could not be read. Choose by hand."],
+      ["the factory's own words", new Error("The factory is locked."), "The factory is locked."],
+    ])("reading a receipt refused by %s", async (_, err, words) => {
+      const alert = backend.receive({ kind: "charge", amount: "43.12", merchant: "Target", last4: "1234", when: WHEN });
+      keepReceiptShots(alert.id, [new Blob(["jpeg"], { type: "image/jpeg" }) as unknown as globalThis.Blob]);
+      renderPhone(`/sort/${alert.id}`, { readReceipt: receipt(), suggest: vi.fn<SortChargeAsk>(async () => Promise.reject(err)) });
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent("closed under us");
+      expect(logged).toHaveBeenCalledWith(err);
+    });
+  });
 });
 
 describe("the account chosen on the sheet is remembered by the card", () => {
