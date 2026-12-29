@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { useAlive } from "pwa-kit/alive";
 import { useFactory, type MadeKeyResult } from "@/contexts/factory-context";
+import { ownWords } from "@/core/own-words";
 import { NoticeSays } from "@/contexts/notice-context";
 import { useSayIfLeft } from "@/hooks/use-save";
 import { useSaveOnLeaving } from "@/hooks/use-save-on-leaving";
@@ -19,12 +20,12 @@ const buttonClass =
 const inputClass =
   "w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-50";
 
-const FAILED = "That did not work.";
 const BACKEND_NOT_SAVED = "The backend address was not saved.";
 
 /** The app's notice for a refusal that lands after he left: what was not done, then why when the factory says why. */
 function notDone(what: string, err: unknown): string {
-  return err instanceof Error && err.message ? `${what} ${err.message}` : what;
+  const why = ownWords(err, "");
+  return why ? `${what} ${why}` : what;
 }
 
 /** What the notice's Try again shows once it has made the key: the 12 words are shown nowhere else. */
@@ -86,7 +87,7 @@ export function FactorySettings() {
     } catch (err) {
       console.error(err);
       const again = async () => new NoticeSays(madeWords(await makeKey()));
-      if (!sayIfLeft(err, notDone("The key was not made.", err), again)) setError(err instanceof Error ? err.message : FAILED);
+      if (!sayIfLeft(err, notDone("The key was not made.", err), again)) setError(ownWords(err, "The key was not made."));
     } finally {
       if (alive()) setBusy(false);
     }
@@ -101,7 +102,7 @@ export function FactorySettings() {
     } catch (err) {
       console.error(err);
       const again = () => unlockWithWords(words);
-      if (!sayIfLeft(err, notDone("The key was not unlocked.", err), again)) setError(err instanceof Error ? err.message : FAILED);
+      if (!sayIfLeft(err, notDone("The key was not unlocked.", err), again)) setError(ownWords(err, "The key was not unlocked."));
     } finally {
       if (alive()) setBusy(false);
     }
@@ -114,7 +115,7 @@ export function FactorySettings() {
       await action();
     } catch (err) {
       console.error(err);
-      if (!sayIfLeft(err, notDone(notDoneWords, err), action)) setError(err instanceof Error ? err.message : FAILED);
+      if (!sayIfLeft(err, notDone(notDoneWords, err), action)) setError(ownWords(err, notDoneWords));
     } finally {
       if (alive()) setBusy(false);
     }

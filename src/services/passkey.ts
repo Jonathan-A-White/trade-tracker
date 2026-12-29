@@ -11,6 +11,8 @@
 // not be supported... You could still try evaluating the PRF in an
 // assertion" — so a false/absent `prf.enabled` here must not by itself rule
 // PRF out; only a failed or empty get() does.
+import { ownWords } from "@/core/own-words";
+
 const PRF_EVAL_SALT = new TextEncoder().encode("tradetracker-factory-prf-v1");
 
 export interface PrfPasskey {
@@ -97,7 +99,7 @@ export const browserPasskeyPort: PasskeyPort = {
 // with a DOMException named NotAllowedError whose message is the browser's own
 // sentence plus a w3.org link — not an error of the person's making, and not text
 // for a phone screen. Every fingerprint catch should show this instead of the raw
-// err.message.
+// err.message. Any other failure of the browser or its database reads as plain words.
 export function describeUnlockError(err: unknown): string {
   if (err instanceof DOMException && err.name === "NotAllowedError") {
     return "Fingerprint cancelled. Tap the button to try again.";
@@ -105,7 +107,7 @@ export function describeUnlockError(err: unknown): string {
   if (err instanceof DOMException && err.name === "NotSupportedError") {
     return "This browser cannot use a fingerprint here; use your 12 words instead.";
   }
-  const message = err instanceof Error ? err.message : String(err);
+  const message = ownWords(err, "The fingerprint did not work.");
   return message.replace(/\s*See:\s*https?:\/\/\S+/gi, "").replace(/https?:\/\/\S+/g, "").trim();
 }
 
