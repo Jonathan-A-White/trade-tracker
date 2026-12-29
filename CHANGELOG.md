@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.250
+_2026-12-29_
+- Fixed: Remove fingerprint now asks first, because without it only your 12 words can open the Factory key.
+
 ## 0.1.249
 _2026-12-29_
 - Fixed: closing the app while a Factory key is being made no longer leaves a key whose 12 words you never saw.
