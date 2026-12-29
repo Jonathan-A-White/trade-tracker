@@ -200,7 +200,7 @@ export const ROWS: readonly SettingsRow<SectionId>[] = rowsInOrder<SectionId, Se
     section: "danger-zone",
     label: "Danger Zone",
     hint: "Clear all data on this device.",
-    help: "Permanently deletes all stores, items, trips and price history. It cannot be undone.",
+    help: "Permanently deletes all stores, items, trips, price history, waiting lookups, family cards and purchases not yet sent to YNAB. It cannot be undone.",
   },
   {
     key: "about",
